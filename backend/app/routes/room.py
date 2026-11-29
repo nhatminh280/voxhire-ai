@@ -27,7 +27,11 @@ from ..security import Actor, actor
 router = APIRouter(prefix="/api/room", tags=["room"])
 SEVERITY = {"gaze_away": "high", "multiple_faces": "high", "phone_detected": "high", "tab_switch": "medium",
             "secondary_monitor": "medium", "device_change": "medium", "key_shortcut": "low", "paste_large": "medium",
-            "detection_unsupported": "low", "other_voice": "high", "code_paste": "medium"}
+            "detection_unsupported": "low", "code_paste": "medium",
+            # found by the server video check (services.run_server_proctor); other_voice is medium on purpose (the
+            # design's severity for the server's voice check), not main's "high"
+            "video_frozen": "high", "face_absent": "medium", "recording_gap": "medium", "speech_during_oa": "medium",
+            "other_voice": "medium", "gaze_down_sustained": "medium", "gaze_down": "low", "low_light": "low"}
 FRAME_KINDS = ("gaze_away", "multiple_faces", "phone_detected")
 
 
@@ -183,8 +187,17 @@ def livekit_token(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
 
 def _voice_token(s: PhaseSession, a: Actor, db) -> dict:
     """Phase 2 AI-led by voice (#15/#16). Candidate: creates the Orchestrator session on first use, (re)dispatches the
-    worker, joins as candidate-<sid>. HR: a hidden listener hr-<sid>-<n> (gets the HR-only data messages). Nobody else."""
-    db.refresh(s, with_for_update=True)
+    worker, joins as candidate-<sid>. HR: a hidden listener hr-<sid>-<n> (gets the HR-only data messages). Nobody else.
+    One Orchestrator writer of the phase at a time (orch.phase_guard); the session row alone is locked (services.
+    SESSION_LOCK), never across the Orchestrator / LiveKit calls (orch.outside_row_lock)."""
+    with orch.phase_guard(s.id):
+        return _voice_token_guarded(s.id, a, db)
+
+
+def _voice_token_guarded(sid: str, a: Actor, db) -> dict:
+    s = sv.lock_session(db, sid, case=False)
+    if s is None:
+        raise HTTPException(404, "not_found")
     if a.scope == "candidate":
         if s.consent_at is None:
             raise HTTPException(409, "consent_required")
@@ -196,12 +209,16 @@ def _voice_token(s: PhaseSession, a: Actor, db) -> dict:
             raise HTTPException(409, f"phase_{s.status}")
         if orch.state_of(s).get("state") in orch.ENDED:
             raise HTTPException(409, f"phase_{s.status}")
-        try:
+
+        def calls(s):
             osid = orch.ensure_session(s)
             orch.rejoin_started(s)
             orch.dispatch_worker(s)
+            return osid
+        try:  # keep_on_error: the stored body / attempt are kept, so the retry resends the same session
+            osid = orch.outside_row_lock(db, s, calls, keep_on_error=True)
         except orch.OrchError as e:
-            db.commit()  # keep the stored body / attempt: the retry resends the same session
+            db.commit()
             raise orch.unavailable(e)
         if s.status == "invited":
             s.status, s.started_at = "in_progress", now()
@@ -234,14 +251,16 @@ def hr_question(sid: str, body: HrQuestionIn, a: Actor = Depends(actor), db=Depe
         raise HTTPException(403, "hr_only")
     if not orch.is_voice(s) or not orch.state_of(s).get("sid"):
         raise HTTPException(409, "not_voice_screening")
-    db.refresh(s, with_for_update=True)
-    try:
-        r = orch.add_hr_question(s, " ".join(body.text.split()), a.sub if a.scope == "hr" else "hr")
-    except orch.OrchError as e:
-        raise orch.unavailable(e)
-    if r["ok"]:
-        log(db, "hr_question_added", s.case_id, sid, actor="HR")
-    db.commit()
+    with orch.phase_guard(sid):  # one Orchestrator writer of the phase; no row lock across the call
+        sv.lock_session(db, sid, case=False)
+        text, by = " ".join(body.text.split()), a.sub if a.scope == "hr" else "hr"
+        try:
+            r = orch.outside_row_lock(db, s, lambda s: orch.add_hr_question(s, text, by))
+        except orch.OrchError as e:
+            raise orch.unavailable(e)
+        if r["ok"]:
+            log(db, "hr_question_added", s.case_id, sid, actor="HR")
+        db.commit()
     if not r["ok"]:
         raise HTTPException(409, {"reason": "rejected", "rejected": r["rejected"]})
     return r
@@ -271,7 +290,8 @@ class AskedIn(BaseModel):
 
 @router.put("/{sid}/questions/{qid}/asked")
 def asked(sid: str, qid: str, body: AskedIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = load(sid, a, db, ("hr", "interviewer"))
+    load(sid, a, db, ("hr", "interviewer"))
+    s = sv.lock_session(db, sid, case=False)  # `live` is rewritten whole: re-read under the lock (the check's flag)
     live = dict(s.live or {})
     am = dict(live.get("asked", {}))
     if body.asked:
@@ -586,6 +606,7 @@ def save_scratch(sid: str, body: ScratchIn, a: Actor = Depends(actor), db=Depend
         raise HTTPException(409, "no_workspace_in_oa")
     if body.tool not in ("editor", "whiteboard"):
         raise HTTPException(422, "bad_tool")
+    s = sv.lock_session(db, sid, case=False)  # as in asked
     live = dict(s.live or {})
     ws = dict(live.get("scratch", {}))
     ws[body.tool] = {"text": body.text, "language": body.language, "by": who(a, db)[1], "at": now().isoformat()}

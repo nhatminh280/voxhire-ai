@@ -56,6 +56,10 @@ class Settings:
     MAX_OBSERVERS: int = 2
     RETENTION_DAYS: int = int(_env("RETENTION_DAYS", "90"))
     SWEEP_SECONDS: int = int(_env("SWEEP_SECONDS", "30"))
+    # lock_session refuses a db session with pending or already flushed changes instead of only logging it (the tests
+    # turn it on; STRICT_LOCKS=1 in .env does it in dev): such a change is written before the locks, out of the one
+    # lock order (SESSION_LOCK)
+    STRICT_LOCKS: bool = _env("STRICT_LOCKS", "") == "1"
 
 
 settings = Settings()

@@ -135,8 +135,8 @@ def oa_get(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
 
 @router.post("/{sid}/oa/start")
 def oa_start(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
-    db.refresh(s, with_for_update=True)  # one snapshot even with two tabs
+    candidate_session(sid, a, db)
+    s = sv.lock_session(db, sid, case=False)  # re-read under the lock: one snapshot even with two tabs
     if s.type != "oa":
         raise HTTPException(409, "not_oa")
     if not (s.oa_state or {}).get("snapshot"):
@@ -161,6 +161,14 @@ def _running(s: PhaseSession) -> dict:
     return dict(st)
 
 
+def _locked_running(db, sid: str) -> tuple[PhaseSession, dict]:
+    """The session row locked (alone, services.SESSION_LOCK) and oa_state re-read under it, still running: a save that
+    lands after a submit is refused (409, as a late save always was) instead of erasing submitted_at and result. The
+    caller changes only its own key of the dict returned and writes it back."""
+    s = sv.lock_session(db, sid, case=False)
+    return s, _running(s)
+
+
 class AnswerIn(BaseModel):
     ref: str
     answer: int | None
@@ -168,8 +176,8 @@ class AnswerIn(BaseModel):
 
 @router.put("/{sid}/oa/answers")
 def oa_answer(sid: str, body: AnswerIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
-    st = _running(s)
+    candidate_session(sid, a, db)
+    s, st = _locked_running(db, sid)
     answers = dict(st.get("answers", {}))
     answers[body.ref] = body.answer
     st["answers"] = answers
@@ -186,8 +194,8 @@ class CodeIn(BaseModel):
 
 @router.put("/{sid}/oa/code")
 def oa_code(sid: str, body: CodeIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
-    st = _running(s)
+    candidate_session(sid, a, db)
+    s, st = _locked_running(db, sid)
     drafts = {k: dict(v) for k, v in st.get("drafts", {}).items()}
     drafts.setdefault(body.ref, {})[body.language] = body.code
     lang = dict(st.get("language", {}))
@@ -214,7 +222,8 @@ def oa_run(sid: str, body: CodeIn, a: Actor = Depends(actor), db=Depends(get_db)
         raise HTTPException(404, "task_not_found")
     if body.language not in st["snapshot"]["languages"]:
         raise HTTPException(422, "language_not_allowed")
-    result = runner.grade(task, body.language, body.code, only_visible=True)
+    result = runner.grade(task, body.language, body.code, only_visible=True)  # seconds: before the lock
+    s, st = _locked_running(db, sid)  # submitted or timed out meanwhile: 409, the run is not counted
     runs = dict(st.get("runs", {}))
     runs[body.ref] = runs.get(body.ref, 0) + 1
     st["runs"] = runs
@@ -357,12 +366,13 @@ class PrecheckIn(BaseModel):
 def voice_precheck(sid: str, body: PrecheckIn, a: Actor = Depends(actor), db=Depends(get_db)):
     """The mic check of the room page. 409 ai_not_ready until the worker has seen the candidate (the page retries)."""
     s = _voice_session(sid, a, db)
-    db.refresh(s, with_for_update=True)
-    try:
-        state = orch.precheck(s, body.passed, body.detail)
-    except orch.OrchError as e:
-        raise orch.unavailable(e)
-    db.commit()
+    with orch.phase_guard(sid):  # one Orchestrator writer of the phase; no row lock across the calls
+        sv.lock_session(db, sid, case=False)
+        try:
+            state = orch.outside_row_lock(db, s, lambda s: orch.precheck(s, body.passed, body.detail))
+        except orch.OrchError as e:
+            raise orch.unavailable(e)
+        db.commit()
     if state == "scheduled":
         raise HTTPException(409, "ai_not_ready")
     log(db, "voice_precheck", s.case_id, s.id, actor="candidate", passed=body.passed)

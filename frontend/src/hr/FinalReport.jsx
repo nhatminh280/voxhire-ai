@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../lib/api.js'
 import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
+import { eventLabel, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, splitEvents } from '../lib/integrity.js'
 import { PHASE_TITLE } from '../lib/phase.js'
 import { Button, Card, Field, Modal, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
 import CompleteDialog from './case/CompleteDialog.jsx'
@@ -37,15 +38,21 @@ const JumpBtn = ({ jump, onJump, label }) => {
 
 function EventRow({ e, onJump, onReview }) {
   const [zoom, setZoom] = useState(null)
+  const serverCheck = formatServerCheck(e.details)
   return (
-    <div className="list-row" style={{ gridTemplateColumns: '1.6fr 1fr 1.6fr 1.4fr', padding: '10px 14px' }}>
-      <div className="row gap-8">
-        <Pill tone={e.severity === 'high' ? 'danger' : e.severity === 'medium' ? 'human' : 'dim'} dot>{KIND_LABEL[e.kind] || e.kind}</Pill>
-        {!e.counted && <span className="muted-2 small">listed, not counted</span>}
+    <div className="list-row" style={{ opacity: e.counted ? (isStale(e) ? 0.8 : 1) : 0.6, gridTemplateColumns: '1.6fr 1fr 1.6fr 1.4fr', padding: '10px 14px' }}>
+      <div className="col gap-4">
+        <div className="row gap-8 wrap">
+          <Pill tone={pillTone(e)} dot>{eventLabel(e)}</Pill>
+          {isServerEvent(e) && <Pill tone="ai">server</Pill>}
+          {isStale(e) && <span className="label-mono-sm warn-text" title="a newer server check no longer found this moment">outdated</span>}
+          {!e.counted && <span className="muted-2 small">listed, not counted{infoReason(e) ? ` · ${infoReason(e)}` : ''}</span>}
+        </div>
+        {serverCheck && <div className="label-mono-sm muted-2">{serverCheck}</div>}
       </div>
-      <div className="label-mono-sm muted">{fmtClock(e.started_at)}{e.duration_s != null ? ` · ${Math.round(e.duration_s)} s` : ''}{e.details?.length ? ` · ${e.details.length} chars` : ''}{e.details?.label ? ` · ${e.details.label}` : ''}</div>
+      <div className="label-mono-sm muted">{fmtClock(e.started_at)}{e.duration_s != null ? ` · ${Math.round(e.duration_s)} s` : ''}{e.details?.length ? ` · ${e.details.length} chars` : ''}{e.details?.label ? ` · ${e.details.label}` : ''}{isServerEvent(e) && pct(e.details?.confidence) ? ` · confidence ${pct(e.details.confidence)}` : ''}</div>
       <div className="row gap-8">
-        <JumpBtn jump={e.jump} onJump={onJump} label={`${KIND_LABEL[e.kind]} at ${fmtClock(e.started_at)}`} />
+        <JumpBtn jump={e.jump} onJump={onJump} label={`${eventLabel(e)} at ${fmtClock(e.started_at)}`} />
         {e.frame_urls?.length > 0 && <div className="frames">{e.frame_urls.map((u, i) => <img key={u} src={u} alt={`frame ${i - 3} s`} onClick={() => setZoom(u)} />)}</div>}
       </div>
       <div className="row gap-4" style={{ justifyContent: 'flex-end' }}>
@@ -114,7 +121,8 @@ function Criteria({ rep, onJump }) {
 
 function PhaseSection({ p, onJump, onReview, onBulk }) {
   const rep = p.report
-  const counted = p.events.filter((e) => e.counted)
+  const { main: counted, info } = splitEvents(p.events)
+  const integ = rep?.integrity
   const kinds = [...new Set(counted.map((e) => e.kind))]
   return (
     <Card className="col gap-16" caps={`Phase ${p.order} · ${p.mode.replace('_', ' ')}`} title={PHASE_TITLE[p.type]}
@@ -217,8 +225,18 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
       {p.type !== 'screening' && p.state !== 'skipped' && (
         <div className="col gap-8">
           <div className="row"><span className="caps grow">Integrity · {rep?.integrity_note || `${counted.length} moments`}</span>
+            {integ?.server_checking && <Pill tone="ai" dot live>Checking video…</Pill>}
             {kinds.map((k) => <Button key={k} size="sm" variant="ghost" onClick={() => onBulk(p, k)}>Dismiss all “{KIND_LABEL[k]}”</Button>)}</div>
-          {p.events.length === 0 ? <div className="muted-2 small">No moments flagged.</div> : <div className="rows">{p.events.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>}
+          {integ?.not_checked?.length > 0 && <div className="muted-2 small">Not checked: {notCheckedText(integ.not_checked)}</div>}
+          {p.events.length === 0 ? <div className="muted-2 small">No moments flagged.</div> : <>
+            {counted.length > 0 && <div className="rows">{counted.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>}
+            {info.length > 0 && (
+              <details data-print-open>
+                <summary className="caps" style={{ cursor: 'pointer' }}>For information · {info.length}</summary>
+                <div className="rows mt-8">{info.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>
+              </details>
+            )}
+          </>}
         </div>
       )}
       <Transcript lines={p.transcript} onJump={onJump} />
@@ -267,7 +285,15 @@ export default function FinalReport() {
   const [video, setVideo] = useState(null)
   const load = useCallback(() => hr.get(`/cases/${id}/report`).then(setData).catch((e) => toast(errText(e), true)), [id]) // eslint-disable-line
   useEffect(() => { load() }, [load])
-  useHrEvents(() => load(), id)
+  useHrEvents(() => load(), id) // any live event reloads: report_ready, and integrity_updated after the server video check
+  useEffect(() => { // Export PDF: the "For information" groups print open, then go back to how HR left them
+    let restore = null
+    const before = () => { restore = openForPrint(document.querySelectorAll('details[data-print-open]')) }
+    const after = () => { restore?.(); restore = null }
+    window.addEventListener('beforeprint', before)
+    window.addEventListener('afterprint', after)
+    return () => { window.removeEventListener('beforeprint', before); window.removeEventListener('afterprint', after) }
+  }, [])
   const review = async (e, status) => { try { await hr.patch(`/sessions/${e.session_id}/integrity/${e.id}`, { review_status: status }); load() } catch (x) { toast(errText(x), true) } }
   const bulk = async (p, kind) => { const note = prompt(`Dismiss every “${KIND_LABEL[kind]}” in Phase ${p.order}? Note:`); if (note !== null) { await hr.post(`/sessions/${p.id}/integrity/review`, { kind, review_status: 'dismissed', note }); load() } }
   if (!data) return <div className="page"><div className="skeleton" style={{ height: 300 }} /></div>
@@ -297,8 +323,8 @@ export default function FinalReport() {
           {data.integrity_strip.length > 0 && (
             <Card caps="Case integrity strip" title={`${data.integrity_strip.length} moments across Phase 1 and 3`}>
               <div className="row wrap gap-4">{data.integrity_strip.map((e) => (
-                <button key={e.id} className={`pill ${e.review_status === 'confirmed' ? 'danger' : e.review_status === 'dismissed' ? 'dim' : 'human'}`} style={{ cursor: 'pointer' }} onClick={() => e.jump && setVideo({ jump: e.jump, title: KIND_LABEL[e.kind] })}>
-                  P{e.phase} · {KIND_LABEL[e.kind]} · {fmtClock(e.started_at)}
+                <button key={e.id} className={`pill ${e.review_status === 'confirmed' ? 'danger' : e.review_status === 'dismissed' ? 'dim' : 'human'}`} style={{ cursor: 'pointer' }} onClick={() => e.jump && setVideo({ jump: e.jump, title: eventLabel(e) })}>
+                  P{e.phase} · {eventLabel(e)} · {fmtClock(e.started_at)}{isStale(e) ? ' · outdated' : ''}
                 </button>))}</div>
             </Card>
           )}

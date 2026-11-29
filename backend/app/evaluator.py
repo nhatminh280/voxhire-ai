@@ -29,6 +29,9 @@ KIND_LABEL = {
     "gaze_away": "look-away", "multiple_faces": "extra face", "phone_detected": "phone",
     "tab_switch": "page leave", "secondary_monitor": "second screen", "device_change": "device change",
     "key_shortcut": "shortcut", "paste_large": "large paste",
+    "video_frozen": "frozen video", "face_absent": "face absent", "recording_gap": "recording gap",
+    "speech_during_oa": "speech during the test", "other_voice": "other voice", "gaze_down_sustained": "long look-down",
+    "gaze_down": "look-down", "low_light": "low light",
 }
 # Personal topics a follow-up must never raise (#19). Whole words only: "age" must not catch "page", "manage",
 # "language"; "health" must not catch a "health check" / "health probe" / "health endpoint".
@@ -62,6 +65,21 @@ def llm(messages: list[dict], max_tokens: int = 300, timeout: float = 20) -> str
 FOLLOWUP_BRIDGE_TIMEOUT = 6    # seconds: the candidate waits for this answer (bridge + old LLM call together)
 FOLLOWUP_SLOW_AFTER = 1.5      # seconds: a failed bridge call slower than this leaves no room for the old LLM call
 EVALUATE_BRIDGE_TIMEOUT = 180  # seconds: a background job
+# The server video check's time budget scales with the video; ai-services clamps and uses the same formula
+# (bridge_router.analyze_budget_s). The backend sends its budget along and waits PROCTOR_TIMEOUT_EXTRA_S longer, so the
+# route answers 503 before the backend gives up. ~0.15 s per video second was measured on 2 pinned CPUs.
+PROCTOR_BUDGET_BASE_S = 120.0
+PROCTOR_BUDGET_PER_VIDEO_S = 0.35
+PROCTOR_BUDGET_MIN_S = 300.0
+PROCTOR_BUDGET_MAX_S = 2700.0
+PROCTOR_TIMEOUT_EXTRA_S = 60.0
+PROCTOR_RETRY_DETAILS = ("busy", "timeout")  # 503 details of the route worth a later retry ("too_slow" is not)
+
+
+def proctor_budget_s(video_s: float) -> float:
+    """clamp(120 + 0.35 x video seconds, 300, 2700): the route's whole budget for one phase, queue time included."""
+    return min(PROCTOR_BUDGET_MAX_S, max(PROCTOR_BUDGET_MIN_S,
+                                         PROCTOR_BUDGET_BASE_S + PROCTOR_BUDGET_PER_VIDEO_S * max(0.0, video_s)))
 
 
 def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool]:
@@ -69,28 +87,42 @@ def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool
 
     data is the JSON object of a 2xx reply, else None (bridge off, 204, non-2xx, bad JSON, any error). slow is True only
     after a timeout (a fast failure such as a refused connection is not slow: the old code can still run in time). Logs carry the route and the error type only, never candidate text."""
+    data, slow, _ = _bridge_detail(path, payload, timeout)
+    return data, slow
+
+
+def _bridge_detail(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool, str | None]:
+    """`_bridge` plus, for a 503, the reply's `detail` when it is a short string (for example "busy"), else None."""
     if not (config.AI_SERVICES_URL and config.AI_BRIDGE_KEY):
-        return None, False
+        return None, False, None
     try:
         r = httpx.post(f"{config.AI_SERVICES_URL.rstrip('/')}/api/v1/bridge{path}", json=payload, timeout=timeout,
                        headers={"X-Service-Key": config.AI_BRIDGE_KEY})
         if r.status_code == 204:
             log.info("bridge %s: no report (204)", path)
-            return None, False
+            return None, False, None
         if not 200 <= r.status_code < 300:
-            log.warning("bridge %s failed: status %s", path, r.status_code)
-            return None, False
+            detail = None
+            if r.status_code == 503:
+                try:
+                    body = r.json()
+                    detail = body.get("detail") if isinstance(body, dict) else None
+                except Exception:  # noqa: BLE001 — not JSON
+                    detail = None
+                detail = detail if isinstance(detail, str) and len(detail) <= 40 else None
+            log.warning("bridge %s failed: status %s%s", path, r.status_code, f" ({detail})" if detail else "")
+            return None, False, detail
         data = r.json()
         if not isinstance(data, dict):
             log.warning("bridge %s failed: reply is not an object", path)
-            return None, False
-        return data, False
+            return None, False, None
+        return data, False, None
     except httpx.TimeoutException as e:  # connect / read / write / pool timeout: the wait is already spent
         log.warning("bridge %s failed: %s", path, type(e).__name__)
-        return None, True
+        return None, True, None
     except Exception as e:  # noqa: BLE001 — every bridge failure falls back; the message may hold candidate text
         log.warning("bridge %s failed: %s", path, type(e).__name__)
-        return None, False
+        return None, False, None
 
 
 def _words(s: str) -> list[str]:
@@ -103,17 +135,22 @@ def _verdict(score: float | None) -> str | None:
     return "pass" if score >= 70 else "borderline" if score >= 50 else "fail"
 
 
-def integrity_block(events: list[dict]) -> tuple[dict, str]:
+def integrity_block(events: list[dict], server_checking: bool = False, not_checked=()) -> tuple[dict, str]:
+    """Integrity part of a report. server_checking: the server video check is still running. not_checked: what the
+    server check could not cover (e.g. server_video, server_audio, server_voice), merged with the browser's list."""
     counted = [e for e in events if e["counted"] and e["review_status"] != "dismissed"]
-    counts = Counter(e["kind"] for e in counted)
-    block = {"total": len(counted), "counts": dict(counts),
-             "confirmed": sum(1 for e in counted if e["review_status"] == "confirmed"),
-             "unreviewed": sum(1 for e in counted if e["review_status"] == "unreviewed"),
-             "not_checked": sorted({e["details"].get("detector", "?") for e in events if e["kind"] == "detection_unsupported"})}
-    if not counted:
+    live = [e for e in counted if not e["details"].get("stale")]  # a stale server event stays visible, it is not counted
+    counts = Counter(e["kind"] for e in live)
+    block = {"total": len(live), "counts": dict(counts),
+             "confirmed": sum(1 for e in counted if e["review_status"] == "confirmed"),  # a stale one still feeds this
+             "unreviewed": sum(1 for e in live if e["review_status"] == "unreviewed"),
+             "not_checked": sorted({e["details"].get("detector", "?") for e in events if e["kind"] == "detection_unsupported"}
+                                   | set(not_checked)),
+             "server_checking": bool(server_checking)}
+    if not live:
         return block, "No moments flagged for review."
     parts = ", ".join(f"{n} {KIND_LABEL.get(k, k)}{'s' if n > 1 else ''}" for k, n in counts.most_common())
-    return block, f"{len(counted)} moments flagged for review ({parts})."
+    return block, f"{len(live)} moments flagged for review ({parts})."
 
 
 def _coverage(expected: str, answer: str) -> tuple[list[str], list[str]]:
@@ -147,9 +184,12 @@ def _narrative(kind: str, facts: str, lang: str, fallback: str) -> tuple[str, st
     return (out, "ai") if out else (fallback, "mock")
 
 
+_NOT_FOR_GRADER = ("events", "server_checking", "server_not_checked")  # integrity data: kept out of the grader's ctx
+
+
 def _bridge_screening(ctx: dict) -> dict | None:
     """The Inspector's screening grade through the bridge, or None (the caller grades it). The verdict stays ours."""
-    sent = {k: v for k, v in ctx.items() if k != "events"}  # integrity marks never leave the backend
+    sent = {k: v for k, v in ctx.items() if k not in _NOT_FOR_GRADER}  # integrity marks never leave the backend
     # decision 1A: the candidate's name (the room transcript's speaker) never leaves the backend; a copy, ctx is not changed
     sent["transcript"] = [{**ln, "speaker": None} if isinstance(ln, dict) and ln.get("role") == "candidate" else ln
                           for ln in ctx.get("transcript") or []]
@@ -280,7 +320,8 @@ def evaluate(ctx: dict) -> dict:
     if t == "screening":
         rep["integrity"], rep["integrity_note"] = None, "Not proctored."
     else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []))
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False),
+                                                              ctx.get("server_not_checked", ()))
     return rep
 
 
@@ -308,7 +349,8 @@ def manual(ctx: dict) -> dict:
     if t == "screening":
         rep["integrity"], rep["integrity_note"] = None, "Not proctored."
     else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []))
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False),
+                                                              ctx.get("server_not_checked", ()))
     return rep
 
 

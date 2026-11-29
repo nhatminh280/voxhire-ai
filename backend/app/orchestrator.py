@@ -27,6 +27,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import httpx
@@ -92,6 +93,60 @@ def lock_web_speech(s: PhaseSession):
 
 def phase_id(orch_sid: str) -> str:
     return orch_sid.split(".", 1)[0]
+
+
+# ─── one Orchestrator writer of a phase at a time, with no row lock across a call ──
+# The voice routes, the webhooks and the catch-up of one phase run one at a time under phase_guard (in this process: the
+# backend is one process). That is what the session row lock did here before, but an Orchestrator / LiveKit call
+# (up to TIMEOUT s each) now runs with NO row lock held: the row locks follow the one order of services.SESSION_LOCK
+# and are held for the few ms of each write. Take the guard first, before any row lock.
+
+_GUARDS: dict[str, threading.RLock] = {}
+_GUARDS_LOCK = threading.Lock()
+
+
+@contextmanager
+def phase_guard(pid: str):
+    with _GUARDS_LOCK:
+        g = _GUARDS.setdefault(pid, threading.RLock())
+    with g:
+        yield
+
+
+def outside_row_lock(db, s: PhaseSession, fn, keep_on_error: bool = False):
+    """``fn(s)``, the Orchestrator / LiveKit calls that change ``live["orch"]``, with no row lock held. The caller holds
+    phase_guard and has the session row locked and fresh (services.lock_session(case=False)). This commits
+    (releasing it), runs fn on the row as it is in memory (no flush meanwhile), drops that copy, locks the row again
+    and writes onto the fresh row the orch keys fn changed: what other writers committed meanwhile (other keys of
+    ``live``, other columns) is kept. An OrchError is raised after that, the orch keys kept only with keep_on_error.
+    Only those orch keys are written back: any other change fn makes to ``s`` (another ``live`` key, another column) is
+    dropped with the copy. Returns fn's result; ``s`` is the fresh, locked row afterwards (same object)."""
+    from .services import lock_session
+    sid, before = s.id, state_of(s)
+    db.commit()
+    err, out = None, None
+    with db.no_autoflush:
+        try:
+            out = fn(s)
+        except OrchError as e:
+            err = e
+        after = state_of(s)
+    db.rollback()  # the working copy: only the keys fn changed are written, onto the fresh row
+    if lock_session(db, sid, case=False) is None:
+        raise HTTPException(404, "not_found")
+    if err is None or keep_on_error:
+        o = state_of(s)
+        for k in set(before) | set(after):
+            if k not in after:
+                o.pop(k, None)
+            elif k not in before or before[k] != after[k]:
+                o[k] = after[k]
+        live = dict(s.live or {})
+        live["orch"] = o
+        s.live = live
+    if err is not None:
+        raise err
+    return out
 
 
 # ─── HTTP client ─────────────────────────────────────────────────────────────
@@ -325,16 +380,23 @@ def hr_view(s: PhaseSession) -> dict | None:
 
 # ─── webhooks (contract 5.3) ─────────────────────────────────────────────────
 
-def _t0(s: PhaseSession) -> float:
+def _resolve_t0(s: PhaseSession) -> float:
+    """The session's time zero from the Orchestrator (one GET: call it with no row lock held), else its start."""
     o = state_of(s)
-    if o.get("t0"):
-        return float(o["t0"])
     try:
         t0 = float(_call("GET", f"/sessions/{o['sid']}/evidence").get("t0") or 0) or None
     except OrchError:
         t0 = None
     if t0 is None:
         t0 = (s.started_at.replace(tzinfo=s.started_at.tzinfo or timezone.utc).timestamp() if s.started_at else time.time())
+    return t0
+
+
+def _t0(s: PhaseSession) -> float:
+    o = state_of(s)
+    if o.get("t0"):
+        return float(o["t0"])
+    t0 = _resolve_t0(s)
     put(s, t0=t0)
     return t0
 
@@ -395,10 +457,32 @@ def _notice(s: PhaseSession, kind: str, message: str | None, ts: float | None):
     put(s, notices=((o.get("notices") or []) + [{"kind": kind, "message": message, "ts": ts}])[-20:])
 
 
+REPORT_KINDS = ("report.ready", "report.updated")
+T0_KINDS = REPORT_KINDS + ("session.transcript_ready",)  # they need the session's t0
+
+
 def apply_webhook(db, env: dict) -> str:
-    """Apply one webhook. → applied | duplicate | unknown | stale. The row lock serialises the webhooks of a phase."""
+    """Apply one webhook. → applied | duplicate | unknown | stale. phase_guard and the row lock serialise the webhooks
+    of a phase. Row locks (services.SESSION_LOCK): the session row alone, or for a report (it writes cases.changed_at)
+    the case row then the session row; the t0 GET runs before them."""
     osid = str(env.get("session_id") or "")
-    s = db.get(PhaseSession, phase_id(osid), with_for_update=True) if osid else None
+    if not osid:
+        return "unknown"
+    with phase_guard(phase_id(osid)):
+        return _apply_webhook(db, env, osid)
+
+
+def _apply_webhook(db, env: dict, osid: str) -> str:
+    from .services import lock_session
+    pid = phase_id(osid)
+    kind, data = env.get("type"), env.get("data") or {}
+    t0 = None
+    if kind in T0_KINDS:  # a plain read, then the Orchestrator call with no row lock held
+        s0 = db.get(PhaseSession, pid)
+        o0 = state_of(s0) if s0 is not None else {}
+        if o0.get("sid") == osid and not o0.get("t0"):
+            t0 = _resolve_t0(s0)
+    s = lock_session(db, pid, case=kind in REPORT_KINDS)
     if s is None:
         return "unknown"
     o = state_of(s)
@@ -408,7 +492,8 @@ def apply_webhook(db, env: dict) -> str:
     last = int(o.get("last_seq") or 0)
     if seq and seq <= last:
         return "duplicate"
-    kind, data = env.get("type"), env.get("data") or {}
+    if t0 is not None and not o.get("t0"):
+        o = put(s, t0=t0)  # _t0 below finds it: no call under the lock (only phase_guard writers change orch)
     gap = bool(seq and seq > last + 1)
     if kind == "session.state_changed":
         _apply_state(db, s, data)
@@ -453,20 +538,26 @@ def apply_webhook(db, env: dict) -> str:
 
 
 def catch_up(sid: str):
-    """A seq gap: pull the state and the latest report (contract 5.3)."""
+    """A seq gap: pull the state and the latest report (contract 5.3). The calls run under phase_guard with no row lock;
+    the write locks the session row alone (no case column is written here)."""
     from .db import db_session
+    from .services import lock_session
     try:
-        with db_session() as db:
-            s = db.get(PhaseSession, sid, with_for_update=True)
+        with phase_guard(sid), db_session() as db:
+            s = db.get(PhaseSession, sid)  # plain read
             o = state_of(s)
             v = view(o["sid"])
-            put(s, state=v.get("state"), progress=v.get("progress"), hr_decision=v.get("hr_decision"))
             try:
                 rep = _call("GET", f"/sessions/{o['sid']}/report")
             except OrchError:
                 rep = None
+            t0 = _resolve_t0(s) if rep and not o.get("t0") else None
+            s = lock_session(db, sid, case=False)
+            put(s, state=v.get("state"), progress=v.get("progress"), hr_decision=v.get("hr_decision"))
             if rep:
                 put(s, report_v2=rep)
+                if t0 is not None and not state_of(s).get("t0"):
+                    put(s, t0=t0)
                 _t0(s)
                 s.report = team_report(s)
                 if s.status in ("in_progress", "evaluating"):

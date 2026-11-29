@@ -35,8 +35,8 @@ def get_case(db, cid: str) -> Case:
     return c
 
 
-def get_session(db, sid: str) -> PhaseSession:
-    s = db.get(PhaseSession, sid)
+def get_session(db, sid: str, lock: bool = False, case: bool = True) -> PhaseSession:
+    s = sv.lock_session(db, sid, case=case) if lock else db.get(PhaseSession, sid)
     if not s:
         raise HTTPException(404, "session_not_found")
     return s
@@ -293,7 +293,7 @@ class InviteIn(BaseModel):
 
 @router.post("/sessions/{sid}/invite")
 def invite(sid: str, body: InviteIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True)  # it writes the case row and the session row: locked first, in order
     sv.ensure_case_open(s.case)
     state = sv.phase_state(db, s)
     if state not in ("ready", "not_set_up", "canceled", "expired"):
@@ -314,10 +314,12 @@ def invite(sid: str, body: InviteIn, db=Depends(get_db)):
     for p in s.participants:
         if not p.revoked_at:
             sv.rotate_invite(p, s) if not p.token_nonce else None
-    sv.mail_everyone(db, s, "phase_invite")
     sv.touch(s.case)
     log(db, "invited", s.case_id, s.id, scheduled_at=s.scheduled_at.isoformat())
-    db.commit()
+    db.commit()  # status, link version and tokens; the locks go before SMTP (10 s per mail when it is slow)
+    with db.no_autoflush:  # no row written (locked) while the mails go out: the statuses are flushed at the commit
+        sv.mail_everyone(db, s, "phase_invite")
+    db.commit()  # the session's and participants' mail status (session-only: no case lock needed)
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s) | {"links": links_dict(s)}
 
@@ -331,7 +333,9 @@ class TimelineIn(BaseModel):
 
 @router.put("/sessions/{sid}/schedule")
 def change_timeline(sid: str, body: TimelineIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    # the session row alone, re-read under its lock: a candidate start (or another HR action) that commits first is
+    # seen, and refused below like any running phase
+    s = get_session(db, sid, lock=True, case=False)
     sv.ensure_case_open(s.case)
     if s.status != "invited":
         raise HTTPException(409, "not_invited")
@@ -341,10 +345,12 @@ def change_timeline(sid: str, body: TimelineIn, db=Depends(get_db)):
         r = db.get(RescheduleRequest, body.request_id)
         if r and r.session_id == s.id and r.status == "open":
             r.status, r.resolved_at = "accepted", now()
-    if body.notify:
-        sv.mail_everyone(db, s, "reschedule", reason=body.reason or "")
     log(db, "timeline_changed", s.case_id, s.id, scheduled_at=s.scheduled_at.isoformat(), reason=body.reason)
-    db.commit()
+    db.commit()  # time, link version and request first (as invite): no row is locked while the mails go out
+    if body.notify:
+        with db.no_autoflush:
+            sv.mail_everyone(db, s, "reschedule", reason=body.reason or "")
+        db.commit()  # the session's and participants' mail status
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     overlap = [n.order for n in s.case.sessions if n.order > s.order and n.scheduled_at and sv.aware(n.scheduled_at) <= s.scheduled_at]
     return sv.session_dict(db, s) | {"links": links_dict(s), "overlap_warning": overlap}
@@ -352,15 +358,17 @@ def change_timeline(sid: str, body: TimelineIn, db=Depends(get_db)):
 
 @router.post("/sessions/{sid}/cancel")
 def cancel(sid: str, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True, case=False)  # as in change_timeline
     if s.status != "invited":
         raise HTTPException(409, "not_invited")
     s.status = "canceled"
-    sv.mail_everyone(db, s, "cancel")
     for r in db.scalars(select(RescheduleRequest).where(RescheduleRequest.session_id == sid, RescheduleRequest.status == "open")):
         r.status, r.resolved_at = "declined", now()
     log(db, "canceled", s.case_id, s.id)
-    db.commit()
+    db.commit()  # as invite: the cancel first, no row locked while the mails go out
+    with db.no_autoflush:
+        sv.mail_everyone(db, s, "cancel")
+    db.commit()  # the session's and participants' mail status
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s)
 
@@ -371,7 +379,7 @@ class SkipIn(BaseModel):
 
 @router.post("/sessions/{sid}/skip")
 def skip(sid: str, body: SkipIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True)  # as in invite
     sv.ensure_case_open(s.case)
     if s.status in ("in_progress", "evaluating", "done"):
         raise HTTPException(409, "already_run")
@@ -403,9 +411,12 @@ class ExtendIn(BaseModel):
 
 @router.post("/sessions/{sid}/oa/extend")
 def extend(sid: str, body: ExtendIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    # the session row alone (SESSION_LOCK), oa_state re-read under it: an extend never erases a submit committed meanwhile
+    s = sv.lock_session(db, sid, case=False)
+    if not s:
+        raise HTTPException(404, "session_not_found")
     st = dict(s.oa_state or {})
-    if s.status != "in_progress" or not st.get("deadline"):
+    if s.status != "in_progress" or not st.get("deadline") or st.get("submitted_at"):
         raise HTTPException(409, "not_running")
     st["deadline"] = (datetime.fromisoformat(st["deadline"]) + timedelta(minutes=body.minutes)).isoformat()
     s.oa_state = st
@@ -473,19 +484,25 @@ def ai_decision(sid: str, body: AiDecisionIn, a: Actor = Depends(require_hr), db
     when = sv.aware(body.new_scheduled_at).timestamp() if body.new_scheduled_at else None
     if body.choice == "reschedule" and (not when or when <= now().timestamp()):
         raise HTTPException(422, "new_time_required")
-    db.refresh(s, with_for_update=True)
-    try:
-        r = orch.hr_decision(s, body.choice, a.sub, when)
-    except orch.OrchError as e:
-        raise orch.unavailable(e)
-    if not r["ok"]:
+    resched = body.choice == "reschedule"
+    with orch.phase_guard(sid):  # one Orchestrator writer of the phase; the session row alone, never across the calls
+        sv.lock_session(db, sid, case=False)
+        try:
+            r = orch.outside_row_lock(db, s, lambda s: orch.hr_decision(s, body.choice, a.sub, when))
+        except orch.OrchError as e:
+            raise orch.unavailable(e)
+        if not r["ok"]:
+            db.commit()
+            raise HTTPException(409, {"reason": "rejected", "rejected": r["rejected"]})
+        if resched:  # the candidate has not seen any question yet: same link, new time
+            s.scheduled_at = sv.aware(body.new_scheduled_at)
+        log(db, "ai_decision", s.case_id, sid, choice=body.choice)
         db.commit()
-        raise HTTPException(409, {"reason": "rejected", "rejected": r["rejected"]})
-    if body.choice == "reschedule":  # the candidate has not seen any question yet: same link, new time
-        s.scheduled_at = sv.aware(body.new_scheduled_at)
-        sv.mail_candidate(db, s, "reschedule", link=sv.candidate_url(s))
-    log(db, "ai_decision", s.case_id, sid, choice=body.choice)
-    db.commit()
+    if resched:  # after the commit, as invite: no row is written (so none locked) while SMTP runs
+        with db.no_autoflush:
+            # reschedule.*.txt reads `reason` (StrictUndefined); hr_decision carries none (contract 5.1)
+            sv.mail_candidate(db, s, "reschedule", link=sv.candidate_url(s), reason="")
+        db.commit()
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s)
 
@@ -497,7 +514,7 @@ class EvaluationIn(BaseModel):
 
 @router.put("/sessions/{sid}/evaluation")
 def evaluation(sid: str, body: EvaluationIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True)  # as in invite
     sv.ensure_case_open(s.case)
     if body.decision not in (None, "pass", "fail", "hold"):
         raise HTTPException(422, "bad_decision")
@@ -589,9 +606,11 @@ def resend(sid: str, pid: str, db=Depends(get_db)):
     if not p or p.session_id != sid or p.revoked_at:
         raise HTTPException(404, "not_found")
     sv.rotate_invite(p, s)  # old link dies
+    db.commit()  # as invite: the new token first, the participant row not locked while the mail goes out
     if s.status == "invited":
-        sv.mail_interviewer(db, s, p, "invite")
-    db.commit()
+        with db.no_autoflush:
+            sv.mail_interviewer(db, s, p, "invite")
+        db.commit()  # its mail status
     return links_dict(s)
 
 
@@ -620,13 +639,18 @@ def decline_request(sid: str, rid: str, body: DeclineIn, db=Depends(get_db)):
     if not r or r.session_id != sid or r.status != "open":
         raise HTTPException(404, "not_found")
     r.status, r.resolved_at, r.hr_note = "declined", now(), body.note
-    sv.mail_candidate(db, s, "request_declined", note=body.note or "")
-    db.commit()
+    db.commit()  # as invite: the request row is not locked while the mail goes out
+    with db.no_autoflush:
+        sv.mail_candidate(db, s, "request_declined", note=body.note or "")
+    db.commit()  # the session's mail status
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s)
 
 
 # ─── integrity review (SOW-04 §6) ────────────────────────────────────────────
+
+REVIEW_STATUSES = ("unreviewed", "confirmed", "dismissed")
+
 
 class ReviewIn(BaseModel):
     review_status: str
@@ -635,16 +659,18 @@ class ReviewIn(BaseModel):
 
 @router.patch("/sessions/{sid}/integrity/{eid}")
 def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
-    if body.review_status not in ("unreviewed", "confirmed", "dismissed"):
+    if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")
+    s = get_session(db, sid, lock=True)  # case row, session row, then event rows; reviews of a session one at a time
     e = db.get(IntegrityEvent, eid)
     if not e or e.session_id != sid:
         raise HTTPException(404, "not_found")
     e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
-    s = get_session(db, sid)
+    sv.after_integrity_review(db, s, [e])  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     log(db, "integrity_review", s.case_id, sid, event=eid, status=body.review_status)
     db.commit()
+    events.publish("integrity_updated", case_id=s.case_id, session_id=sid)  # always: the counts / block moved
     sv.schedule_rollup(s.case_id)
     return sv.event_dict(e)
 
@@ -657,15 +683,19 @@ class BulkReviewIn(BaseModel):
 
 @router.post("/sessions/{sid}/integrity/review")
 def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db)):
-    s = get_session(db, sid)
-    n = 0
-    for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.kind == body.kind)):
+    if body.review_status not in REVIEW_STATUSES:
+        raise HTTPException(422, "bad_status")
+    s = get_session(db, sid, lock=True)  # as in review_event
+    rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
+                                                        IntegrityEvent.kind == body.kind)))
+    for e in rows:
         e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
-        n += 1
+    sv.after_integrity_review(db, s, rows)  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     db.commit()
+    events.publish("integrity_updated", case_id=s.case_id, session_id=sid)  # as in review_event
     sv.schedule_rollup(s.case_id)
-    return {"updated": n}
+    return {"updated": len(rows)}
 
 
 # ─── bank (SOW-03 §3) ────────────────────────────────────────────────────────

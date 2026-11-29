@@ -24,7 +24,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import delete, event, select, text
+from sqlalchemy.orm import Session
 
 from . import bank, config, evaluator, events, mail, runner, security
 from .db import db_session
@@ -234,9 +235,10 @@ def event_dict(e: IntegrityEvent) -> dict:
 
 def integrity_counts(db, sid: str) -> dict:
     evs = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.counted.is_(True))).all()
-    return {"total": sum(1 for e in evs if e.review_status != "dismissed"),
+    live = [e for e in evs if not (e.details or {}).get("stale")]  # a stale server event is not counted (it can be confirmed)
+    return {"total": sum(1 for e in live if e.review_status != "dismissed"),
             "confirmed": sum(1 for e in evs if e.review_status == "confirmed"),
-            "unreviewed": sum(1 for e in evs if e.review_status == "unreviewed")}
+            "unreviewed": sum(1 for e in live if e.review_status == "unreviewed")}
 
 
 def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
@@ -368,10 +370,16 @@ def oa_submit(db, s: PhaseSession, auto: bool):
     st = dict(s.oa_state or {})
     if st.get("submitted_at"):
         return
-    st["submitted_at"], st["auto"] = now().isoformat(), auto
-    s.oa_state = st
-    st = dict(st)
-    st["result"] = oa_grade(db, s)
+    result = oa_grade(db, s)  # the code runner, before any row lock (it can take seconds)
+    s = lock_session(db, s.id)  # case row, then session row (see SESSION_LOCK)
+    if (s.oa_state or {}).get("submitted_at"):  # submitted meanwhile (the candidate and the sweeper at once)
+        db.commit()  # nothing to write: let the locks go
+        return
+    graded = {k: st[k] for k in ("answers", "drafts", "language") if k in st}  # the answers that were graded
+    # merged into oa_state as it is under the lock: a Run counted or an extend committed meanwhile is kept
+    runs = (s.oa_state or {}).get("runs") or {}  # and the result counts that Run too (the count read under the lock)
+    result = {**result, "coding": [{**c, "runs": runs.get(c["task_id"], c["runs"])} for c in result["coding"]]}
+    st = {**(s.oa_state or {}), **graded, "submitted_at": now().isoformat(), "auto": auto, "result": result}
     s.oa_state = st
     s.status, s.ended_at = "evaluating", now()
     touch(s.case)
@@ -394,7 +402,8 @@ def evidence_ctx(db, s: PhaseSession) -> dict:
     lines = [{"speaker": l.speaker, "role": l.role, "text": l.text, "t": l.t}
              for l in db.scalars(select(TranscriptLine).where(TranscriptLine.session_id == s.id).order_by(TranscriptLine.t))]
     ctx = {"type": s.type, "mode": s.mode, "language": s.case.language, "position": s.case.position,
-           "events": evs, "transcript": lines}
+           "events": evs, "transcript": lines, "server_checking": bool((s.live or {}).get("server_checking")),
+           "server_not_checked": list(((s.live or {}).get("server_proctor") or {}).get("not_checked") or [])}
     if s.type == "oa":
         ctx["oa"] = (s.oa_state or {}).get("result")
     elif s.type == "screening":
@@ -423,14 +432,21 @@ def run_post_session(sid: str, wait_s: float = 0):
         time.sleep(wait_s)  # let the last transcript lines / chunks arrive
     try:
         with db_session() as db:
-            s = db.get(PhaseSession, sid)
+            s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK); held for a few ms
             if s is None:
                 return
+            # once per session: a re-evaluate or another scorecard keeps the earlier check (late parts go through
+            # finalize_part), and a check that is running now is not started a second time
+            checking = server_proctor_enabled(s)
+            if checking:
+                live = s.live or {}
+                checking = "server_proctor" not in live and not live.get("server_checking")
+            if checking:  # the report says "server check running" from its first moment
+                s.live = _checking_live(s.live or {})
+            db.commit()  # before the LLM call: the flag is visible at once, and no row lock is held while it runs
             from . import orchestrator as orch
-            if orch.state_of(s).get("report_v2"):
-                # the Inspector's report came through the Orchestrator (#17): rebuilt from it, never re-graded here
-                rep = orch.team_report(s)
-            else:
+            rep = None
+            if not orch.state_of(s).get("report_v2"):  # a voice phase with the Inspector's report is never re-graded
                 try:
                     ctx = evidence_ctx(db, s)
                     rep = evaluator.evaluate({**ctx, "session_id": s.id, "jd_text": s.case.jd_text}) if ai_assist(s) else evaluator.manual(ctx)
@@ -440,15 +456,521 @@ def run_post_session(sid: str, wait_s: float = 0):
                     rep = {"version": 2, "session_type": s.type, "mode": s.mode, "source": "fallback", "score": score,
                            "overall_score": score, "summary": f"AI evaluation unavailable ({e}).", "items": [],
                            "strengths": [], "concerns": [], "integrity": None, "integrity_note": ""}
+            # the write locks again, in the same order: it waits for a review / the check's finish in flight and sees
+            # what they committed during the LLM call; the integrity part is computed again from the rows as they are
+            # now, not from the events read before the call
+            s = lock_session(db, sid)
+            if s is None:
+                return
+            if orch.state_of(s).get("report_v2"):
+                # the Inspector's report came through the Orchestrator (#17): rebuilt from it (as it is now, under the
+                # lock), never re-graded here; it has no integrity part (Phase 2 is not proctored)
+                rep = orch.team_report(s)
+            if rep is None:  # report_v2 was there at the first lock (so no grading) and is gone now: nothing to write
+                logger.warning("post-session: report_v2 gone at the write for session %s; nothing written", sid)
+                return
             s.report = rep
+            if rep.get("integrity") is not None:  # the fallback report keeps None
+                _refresh_from_live(db, s)
             if s.status == "evaluating":
                 s.status = "done"
             touch(s.case)
             case_id = s.case_id
         events.publish("report_ready", case_id=case_id, session_id=sid)
+        if checking:  # a separate job, after the report is out: it never delays it
+            start_server_proctor(sid)
         schedule_rollup(case_id)
     except Exception:  # noqa: BLE001
         logger.exception("post-session job failed for %s", sid)
+
+
+# ─── server video check (after the report; ai-services /bridge/proctor/analyze) ──────────────────────────────────────
+
+SERVER_PROCTOR_POLL_S = 10   # seconds between looks at the parts' status
+SERVER_PROCTOR_WAIT_S = 180  # give up waiting for a part to be `ready` after this long
+SERVER_THUMBS = 3            # thumbnails per server event
+SERVER_PROCTOR_RETRY_S = (120, 600)  # after a 503 "busy" / "timeout": try again after 120 s, then after 600 s more
+# (a "too_slow" analysis, one that ran out of time with the worker free, is not retried: it ends "not checked" at once)
+SERVER_DEDUP_KINDS = ("gaze_away", "face_absent", "multiple_faces")  # kinds the browser also reports
+SERVER_DEDUP_OVERLAP = 0.5   # a server event overlapping a browser twin by this share of the shorter one is the same moment
+SERVER_DEDUP_PAD_S = 2.0     # or, with a counted twin, either one starting inside the other or this long after its end
+# (the same as ai-services check_pad_s)
+_sleep = time.sleep          # replaced in tests
+_SP_LOCK = threading.Lock()
+_SP_ACTIVE: set[str] = set()  # sessions whose job is running in this process
+_SP_AGAIN: set[str] = set()   # a late part arrived while the job was running: one more pass
+
+
+SERVER_PROCTOR_STUCK_S = 25 * 60  # a `server_checking` flag older than this, with no job running here, is a dead job
+
+
+def server_proctor_enabled(s: PhaseSession) -> bool:
+    """Phase 1/3, proctoring on, AI assistance on, consent given, bridge configured (screening is never checked)."""
+    return (s.type in ("oa", "interview") and (s.structure or {}).get("proctoring", "standard") != "off"
+            and ai_assist(s) and s.consent_at is not None and bool(config.AI_SERVICES_URL and config.AI_BRIDGE_KEY))
+
+
+def _checking_live(live: dict) -> dict:
+    return {**live, "server_checking": True, "server_checking_since": time.time()}
+
+
+def restart_stuck_server_proctors() -> int:
+    """Start again the job of every session whose flag says "checking" but whose job is gone (the backend restarted while
+    it ran). The backend is one process, so `_SP_ACTIVE` knows every running job. Returns how many were restarted."""
+    with db_session() as db:
+        ids = [s.id for s in db.scalars(select(PhaseSession).where(PhaseSession.type.in_(("oa", "interview")),
+                                                                  PhaseSession.status.in_(("evaluating", "done"))))
+               if (s.live or {}).get("server_checking")
+               and time.time() - float((s.live or {}).get("server_checking_since") or 0) > SERVER_PROCTOR_STUCK_S]
+    n = 0
+    for sid in ids:
+        if not _server_proctor_running(sid):
+            start_server_proctor(sid)
+            n += 1
+    return n
+
+
+def _server_proctor_running(sid: str) -> bool:
+    with _SP_LOCK:
+        return sid in _SP_ACTIVE
+
+
+def start_server_proctor(sid: str):
+    threading.Thread(target=run_server_proctor, args=(sid,), daemon=True).start()
+
+
+def run_server_proctor(sid: str, poll_s: float = SERVER_PROCTOR_POLL_S, wait_s: float = SERVER_PROCTOR_WAIT_S) -> None:
+    """Ask ai-services to re-check the phase's recorded video; store the server events and checks, make thumbnails, refresh
+    the report's integrity part. One job per session at a time: a second call while it runs only queues one more pass."""
+    with _SP_LOCK:
+        if sid in _SP_ACTIVE:
+            _SP_AGAIN.add(sid)
+            return
+        _SP_ACTIVE.add(sid)
+    try:
+        while True:
+            _server_proctor_pass(sid, poll_s, wait_s)
+            with _SP_LOCK:
+                if sid not in _SP_AGAIN:
+                    _SP_ACTIVE.discard(sid)
+                    return
+                _SP_AGAIN.discard(sid)
+    except BaseException:
+        with _SP_LOCK:
+            _SP_ACTIVE.discard(sid)
+            _SP_AGAIN.discard(sid)
+        raise
+
+
+def _part_view(p: RecordingPart) -> dict:
+    end = p.ended_at or p.last_chunk_at
+    return {"id": p.id, "path": f"{p.session_id}/rec/{p.id}.webm", "started_at": ts(p.started_at), "ended_at": ts(end)}
+
+
+def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
+    with db_session() as db:
+        s = lock_session(db, sid, case=False)  # `live` is rewritten whole below: no other writer in between
+        if s is None:
+            return
+        if not server_proctor_enabled(s):
+            stuck = bool((s.live or {}).get("server_checking"))  # a flag left by a job that can no longer run
+            if not stuck:
+                return
+            prev = (s.live or {}).get("server_proctor")  # an earlier pass's stored result (a late-part re-run was left)
+        else:
+            stuck = False
+            s.live = _checking_live(s.live or {})
+    if stuck:  # clear it the same way a finished check does: report block recomputed, integrity_updated published
+        if isinstance(prev, dict) and isinstance(prev.get("not_checked"), list):  # its events are stored and shown
+            _server_proctor_finish(sid, [str(x) for x in prev["not_checked"]],
+                                   {k: prev.get(k) for k in ("video_s", "analyzed_s")})
+        else:
+            _server_proctor_finish(sid, ["server_video"], {})
+        return
+    not_checked: list[str] = ["server_video"]
+    coverage: dict = {}
+    try:
+        waited = 0.0
+        while True:
+            with db_session() as db:
+                parts = [p for p in db.scalars(select(RecordingPart).where(RecordingPart.session_id == sid)
+                                               .order_by(RecordingPart.started_at)) if p.status != "deleted"]
+                busy = any(p.status != "ready" for p in parts)
+            if not busy or waited >= wait_s:
+                break
+            _sleep(poll_s)
+            waited += poll_s
+        with _SP_LOCK:
+            _SP_AGAIN.discard(sid)  # a part that finished before this point is in the request below
+        with db_session() as db:
+            s = db.get(PhaseSession, sid)
+            ready = [_part_view(p) for p in db.scalars(select(RecordingPart).where(
+                RecordingPart.session_id == sid, RecordingPart.status == "ready").order_by(RecordingPart.started_at))]
+            browser = [e for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid))
+                       if (e.details or {}).get("source") != "server"]
+            payload = {"session_id": sid, "phase": s.type,
+                       "started_at": ts(s.started_at) if s.started_at else (ready[0]["started_at"] if ready else ts(now())),
+                       "ended_at": ts(s.ended_at) if s.ended_at else (max([p["ended_at"] for p in ready], default=ts(now()))),
+                       "parts": [{k: p[k] for k in ("path", "started_at", "ended_at")} for p in ready],
+                       "browser_events": [{"id": e.id, "kind": e.kind, "started_at": ts(e.started_at),
+                                           "ended_at": ts(e.ended_at or e.started_at)} for e in browser]}
+        data = None
+        if ready:
+            budget = evaluator.proctor_budget_s(sum(max(0.0, p["ended_at"] - p["started_at"]) for p in ready))
+            payload["budget_s"] = budget  # the route uses the same budget, so both sides agree
+            for wait in (0, *SERVER_PROCTOR_RETRY_S):  # one analysis at a time there: "busy" / "timeout" get a retry
+                if wait:
+                    logger.info("server proctor: analysis %s, retry in %d s", detail, wait)
+                    _sleep(wait)
+                data, _, detail = evaluator._bridge_detail("/proctor/analyze", payload,
+                                                           budget + evaluator.PROCTOR_TIMEOUT_EXTRA_S)
+                if data is not None or detail not in evaluator.PROCTOR_RETRY_DETAILS:
+                    break
+        if data is not None:
+            try:
+                coverage = data.get("coverage") or {}
+                not_checked = [str(x) for x in coverage.get("not_checked") or []]
+                thumbs = _store_server_result(sid, data)
+            except Exception as e:  # noqa: BLE001 — the message may hold candidate data
+                logger.warning("server proctor: storing the result failed: %s", type(e).__name__)
+                not_checked = sorted({*not_checked, "server_video"})
+                thumbs = []
+            try:  # a thumbnail never turns a stored check into "not checked"
+                _server_thumbnails(sid, thumbs, ready)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("server proctor: thumbnails failed: %s", type(e).__name__)
+            logger.info("server proctor: events=%d checks=%d not_checked=%s", len(data.get("new_events") or []),
+                        len(data.get("checks") or []), not_checked)
+        else:
+            logger.info("server proctor: no result (parts=%d)", len(ready))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("server proctor failed: %s", type(e).__name__)
+        not_checked = ["server_video"]
+    _server_proctor_finish(sid, not_checked, coverage)
+
+
+def _overlap_share(a0: float, a1: float, b0: float, b1: float) -> float:
+    """Overlap of [a0, a1] and [b0, b1] as a share of the shorter one (a point inside the other is 1.0)."""
+    shorter = min(a1 - a0, b1 - b0)
+    inter = min(a1, b1) - max(a0, b0)
+    if shorter <= 0:
+        return 1.0 if inter >= 0 else 0.0
+    return max(0.0, inter) / shorter
+
+
+def _twin_kind(kind: str, b: IntegrityEvent) -> bool:
+    """The browser event `b` can repeat a server event of `kind`: the same kind, or a server face_absent against a
+    browser gaze_away with reason "no_face" (the browser's own no-face look-away)."""
+    if kind not in SERVER_DEDUP_KINDS or b.started_at is None:
+        return False
+    return b.kind == kind or (kind == "face_absent" and b.kind == "gaze_away"
+                              and (b.details or {}).get("reason") == "no_face")
+
+
+def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | None:
+    """The browser event that already covers this server event's moment, or None.
+
+    A `_twin_kind` browser event overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or, for a counted
+    one, either event starting inside the other or within SERVER_DEDUP_PAD_S after the other's end (one side closed its
+    episode early, the other kept its own open); the largest overlap wins, a tie goes to the earlier start (then the
+    smaller id), whatever the order of `browser`. A browser event HR dismissed never absorbs one (the server row counts
+    and HR reviews it). Used by the job and again after every HR review (`recheck_server_duplicates`)."""
+    kind = ne.get("kind")
+    if kind not in SERVER_DEDUP_KINDS:
+        return None
+    s0, s1 = float(ne["start_ts"]), float(ne["end_ts"])
+    best, best_share = None, -1.0
+    for b in sorted((b for b in browser if _twin_kind(kind, b)), key=lambda b: (ts(b.started_at), str(b.id or ""))):
+        if b.review_status == "dismissed":
+            continue
+        b0 = ts(b.started_at)
+        b1 = ts(b.ended_at) if b.ended_at else b0
+        share = _overlap_share(s0, s1, b0, b1)
+        starts_in = bool(b.counted) and (b0 - 1e-9 <= s0 <= b1 + SERVER_DEDUP_PAD_S + 1e-9
+                                         or s0 - 1e-9 <= b0 <= s1 + SERVER_DEDUP_PAD_S + 1e-9)
+        if (share >= SERVER_DEDUP_OVERLAP - 1e-9 or starts_in) and share > best_share:
+            best, best_share = b, share
+    return best
+
+
+def _upsert_server_event(db, sid: str, ne: dict, existing: dict, severity: dict) -> IntegrityEvent:
+    """Insert, or update by episode_id: the review fields of an existing event are never touched."""
+    details = {**(ne.get("details") or {}), "source": "server", "confidence": ne.get("confidence")}
+    start = datetime.fromtimestamp(float(ne["start_ts"]), tz=timezone.utc)
+    end = datetime.fromtimestamp(float(ne["end_ts"]), tz=timezone.utc)
+    e = existing.get(ne["episode_id"])
+    if e is None:
+        e = IntegrityEvent(session_id=sid, episode_id=ne["episode_id"], kind=ne["kind"],
+                           severity=severity.get(ne["kind"], "medium"), counted=bool(ne["counted"]),
+                           started_at=start, ended_at=end, details=details)
+        db.add(e)
+    else:
+        e.kind, e.severity, e.counted = ne["kind"], severity.get(ne["kind"], "medium"), bool(ne["counted"])
+        e.started_at, e.ended_at, e.details = start, end, details
+    return e
+
+
+def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
+    """Write the result: upsert server events (one that repeats a browser event's moment is stored uncounted with
+    details.duplicate_of, see `_browser_twin`), drop or mark stale the ones the new result lacks, write the checks on
+    browser events. Returns (event id, thumb_ts) for each server event."""
+    from .routes.room import SEVERITY  # late: routes import services
+    out: list[tuple[str, list[float]]] = []
+    with db_session() as db:
+        lock_session(db, sid)  # first, before any event row (SESSION_LOCK): a review waits for the store, no cycle
+        rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid)))
+        existing = {e.episode_id: e for e in rows if (e.details or {}).get("source") == "server"}
+        new_ids = {ne["episode_id"] for ne in data.get("new_events") or []}
+        browser = [e for e in rows if (e.details or {}).get("source") != "server"]
+        for ne in data.get("new_events") or []:
+            # server_counted: the detector's own value, kept so a review can restore it (`recheck_server_duplicates`)
+            ne = {**ne, "details": {**(ne.get("details") or {}), "server_counted": bool(ne["counted"])}}
+            twin = _browser_twin(ne, browser)
+            if twin is not None:  # the browser event counts this moment (its server_check carries the confirmation)
+                ne = {**ne, "counted": False, "details": {**ne["details"], "duplicate_of": twin.id}}
+            e = _upsert_server_event(db, sid, ne, existing, SEVERITY)
+            db.flush()
+            existing[ne["episode_id"]] = e
+            out.append((e.id, [float(x) for x in ne.get("thumb_ts") or []][:SERVER_THUMBS]))
+        gone: list[str] = []
+        for eid, e in list(existing.items()):
+            if eid in new_ids:
+                continue
+            deleted = 0
+            if e.review_status == "unreviewed":  # conditional: HR may have reviewed it since this transaction started
+                deleted = db.execute(delete(IntegrityEvent).where(
+                    IntegrityEvent.id == e.id, IntegrityEvent.review_status == "unreviewed"),
+                    execution_options={"synchronize_session": False}).rowcount
+            if deleted:
+                gone.append(e.id)
+            else:
+                db.refresh(e)
+                e.details = {**(e.details or {}), "stale": True}
+        by_id = {e.id: e for e in rows}
+        for c in data.get("checks") or []:
+            e = by_id.get(str(c.get("event_id")))
+            if e is not None and (e.details or {}).get("source") != "server":
+                d = {k: v for k, v in (e.details or {}).items() if k != "server_static"}
+                d.update(server_check=c.get("server_check"), server_confidence=c.get("confidence"))
+                if (c.get("details") or {}).get("static"):  # seen, but the only extra face was a still picture
+                    d["server_static"] = True
+                e.details = d
+    for eid in gone:  # only after the commit
+        shutil.rmtree(os.path.join(config.MEDIA_DIR, sid, "integrity", eid), ignore_errors=True)
+    return out
+
+
+def _server_thumbnails(sid: str, items: list[tuple[str, list[float]]], parts: list[dict]) -> None:
+    """One ffmpeg still per thumb_ts (at most 3) into MEDIA_DIR/{sid}/integrity/{event id}/{i}.jpg, like browser frames."""
+    for event_id, stamps in items:
+        if not stamps:
+            continue
+        d = os.path.join(config.MEDIA_DIR, sid, "integrity", event_id)
+        made = 0
+        for t in stamps[:SERVER_THUMBS]:
+            part = next((p for p in parts if p["started_at"] <= t <= p["ended_at"]), None) \
+                or next((p for p in reversed(parts) if p["started_at"] <= t), None)
+            if part is None:
+                continue
+            src = os.path.join(config.MEDIA_DIR, part["path"])
+            out = os.path.join(d, f"{made}.jpg")
+            try:
+                os.makedirs(d, exist_ok=True)
+                ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{max(0.0, t - part['started_at']):.2f}",
+                                     "-i", src, "-frames:v", "1", out], capture_output=True, timeout=60).returncode == 0
+            except Exception:  # noqa: BLE001 — a failed still is skipped
+                ok = False
+            if ok and os.path.exists(out) and os.path.getsize(out) > 0:
+                made += 1
+            elif os.path.exists(out):
+                os.remove(out)
+        if made:
+            with db_session() as db:
+                ev = db.get(IntegrityEvent, event_id)
+                if ev is not None:  # deleted meanwhile (a later pass dropped it)
+                    ev.frames = made
+
+
+def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> None:
+    """Clear the flag and recompute the report's integrity part in place (also after a failed check)."""
+    case_id = None
+    try:
+        with db_session() as db:
+            s = lock_session(db, sid)  # first: case row, session row, then event rows (see SESSION_LOCK)
+            if s is None:
+                return
+            s.live = {**(s.live or {}), "server_checking": False,
+                      "server_proctor": {"at": iso(now()), "not_checked": not_checked,
+                                         "video_s": coverage.get("video_s"), "analyzed_s": coverage.get("analyzed_s")}}
+            # decide the duplicates again against every browser event: a review committed while the store step ran
+            # (the store read it unreviewed; its own re-decision did not see the new server rows yet) is honoured
+            browser = [e for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid))
+                       if (e.details or {}).get("source") != "server"]
+            n = recheck_server_duplicates(db, sid, browser)
+            if n:
+                db.flush()
+                logger.info("server proctor: %d server events re-decided at finish", n)
+            if _refresh_report_integrity(db, s, server_checking=False, not_checked=not_checked):
+                touch(s.case)
+            case_id = s.case_id
+        events.publish("integrity_updated", case_id=case_id, session_id=sid)
+        schedule_rollup(case_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("server proctor: refreshing the report failed: %s", type(e).__name__)
+
+
+def _refresh_report_integrity(db, s: PhaseSession, server_checking: bool, not_checked: list[str]) -> bool:
+    """Recompute the report's integrity part in place from the stored events. False when there is nothing to refresh (no
+    report yet, or a screening phase, which is not proctored)."""
+    if s.report is None or s.type == "screening":
+        return False
+    evs = [event_dict(e) for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id))]
+    block, note = evaluator.integrity_block(evs, server_checking=server_checking, not_checked=not_checked)
+    s.report = {**s.report, "integrity": block, "integrity_note": note}
+    return True
+
+
+def _near(kind: str, s0: float, s1: float, b: IntegrityEvent) -> bool:
+    """The browser event could be this server event's twin: a `_twin_kind`, overlapping or within SERVER_DEDUP_PAD_S."""
+    if not _twin_kind(kind, b):
+        return False
+    b0 = ts(b.started_at)
+    b1 = ts(b.ended_at) if b.ended_at else b0
+    return b0 - SERVER_DEDUP_PAD_S - 1e-9 <= s1 and s0 <= b1 + SERVER_DEDUP_PAD_S + 1e-9
+
+
+def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> int:
+    """After HR reviewed events: decide again, with `_browser_twin`, whether each server event that points at, or lies
+    near, a reviewed browser event repeats a browser event's moment (dismissing the twin makes the server event count,
+    un-dismissing it makes it a duplicate again). Only `counted` (back to details.server_counted, the detector's own
+    value, when it is no longer a duplicate) and details.duplicate_of change. Review fields and browser rows are never
+    touched; a stale server event, or one stored before server_counted existed, is left as is. Returns how many
+    changed."""
+    rb = [e for e in reviewed if (e.details or {}).get("source") != "server" and e.started_at is not None]
+    if not rb:
+        return 0
+    rb_ids = {e.id for e in rb}
+    rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid)))
+    browser = [e for e in rows if (e.details or {}).get("source") != "server"]
+    n = 0
+    for e in rows:
+        d = e.details or {}
+        if d.get("source") != "server" or d.get("stale") or "server_counted" not in d or e.started_at is None:
+            continue
+        s0 = ts(e.started_at)
+        s1 = ts(e.ended_at) if e.ended_at else s0
+        if d.get("duplicate_of") not in rb_ids and not any(_near(e.kind, s0, s1, b) for b in rb):
+            continue
+        twin = _browser_twin({"kind": e.kind, "start_ts": s0, "end_ts": s1}, browser)
+        counted = False if twin is not None else bool(d["server_counted"])
+        dup = twin.id if twin is not None else None
+        if counted == bool(e.counted) and dup == d.get("duplicate_of"):
+            continue
+        nd = {k: v for k, v in d.items() if k != "duplicate_of"}
+        if dup is not None:
+            nd["duplicate_of"] = dup
+        e.counted, e.details = counted, nd
+        n += 1
+    return n
+
+
+# Row locks (Postgres; SQLite has no FOR UPDATE and ignores them). ONE order everywhere, so no wait cycle can form:
+#   1. the case row, 2. the session row, 3. event rows.
+# - Every transaction that writes the case row and a session row (HR reviews, the check's finish, the grading's two
+#   writes, the evaluation PUT, invite, skip, OA submit), and the check's store step, takes 1 then 2 with `lock_session`
+#   as its first locking statement, before any write (plain reads may come first: oa_submit's load, the grading's
+#   evidence). It has to be an explicit lock: a flush writes `cases` before `sessions` whatever the order of the
+#   assignments, and an autoflush can write `sessions` first, so the flush alone gives no order. lock_session checks
+#   that nothing is pending, and that nothing was flushed in the transaction, when it is called (raises with
+#   config.STRICT_LOCKS, as in the tests; logs otherwise).
+# - Event rows are locked only after that (by a flush: reviews, the finish, the store), or alone, one row and nothing
+#   else held (the room's late "end", a thumbnail count).
+# - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag; `oa_state`: the OA
+#   start, the candidate's answer / code / run saves and HR's extend; `status`: HR's reschedule and cancel) lock it
+#   alone (`case=False`), re-read what they check and change under the lock, and never take the case row after it;
+#   writers of the case row only (scorecard, roll-up, decisions) lock nothing else.
+# - Phase 2 by voice (orchestrator.py): the webhooks lock the session row alone, or for a report (cases.changed_at)
+#   case then session with lock_session; the voice routes and the catch-up lock the session row alone and make their
+#   Orchestrator / LiveKit calls with no row lock (orchestrator.outside_row_lock), one writer of a phase at a time
+#   under orchestrator.phase_guard (in-process, always taken before any row lock). The AI reschedule mails after commit.
+# FOR NO KEY UPDATE, not FOR UPDATE, on both rows: an INSERT that references a row (an integrity event, a scorecard, a
+# participant -> the session; a case decision -> the case) takes FOR KEY SHARE on it, which NO KEY UPDATE lets through,
+# so the candidate's events never wait for a lock holder. No lock is held across a slow call (LLM, code runner,
+# Orchestrator, LiveKit, SMTP): the grading commits its "checking" flag before the LLM call and locks again to write;
+# OA submit and the candidate's Run run the code before they lock; the voice routes use outside_row_lock; invite,
+# reschedule, cancel, the AI reschedule, the request decline and the interviewer resend commit their change before
+# they mail (under no_autoflush), then write the mail statuses (session, participant rows) in a second short
+# transaction. The only rows held are ones the transaction just INSERTed (a new interviewer mailed by
+# add-interviewers, the candidate's reschedule request, a Web Speech answer before its follow-up) with the FOR KEY
+# SHARE that takes on their parent, which no writer here waits for (every row lock is lock_session's NO KEY UPDATE).
+SESSION_LOCK = {"key_share": True}
+
+
+# lock_session's guard against a write already flushed before it (an explicit flush, or a query that autoflushed):
+# nothing is pending by then, so each db session marks a flush made before its first lock_session, until the
+# transaction ends
+@event.listens_for(Session, "after_flush")
+def _flushed_before_lock(db, _ctx):
+    if not db.info.get("locked"):
+        db.info["flushed_unlocked"] = True
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _lock_marks_end(db, tx):
+    if tx.parent is None:  # the commit / rollback of the whole transaction, not a savepoint
+        db.info.pop("locked", None)
+        db.info.pop("flushed_unlocked", None)
+
+
+def lock_session(db, sid: str, case: bool = True) -> PhaseSession | None:
+    """The session row, re-read and locked until the commit, with its case row locked (and re-read) first unless
+    case=False: one HR review, grading write or check step of a session at a time, each seeing what the one before it
+    committed. Call it as the transaction's first locking statement, before any change (see SESSION_LOCK): a pending
+    change could be flushed by its first SELECT, before the locks, and one already flushed was written before them.
+    Both raise with config.STRICT_LOCKS (the tests) and are only logged otherwise, so a missed caller in production
+    keeps today's behaviour instead of failing every call."""
+    pending = len(db.new) + len(db.dirty) + len(db.deleted)
+    if pending:
+        logger.warning("lock_session with %d pending change(s) for session %s", pending, sid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_session called with pending changes (see SESSION_LOCK)")
+    if db.info.get("flushed_unlocked"):
+        logger.warning("lock_session after a write flushed in its transaction for session %s", sid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_session called after a write was flushed (see SESSION_LOCK)")
+    if case:
+        cid = db.scalar(select(PhaseSession.case_id).where(PhaseSession.id == sid))
+        if cid is None:
+            return None
+        db.get(Case, cid, with_for_update=SESSION_LOCK, populate_existing=True)
+    s = db.get(PhaseSession, sid, with_for_update=SESSION_LOCK, populate_existing=True)
+    db.info["locked"] = True  # a flush from now on follows the order
+    return s
+
+
+def _refresh_from_live(db, s: PhaseSession) -> bool:
+    """`_refresh_report_integrity` with the server check's own flag and not_checked list from the stored `live`."""
+    live = s.live or {}
+    return _refresh_report_integrity(db, s, server_checking=bool(live.get("server_checking")),
+                                     not_checked=[str(x) for x in (live.get("server_proctor") or {}).get("not_checked")
+                                                  or []])
+
+
+def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) -> int:
+    """What every HR review runs before its commit: the server duplicates are decided again and the report's integrity
+    part is recomputed (with the server check's own flag and not_checked list). Returns how many server events changed;
+    the caller publishes integrity_updated after the commit (always, so other open HR tabs reload)."""
+    db.flush()
+    n = recheck_server_duplicates(db, s.id, reviewed)
+    if n:
+        db.flush()
+        logger.info("integrity review: %d server events re-decided", n)
+    # the report and live state as committed now, not as loaded: the recompute writes the whole report back. On Postgres
+    # this re-read is redundant (the route's lock_session already holds the row, so nothing can have committed since);
+    # it is kept for SQLite, which has no row locks, where it is what keeps a re-grade / finish committed meanwhile
+    db.refresh(s, ["report", "live"], with_for_update=SESSION_LOCK)
+    _refresh_from_live(db, s)
+    return n
 
 
 def start_post_session(sid: str, wait_s: float = 0):
@@ -523,6 +1045,10 @@ def finalize_part(rid: str):
     os.remove(raw)
     with db_session() as db:
         db.get(RecordingPart, rid).status = "ready"
+        s = db.get(PhaseSession, sid)
+        analysed = s is not None and "server_proctor" in (s.live or {})
+    if analysed or _server_proctor_running(sid):  # a part that came late: the server check runs again
+        start_server_proctor(sid)
 
 
 # ─── background loop: OA sweeper, idle recordings, retention ─────────────────
@@ -541,6 +1067,7 @@ def sweep_once():
                                                                     RecordingPart.last_chunk_at < idle))]
     for rid in stale:
         finalize_part(rid)
+    restart_stuck_server_proctors()
     retention()
 
 
