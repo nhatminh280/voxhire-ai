@@ -7,6 +7,7 @@ import { client, errText } from '../lib/api.js'
 import { mmss } from '../lib/format.js'
 import { useMicLevel } from '../lib/media.js'
 import { useRecorder } from '../lib/recorder.js'
+import { farewellDone, statusKey } from '../lib/voiceEnd.js'
 import { CallControls, useLiveKit } from '../components/CallStage.jsx'
 import { Button, Pill, Spinner } from '../components/ui.jsx'
 import { CandidateBar, StatusPage } from './CandidateEntry.jsx'
@@ -17,7 +18,7 @@ const UI = {
   en: {
     checkTitle: 'Microphone check', checkHint: 'Say a short sentence, for example your name and the position you applied for.',
     heard: 'We can hear you', say: 'Speak now…', start: 'Start the interview', waitingAi: 'Connecting the AI interviewer…',
-    speaking: 'The interviewer is speaking', listening: 'Listening — answer when you are ready', thinking: 'Thinking…',
+    speaking: 'The interviewer is speaking', listening: 'Listening — answer when you are ready', thinking: 'Thinking…', ending: 'The interview is ending…',
     joining: 'The interviewer is joining…', paused: 'The interview is paused', pausedBody: 'HR has been notified and will contact you by email about how to continue. You can close this page.',
     question: (i, n) => `Question ${i} of ${n}`, closing: 'Your questions', left: 'left', audio: 'Click to enable sound',
     tips: ['Speak naturally; the interviewer waits until you finish.', 'If you need a question again, just ask.', 'Stay in a quiet room and keep this page open.'],
@@ -25,7 +26,7 @@ const UI = {
   vi: {
     checkTitle: 'Kiểm tra micro', checkHint: 'Bạn nói thử một câu ngắn, ví dụ tên bạn và vị trí ứng tuyển.',
     heard: 'Đã nghe thấy bạn', say: 'Mời bạn nói…', start: 'Bắt đầu phỏng vấn', waitingAi: 'Đang kết nối người phỏng vấn AI…',
-    speaking: 'Người phỏng vấn đang nói', listening: 'Đang nghe — bạn cứ trả lời khi sẵn sàng', thinking: 'Đang suy nghĩ…',
+    speaking: 'Người phỏng vấn đang nói', listening: 'Đang nghe — bạn cứ trả lời khi sẵn sàng', thinking: 'Đang suy nghĩ…', ending: 'Buổi phỏng vấn đang kết thúc…',
     joining: 'Người phỏng vấn đang vào phòng…', paused: 'Buổi phỏng vấn đang tạm dừng', pausedBody: 'Phòng Nhân sự đã được báo và sẽ liên hệ với bạn qua email. Bạn có thể đóng trang này.',
     question: (i, n) => `Câu ${i} / ${n}`, closing: 'Câu hỏi của bạn', left: 'còn lại', audio: 'Bấm để bật âm thanh',
     tips: ['Bạn cứ nói tự nhiên; người phỏng vấn sẽ chờ bạn nói xong.', 'Muốn nghe lại câu hỏi, bạn cứ nhờ.', 'Ngồi ở phòng yên tĩnh và giữ trang này mở.'],
@@ -111,6 +112,9 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   const [err, setErr] = useState(null)
   const [now, setNow] = useState(Date.now())
   const [canPlay, setCanPlay] = useState(true)
+  const [endedAt, setEndedAt] = useState(null) // when this page first saw the session end
+  const [spoken, setSpoken] = useState(false) // the AI was seen speaking after the end (its goodbye has started)
+  const [quietSince, setQuietSince] = useState(null) // since when the AI has not been speaking, once it has spoken
   const ended = status && status.status !== 'in_progress'
   const recState = useRecorder({ sid, token, stream, enabled: !!room && !ended })
 
@@ -126,7 +130,17 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
     return () => clearInterval(id)
   }, [room, poll])
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
-  useEffect(() => { if (ended) { const t = setTimeout(onDone, 5000); return () => clearTimeout(t) } return undefined }, [ended, onDone])
+  // The session ends in the same step the AI is told to say goodbye: keep the live screen (and the AI's voice) until it is done.
+  useEffect(() => { if (ended && endedAt == null) setEndedAt(Date.now()) }, [ended, endedAt])
+  useEffect(() => {
+    if (!ended || endedAt == null) return
+    if (agent.state === 'speaking') { setSpoken(true); setQuietSince(null); return }
+    if (spoken) { const t = Date.now(); setQuietSince((q) => q ?? t) }
+  }, [ended, endedAt, agent.state, spoken])
+  const farewellOver = !!ended && endedAt != null && farewellDone({ endedAt, now, agentPresent: agent.present, agentState: agent.state, quietSince, spoken })
+  const [done, setDone] = useState(false) // latched: once the thank-you page is due it stays, even if the AI says one more line
+  if (farewellOver && !done) setDone(true)
+  useEffect(() => { if (done) { const t = setTimeout(onDone, 5000); return () => clearTimeout(t) } return undefined }, [done, onDone])
   useEffect(() => {
     if (!room) return undefined
     const f = () => setCanPlay(room.canPlaybackAudio)
@@ -163,13 +177,13 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   }, [api, sid])
 
   if (conn === 'error') return <StatusPage tone="danger" icon="!" title="Could not join the interview" actions={<Button onClick={() => location.reload()}>Try again</Button>}>{error}</StatusPage>
-  if (ended) return <StatusPage title="Thank you!">The interview has ended. HR will contact you about the next steps by email.</StatusPage>
-  if (status?.state === 'awaiting_hr') return <StatusPage tone="warn" icon="‖" title={ui.paused}>{ui.pausedBody}</StatusPage>
+  if (done) return <StatusPage title="Thank you!">The interview has ended. HR will contact you about the next steps by email.</StatusPage>
+  if (!ended && status?.state === 'awaiting_hr') return <StatusPage tone="warn" icon="‖" title={ui.paused}>{ui.pausedBody}</StatusPage>
 
   const label = progressLabel(status?.progress, ui)
   const deadline = status?.progress?.deadline ? status.progress.deadline * 1000 - now : null
   const aiState = !agent.present ? 'joining' : agent.state
-  const stateText = { speaking: ui.speaking, listening: ui.listening, thinking: ui.thinking, joining: ui.joining }[aiState] || ' '
+  const stateText = { speaking: ui.speaking, listening: ui.listening, thinking: ui.thinking, joining: ui.joining, ending: ui.ending }[statusKey({ aiState, ended })] || ' '
 
   return (
     <div className="app">
