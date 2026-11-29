@@ -1,11 +1,15 @@
 // Phase 2 AI mode by voice (#16): the candidate joins the LiveKit room, the AI interviewer (a LiveKit worker driven by the
 // Orchestrator) talks. Mic check first (the AI stays silent until the backend reports it), then the conversation.
-// Recorded, never proctored. The page only knows the phase status, the AI state and the progress (contract 4.2).
+// Recorded; proctored like OA / Phase 3 when the backend says so (info.proctoring, #29): the detectors read the camera
+// only, the mic track sent to LiveKit is untouched. The page only knows the phase status, the AI state and the progress
+// (contract 4.2).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RoomEvent, Track } from 'livekit-client'
 import { client, errText } from '../lib/api.js'
 import { mmss } from '../lib/format.js'
 import { useMicLevel } from '../lib/media.js'
+import { proctoringOn } from '../lib/phase.js'
+import { useProctoring } from '../lib/proctor.js'
 import { useRecorder } from '../lib/recorder.js'
 import { farewellDone, statusKey } from '../lib/voiceEnd.js'
 import { CallControls, useLiveKit } from '../components/CallStage.jsx'
@@ -117,6 +121,12 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   const [quietSince, setQuietSince] = useState(null) // since when the AI has not been speaking, once it has spoken
   const ended = status && status.status !== 'in_progress'
   const recState = useRecorder({ sid, token, stream, enabled: !!room && !ended })
+  const vref = useRef(null) // the detectors' hidden camera view (this page shows no tiles)
+  const proctored = proctoringOn(info)
+  const paused = status?.state === 'awaiting_hr' // the page shows a status page then: the probe video remounts after it
+  useProctoring({ sid, token, enabled: !!room && !ended && !paused && proctored,
+                  aiVision: info.ai_vision, videoEl: vref, profile: info.proctoring })
+  useEffect(() => { if (vref.current && stream) vref.current.srcObject = stream }, [stream, room, paused])
 
   // Phase status + AI state, polled (the backend gets them from the Orchestrator's webhooks).
   const poll = useCallback(() => api.get(`/c/${sid}/screening/voice`).then((s) => {
@@ -189,6 +199,7 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
     <div className="app">
       <CandidateBar title={`Screening · ${info.candidate_name}`}>
         {recState === 'recording' && <span className="rec"><i className="dot" />REC</span>}
+        {proctored && <Pill tone="dim" title="Proctoring is on">proctored</Pill>}
         {label && <Pill tone="ai">{label}</Pill>}
         {deadline != null && deadline > 0 && <span className={`timer ${status?.timer_warning ? 'warn-text' : ''}`} title="Time left">{mmss(deadline / 1000)} {ui.left}</span>}
       </CandidateBar>
@@ -218,6 +229,7 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
         )}
         {!canPlay && room && <Button onClick={() => room.startAudio()}>{ui.audio}</Button>}
         <RemoteAudio room={room} />
+        <video ref={vref} autoPlay muted playsInline className="probe-video" aria-hidden="true" />
       </main>
     </div>
   )

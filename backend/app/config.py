@@ -47,6 +47,9 @@ class Settings:
     ORCH_KEY_BACKEND: str = _env("ORCH_KEY_BACKEND", "")
     BACKEND_WEBHOOK_KEY: str = _env("BACKEND_WEBHOOK_KEY", "")  # the Orchestrator signs its webhooks with it
     AGENT_NAME: str = _env("AGENT_NAME", "")  # the voice worker's LiveKit agent_name (explicit dispatch)
+    # Phase 2 (screening) is proctored like Phase 1/3 (browser detectors, server video check, the worker's marks): SOW Q2
+    # changed on 29/11 (#28). 0 = Phase 2 is never proctored, as before. services.proctored() is the one reader.
+    P2_PROCTORING: bool = _env("P2_PROCTORING", "1") == "1"
     # storage + bank
     MEDIA_DIR: str = _env("MEDIA_DIR", "/data/media")
     BANK_DIR: str = _env("BANK_DIR", "/app/data/bank")

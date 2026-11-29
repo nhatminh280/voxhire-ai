@@ -55,7 +55,7 @@ def final_report(cid: str, db=Depends(get_db)):
     for s in c.sessions:
         parts = list(db.scalars(select(RecordingPart).where(RecordingPart.session_id == s.id).order_by(RecordingPart.started_at)))
         evs = []
-        if s.type != "screening":
+        if sv.integrity_shown(s):  # Phase 1/3, and Phase 2 when proctored (#28)
             for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id).order_by(IntegrityEvent.started_at)):
                 if (e.details or {}).get("superseded_by"):
                     continue  # merged into another checkpoint (#18)

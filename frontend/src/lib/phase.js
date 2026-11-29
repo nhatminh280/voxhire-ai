@@ -34,3 +34,12 @@ export function stepClass(s) {
   if (['invited', 'in_progress', 'evaluating', 'expired'].includes(s.state)) return 'run'
   return ''
 }
+
+// Proctoring (#29). The candidate page runs the detectors when the backend's entry says so: `proctoring` is the
+// profile, already "off" for a phase the backend does not proctor (Phase 2 with P2_PROCTORING off, a consent from before
+// the change, profile off).
+export const proctoringOn = (info) => !!info && !!info.proctoring && info.proctoring !== 'off'
+// HR: the phase has a profile to pick (Phase 1/3 always; Phase 2 while the backend allows it).
+export const profileEditable = (s) => (s?.proctoring_allowed ?? s?.type !== 'screening') === true
+// HR: a Phase 2 that is not proctored shows a "not proctored" pill (Phase 1/3 as before: their profile says it).
+export const notProctored = (s) => s?.type === 'screening' && s?.proctored !== true

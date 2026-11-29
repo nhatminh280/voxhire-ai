@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { fmtTime, fromLocalInput, toLocalInput } from '../../lib/format.js'
-import { actions, editable, PHASE_TITLE, STATE_LABEL } from '../../lib/phase.js'
+import { actions, editable, notProctored, PHASE_TITLE, profileEditable, STATE_LABEL } from '../../lib/phase.js'
 import { Button, CopyPill, Field, Modal, NumberStepper, Pill, Score, Segmented, Switch, useToast } from '../../components/ui.jsx'
 import CompleteDialog from './CompleteDialog.jsx'
 import { InterviewInfo, OaEditor, ScreeningEditor } from './Editors.jsx'
@@ -318,12 +318,12 @@ export default function PhasePanel({ s, caseData, reload, onScheduleNext }) {
           label={<span className="label-mono-sm">AI assistance {aiLocked ? '(required in AI mode)' : s.ai_assist ? 'on' : 'off'}</span>}
           onChange={(v) => { const st = { ...structure, ai_assist: v }; setStructure(st); saveContent(st) }} />
         <Pill tone={s.type === 'screening' && s.mode === 'ai_led' ? 'ai' : s.type === 'oa' ? 'ai' : 'human'}>{s.type === 'oa' ? 'automated' : s.mode === 'ai_led' ? 'AI-led' : 'human-led'}</Pill>
-        {s.type === 'screening' && <Pill tone="dim">not proctored</Pill>}
+        {notProctored(s) && <Pill tone="dim">not proctored</Pill>}
         <StatePill s={s} />
       </div>
 
       {s.type === 'oa' && <OaEditor structure={structure} onChange={change} disabled={!canEdit} />}
-      {s.type === 'screening' && <ScreeningEditor structure={structure} onChange={change} disabled={!canEdit} mode={s.mode} language={caseData.language} />}
+      {s.type === 'screening' && <ScreeningEditor structure={structure} onChange={change} disabled={!canEdit} mode={s.mode} language={caseData.language} proctoring={profileEditable(s)} />}
       {s.type === 'interview' && <InterviewInfo structure={structure} onChange={change} disabled={!canEdit} />}
       {canEdit && <div className="row"><span className="spacer" />{dirty && <span className="label-mono-sm warn-text">unsaved changes</span>}<Button size="sm" disabled={!dirty} onClick={() => saveContent()}>Save content</Button></div>}
       {!canEdit && editable(s) === false && ['invited'].includes(s.state) && <div className="muted-2 small">Content is locked after the invite. To change it, cancel and invite again.</div>}

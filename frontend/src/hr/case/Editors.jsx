@@ -107,7 +107,7 @@ export function ProctoringField({ structure, onChange, disabled }) {
 
 const blankQ = () => ({ id: `q${Date.now().toString(36)}`, text: '', tag: 'qa', expected: '', must_ask: true, followup: 'auto', est_minutes: 3 })
 
-export function ScreeningEditor({ structure, onChange, disabled, mode, language }) {
+export function ScreeningEditor({ structure, onChange, disabled, mode, language, proctoring = false }) {
   const sc = structure.screening || { questions: [], followups_max: 3 }
   const [sets, setSets] = useState([])
   const [open, setOpen] = useState(null)
@@ -118,6 +118,12 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language 
   const total = sc.questions.reduce((n, q) => n + (+q.est_minutes || 0), 0)
   return (
     <div className="col gap-16">
+      {proctoring && (  // Phase 2 is proctored while the backend allows it (#29): the same profiles as Phase 1/3
+        <div className="grid-2">
+          <ProctoringField structure={structure} onChange={onChange} disabled={disabled} />
+          <div className="cradle small muted">In Phase 2, looking away or down is listed for HR but never counted: people look away to think while they talk.</div>
+        </div>
+      )}
       <div className="row wrap">
         <span className="caps grow">Questions · {sc.questions.length} · ~{total} min</span>
         {mode === 'ai_led' && <span className="row gap-8 small muted">Follow-ups: up to <NumberStepper value={sc.followups_max ?? 3} min={0} max={5} disabled={disabled} onChange={(v) => set({ followups_max: v })} /></span>}

@@ -1,9 +1,12 @@
 // Phase 2 AI mode (SOW-05 §3), run in the browser: speechSynthesis speaks the script, Web Speech
-// recognises the answers, the server owns the follow-up budget. Recorded, never proctored.
+// recognises the answers, the server owns the follow-up budget. Recorded; proctored like OA / Phase 3 when the backend
+// says so (info.proctoring, #29).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { client, errText } from '../lib/api.js'
 import { mmss } from '../lib/format.js'
 import { speechLang, useMicLevel } from '../lib/media.js'
+import { proctoringOn } from '../lib/phase.js'
+import { useProctoring } from '../lib/proctor.js'
 import { useRecorder } from '../lib/recorder.js'
 import { createRecognizer, speechSupported } from '../lib/speech.js'
 import { Button, Pill, Spinner } from '../components/ui.jsx'
@@ -57,6 +60,10 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
   const alive = useRef(true)
   const level = useMicLevel(stream)
   const recState = useRecorder({ sid, token, stream, enabled: started })
+  const vref = useRef(null) // the detectors' hidden camera view (#29); the mic is untouched
+  const proctored = proctoringOn(info)
+  useProctoring({ sid, token, enabled: started && proctored, aiVision: info.ai_vision, videoEl: vref, profile: info.proctoring })
+  useEffect(() => { if (vref.current && stream) vref.current.srcObject = stream }, [stream, script])
   const lang = script?.language || info.language || 'en'
   const ui = UI[lang] || UI.en
 
@@ -176,6 +183,7 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
     <div className="app">
       <CandidateBar title={`Screening · ${info.candidate_name}`}>
         {recState === 'recording' && <span className="rec"><i className="dot" />REC</span>}
+        {proctored && <Pill tone="dim" title="Proctoring is on">proctored</Pill>}
         {progress.n > 0 && <Pill tone="ai">{progress.i} / {progress.n}</Pill>}
         {endsIn != null && <span className="timer" title="Planned time left (advisory)">{mmss(endsIn)}</span>}
       </CandidateBar>
@@ -230,6 +238,7 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
             )}
           </div>
         )}
+        <video ref={vref} autoPlay muted playsInline className="probe-video" aria-hidden="true" />
       </main>
     </div>
   )

@@ -1,10 +1,12 @@
 // Candidate side of a live call (Phase 2 human mode, Phase 3): tiles, the station's problem + notepad
-// in Coding, the free workspace, recording, proctoring (Phase 3 only), own speech transcript.
+// in Coding, the free workspace, recording, proctoring (Phase 3; Phase 2 too when the backend says so, #29), own speech
+// transcript.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { client } from '../lib/api.js'
 import { speechLang } from '../lib/media.js'
+import { proctoringOn } from '../lib/phase.js'
 import { useProctoring } from '../lib/proctor.js'
 import { useRecorder } from '../lib/recorder.js'
 import { useTranscriptPoster } from '../lib/speech.js'
@@ -23,9 +25,10 @@ export default function CallRoom({ sid, token, info, stream, onDone }) {
   const [tab, setTab] = useState('problem')
   const vref = useRef(null)
   const phase3 = info.type === 'interview'
+  const proctored = proctoringOn(info) // live warnings to the interviewers stay Phase 3 only
 
   const recState = useRecorder({ sid, token, stream, enabled: connected && !ended })
-  useProctoring({ sid, token, enabled: connected && !ended && phase3 && info.proctoring !== 'off', aiVision: info.ai_vision, videoEl: vref, profile: info.proctoring })
+  useProctoring({ sid, token, enabled: connected && !ended && proctored, aiVision: info.ai_vision, videoEl: vref, profile: info.proctoring })
   useTranscriptPoster({ sid, token, enabled: connected && !ended, lang: speechLang(info.language) })
   useEffect(() => { if (vref.current && stream) vref.current.srcObject = stream }, [stream])
 
@@ -69,7 +72,7 @@ export default function CallRoom({ sid, token, info, stream, onDone }) {
     <div className="app">
       <CandidateBar title={`${phase3 ? 'Interview' : 'Screening'} · ${info.candidate_name}`}>
         {recState === 'recording' && <span className="rec"><i className="dot" />REC</span>}
-        {phase3 && info.proctoring !== 'off' && <Pill tone="dim">proctored</Pill>}
+        {proctored && <Pill tone="dim">proctored</Pill>}
         {segment && <Pill tone={coding ? 'ai' : 'human'}>{coding ? 'Coding' : 'Q&A'}</Pill>}
       </CandidateBar>
       <main className="call-page">

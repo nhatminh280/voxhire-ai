@@ -6,7 +6,7 @@ Tables: participants (rw join) · segments (rw) · session_notes (rw) · session
 
   interviewer: /join/:sid?i=token ─▶ POST join (limit 4 visible / 2 hidden) ─▶ interviewer JWT
   in the call: segments (stations) · notes · scorecard · transcript lines · end
-  candidate:   proctor-event (409 for Phase 2) · frames · recording parts (10 s chunks → ffmpeg remux)
+  candidate:   proctor-event (409 when the phase is not proctored) · frames · recording parts (10 s chunks → ffmpeg remux)
 """
 import json
 import os
@@ -137,7 +137,7 @@ def room_info(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
             "asked": (s.live or {}).get("asked", {}),
             "segments": [seg_dict(g, db) for g in sv._segments(db, sid)],
             "events": [sv.event_dict(e) for e in events_of(db, sid)],
-            "proctored": s.type != "screening",
+            "proctored": sv.integrity_shown(s),
             "voice": orch.hr_view(s) if a.scope == "hr" or _is_hr(a, db) else None,
             "notes": notes_of(db, sid), "my_scorecard": my_scorecard(db, sid, pid)}
 
@@ -167,6 +167,9 @@ def livekit_token(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
         raise HTTPException(409, "no_call_for_this_phase")
     pid, name, role = who(a, db)
     if a.scope == "candidate":
+        if s.status == "invited":  # a plain read; the start re-reads under the lock: a cancel / reschedule that
+            from .candidate import lock_start  # commits first is seen and refused, never overwritten (#25)
+            s = lock_start(db, sid, a)
         if s.consent_at is None:
             raise HTTPException(409, "consent_required")
         if s.status == "invited":
@@ -199,6 +202,8 @@ def _voice_token_guarded(sid: str, a: Actor, db) -> dict:
     if s is None:
         raise HTTPException(404, "not_found")
     if a.scope == "candidate":
+        from .candidate import check_link
+        check_link(a, s)  # a reschedule committed before the lock replaced this link (#25)
         if s.consent_at is None:
             raise HTTPException(409, "consent_required")
         if s.status == "invited":
@@ -431,20 +436,26 @@ class ScorecardIn(BaseModel):
 
 @router.put("/{sid}/scorecard")
 def put_scorecard(sid: str, body: ScorecardIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = load(sid, a, db, ("hr", "interviewer"))
+    load(sid, a, db, ("hr", "interviewer"))
     if body.recommendation not in ("strong_yes", "yes", "no", "strong_no"):
         raise HTTPException(422, "bad_recommendation")
     if any(not 1 <= v <= 5 for v in body.ratings.values()):
         raise HTTPException(422, "ratings_1_to_5")
     pid, name, _ = who(a, db)
+    # case row, then session row (SESSION_LOCK): the status is read where the grading writes it, so a scorecard is never
+    # missed between "evaluating" and "done" (#23)
+    s = sv.lock_session(db, sid)
     c = db.scalars(select(Scorecard).where(Scorecard.session_id == sid, Scorecard.participant_id == pid)).first()
     if not c:
         c = Scorecard(session_id=sid, participant_id=pid, author=name, recommendation=body.recommendation)
         db.add(c)
     c.ratings, c.recommendation, c.comment, c.submitted_at = body.ratings, body.recommendation, body.comment, now()
     sv.touch(s.case)
+    graded = s.status == "done"
+    if s.status == "evaluating":  # being graded now, maybe on evidence read before this card: the run grades once more
+        s.live = {**(s.live or {}), "regrade_pending": True}
     db.commit()
-    if s.status == "done":
+    if graded:
         sv.start_post_session(sid)  # the report shows the new scorecard
     return {"ok": True}
 
@@ -468,7 +479,7 @@ def add_line(sid: str, body: LineIn, a: Actor = Depends(actor), db=Depends(get_d
     return {"ok": True}
 
 
-# ─── proctoring (Phase 1 / 3 only — Q2) ──────────────────────────────────────
+# ─── proctoring (Phase 1 / 3; Phase 2 too while P2_PROCTORING is on — Q2 changed 29/11, #28) ──
 
 class ProctorIn(BaseModel):
     episode_id: str = Field(max_length=64)
@@ -482,7 +493,7 @@ class ProctorIn(BaseModel):
 @router.post("/{sid}/proctor-event")
 def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depends(get_db)):
     s = load(sid, a, db, ("candidate",))
-    if s.type == "screening":
+    if s.type == "screening" and not sv.proctored(s):  # Phase 1/3 as before (the page runs no detector when off)
         raise HTTPException(409, "not_proctored")
     if s.status != "in_progress" and not (body.phase == "end" and s.status in ("evaluating", "done")):
         raise HTTPException(409, "not_running")  # a late "end" of an open episode is still accepted
@@ -493,7 +504,8 @@ def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depen
     e = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.episode_id == body.episode_id)).first()
     if body.phase in ("start", "instant") and not e:
         e = IntegrityEvent(session_id=sid, episode_id=body.episode_id, kind=body.kind, severity=SEVERITY[body.kind],
-                           counted=body.kind != "detection_unsupported" and not body.details.get("inventory"),
+                           counted=body.kind != "detection_unsupported" and not body.details.get("inventory")
+                           and sv.counted_kind(s, body.kind, body.details),  # Phase 2 lists its look-aways only
                            started_at=when, details=body.details)
         if body.phase == "instant":
             e.ended_at = when
@@ -533,7 +545,7 @@ async def upload_frames(sid: str, episode: str, files: list[UploadFile] = File(.
 @router.get("/{sid}/integrity")
 def live_integrity(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     s = load(sid, a, db, ("hr", "interviewer"))
-    if s.type == "screening":
+    if not sv.integrity_shown(s):
         return {"proctored": False, "events": []}
     return {"proctored": True, "events": [sv.event_dict(e) for e in events_of(db, sid)]}
 
