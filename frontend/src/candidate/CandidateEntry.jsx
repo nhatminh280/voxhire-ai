@@ -135,7 +135,7 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
   const start = async () => {
     setBusy(true); setErr(null)
     try {
-      if (!info.consented) await client(token).post(`/c/${sid}/consent`, { accepted: true })
+      if (!info.consented) await client(token).post(`/c/${sid}/consent`, { accepted: true, proctoring: info.proctoring }) // what this screen said
       onStart()
     } catch (e) { setErr(errText(e)) } finally { setBusy(false) }
   }

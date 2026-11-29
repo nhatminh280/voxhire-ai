@@ -9,7 +9,7 @@ import { candidateQuestionsOf } from '../lib/candidateQuestions.js'
 import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
 import { eventLabel, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, splitEvents } from '../lib/integrity.js'
-import { PHASE_TITLE } from '../lib/phase.js'
+import { notProctored, PHASE_TITLE } from '../lib/phase.js'
 import { Button, Card, Field, Modal, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
 import CompleteDialog from './case/CompleteDialog.jsx'
 
@@ -150,7 +150,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
       actions={<div className="row gap-8">
         {p.state === 'skipped' ? <Pill tone="dim">skipped — {p.skipped_reason}</Pill> : <Pill tone={p.state === 'done' ? 'ok' : 'human'}>{p.state}</Pill>}
         {p.hr_decision && <Pill tone={p.hr_decision === 'pass' ? 'ok' : p.hr_decision === 'fail' ? 'danger' : 'human'}>HR: {p.hr_decision}</Pill>}
-        {p.type === 'screening' && <Pill tone="dim">not proctored</Pill>}
+        {notProctored(p) && <Pill tone="dim">not proctored</Pill>}
         {!p.ai_assist && <Pill tone="dim">AI assistance off</Pill>}
       </div>}>
       <span id={`phase-${p.order}`} />
@@ -243,7 +243,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
           )}
         </>
       )}
-      {p.type !== 'screening' && p.state !== 'skipped' && (
+      {!notProctored(p) && p.state !== 'skipped' && (
         <div className="col gap-8">
           <div className="row"><span className="caps grow">Integrity · {rep?.integrity_note || `${counted.length} moments`}</span>
             {integ?.server_checking && <Pill tone="ai" dot live>Checking video…</Pill>}

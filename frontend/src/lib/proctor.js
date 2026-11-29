@@ -1,5 +1,5 @@
 // Browser proctoring (SOW-04 §3). Every signal is evidence for a human: nothing here ever
-// interrupts, warns or pauses the candidate. Phase 1 and Phase 3 only.
+// interrupts, warns or pauses the candidate. Every phase the backend proctors (Phase 2 since 29/11, #28/#29).
 import { useEffect, useState } from 'react'
 import { client } from './api.js'
 import { newId } from './media.js'

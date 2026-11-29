@@ -133,7 +133,8 @@ function VoicePanel({ api, sid, voice, questions, room, isHr }) {
       try {
         const m = JSON.parse(dec.decode(payload))
         if (m.type === 'ui:hr_questions') setLive(m.items || [])
-        // ui:proctor_* are ignored: Phase 2 is not proctored (C7, #18)
+        // ui:proctor_* are ignored: in a proctored Phase 2 the worker's marks reach the report through the backend (#28);
+        // no live alert in Phase 2
       } catch { /* not JSON */ }
     }
     room.on(RoomEvent.DataReceived, h)
@@ -438,7 +439,7 @@ export default function InterviewerRoom({ sid, token, onInvalid }) {
           )}
           {showWs && <Workspace room={room} scratch={scratch} ws={ws} setWs={setWs} canEdit={!readOnly} height="calc(100vh - 500px)" />}
           {(phase3 || s.type === 'oa') && <Integrity api={api} sid={sid} enabled />}
-          {s.type === 'screening' && <p className="small muted-2">Phase 2 is not proctored.</p>}
+          {s.type === 'screening' && <p className="small muted-2">{s.proctored ? 'Phase 2 is proctored: flagged moments go to the report for HR (no live alerts).' : 'Phase 2 is not proctored.'}</p>}
         </main>
       </div>
       {confirmEnd && (
