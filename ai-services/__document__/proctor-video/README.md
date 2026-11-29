@@ -178,6 +178,153 @@ sự kiện trình duyệt** nên R2 chuyển tab, R3, R4a, R7 không bao giờ 
 "sạch" nghĩa là không có nhãn (sinh viên thật có thể có hành vi chưa gán nhãn); mỗi đoạn được xử lý như một pha nên R4 (tỉ lệ thời gian)
 tính trên đoạn; mức ngẫu nhiên nhạy với độ dài đoạn (đoạn càng dài càng toàn "có gian lận", dời bừa gần như không đổi).
 
+## Đo trên 19 người chưa dùng để chỉnh (held-out, 29/11)
+
+Đây là lần đầu có tập kiểm riêng. 5 subject dùng để chỉnh luật (1, 2, 3, 10, 11) **không** có trong bảng này; **19 subject còn lại**
+(diễn viên 4-9, 17, 20-24 = 12 người; sinh viên thật 12-16, 18, 19 = 7 người) chưa từng được dùng để chọn bất kỳ ngưỡng nào, và **không có
+luật nào đổi** trong lần đo này. Tổng 330 phút video, 471 khoảng nhãn, 221 phút "sạch". Cả 19 video giải mã được (không video nào hỏng). Số liệu: `runs/2026-11-29-heldout-replay.json` (công cụ `replay`, mặc định phương án A, pha `oa`, 200 lần dời ngẫu nhiên, hạt
+giống 1) và `runs/2026-11-29-heldout-brain.json` (công cụ `brain_eval`, cùng thiết lập như lần đo 29/11: đoạn 10/5/2/1 phút + cả video, dấu hiệu `usb`,
+`server_checked`, 200 lần dời). Chỉ số đếm, không có khung hình. Commit đo: `58b2188`.
+
+**Cách trích đặc trưng.** Mỗi video được trích một lần ở 4 khung/giây với bộ dò điện thoại chạy **mọi khung** (`phone_every=1`, cache "dày"),
+rồi thưa xuống mỗi khung thứ 4 (đúng dòng sản phẩm, `thin_phone`) cho `replay`; `brain_eval` tự thưa như vậy. Cách này giống lần chạy 29/11 (đã
+chứng minh cho lại đúng 15/93 và 4 đợt báo nhầm) và chỉ cần trích một lần. Hệ quả: các cột CPU trong JSON là **chi phí của trích dày** (57 CPU-s
+mỗi phút video, ghim 2 nhân, 6 tiến trình song song), **không phải** chi phí sản phẩm (khoảng 17 CPU-s/phút ở `phone_every=4` theo `cpu_check`); không dùng cột đó để nói về tốc độ.
+
+### 1. Luật server (phương án A, pha `oa`): trong-mẫu so với held-out
+
+| Nhóm | số khoảng nhãn | trúng / ngẫu nhiên (p10-p90), P | báo nhầm / 10 phút sạch |
+|---|---|---|---|
+| **in-sample, tất cả** (5 người) | 93 | **15 (16,1 %)**, ngẫu nhiên 4 (2-7), P 0,005 | 0,68 |
+| **held-out, tất cả** (19 người) | 471 | **53 (11,3 %)**, ngẫu nhiên 46 (38-55), **P 0,164** | **4,12** |
+| in-sample, diễn viên (3) | 48 | 10, ngẫu nhiên 2 (1-4), P 0,005 | 0,35 |
+| held-out, diễn viên (12) | 253 | 35 (13,8 %), ngẫu nhiên 35 (28-42), **P 0,507** | 5,73 |
+| in-sample, sinh viên thật (2) | 45 | 5, ngẫu nhiên 1,5 (0-3), P 0,025 | 0,99 |
+| held-out, sinh viên thật (7) | 218 | 18 (8,3 %), ngẫu nhiên 11 (8-15), P 0,05 | 1,70 |
+
+Luật cũ của trình duyệt (`proctor.js` viết lại, bản trung thành) trên cùng 19 video: **200/471 (42,5 %)**, ngẫu nhiên 170 (158-182), P 0,01;
+diễn viên 106/253 (ngẫu nhiên 86, P 0,005); sinh viên thật 94/218 (ngẫu nhiên 83, P 0,109); báo nhầm 6,16 / 10 phút (diễn viên 4,30; sinh viên
+thật 8,95). Bản đầu của luật cũ (mặt do bộ dò cũng tính là có mặt): 150/471, ngẫu nhiên 131, P 0,05, báo nhầm 4,44. In-sample luật cũ trung thành:
+16/93, ngẫu nhiên 18, P 0,77, báo nhầm 3,38.
+
+Đọc các bảng này như sau.
+
+- **Cái "vượt ngẫu nhiên" ở 5 người không giữ được trên 19 người.** Gộp: 53 so với ngẫu nhiên 46 (P 0,16); diễn viên: bằng ngẫu nhiên (35 so với 35).
+  Sinh viên thật là chỗ duy nhất còn dấu hiệu (18 so với 11, P 0,05, tức 8,3 % so với 5,0 %), nhưng là một nhóm 7 người, một con số P ở ngưỡng, và
+  không hiệu chỉnh cho việc đã xem nhiều bảng. Không nên đọc thành "bắt được".
+- **Vì sao ngẫu nhiên cao hơn nhiều ở held-out (4 -> 46).** Mức ngẫu nhiên giữ số và độ dài đợt, mà số đợt được tính khác hẳn: **150 đợt trong 330
+  phút (0,45 đợt mỗi phút video) ở held-out so với 12 đợt trong 89 phút (0,13) ở 5 người chỉnh**. Chỉnh trên 5 người đã làm luật im lặng đúng trên
+  5 người đó; trên người mới nó lên tiếng nhiều gấp 3,3 lần, và nhãn OEP phủ dày (471 khoảng trong 330 phút) nên đợt đặt ở đâu cũng trúng nhiều.
+- **Báo nhầm tăng 6 lần (0,68 -> 4,12 mỗi 10 phút sạch)**; 91 trong 150 đợt được tính (61 %) rơi ngoài mọi khoảng nhãn (in-sample: 4 trong 12).
+  Theo loại, held-out: `multiple_faces` 85 đợt, 47 nhầm (trúng 32 khoảng); `phone_detected` 51 đợt, 37 nhầm (trúng 18); `gaze_away` 14 đợt, 7 nhầm
+  (trúng 8). In-sample: `phone_detected` 8 đợt (3 nhầm), `multiple_faces` 2 (0 nhầm), `gaze_away` 2 (1 nhầm). Tức là **`multiple_faces`, loại "sạch duy nhất"
+  của vòng 1b/2, không còn sạch** (47 nhầm trên 221 phút sạch = 2,1 mỗi 10 phút).
+- **Báo nhầm dồn vào vài video.** Ba video chiếm 59/91 (`subject24`: 29 = 19 điện thoại + 10 mặt; `subject23`: 19 = 15 mặt + 4 điện thoại;
+  `subject21`: 11 = 10 mặt + 1 điện thoại; thêm `subject22`: 6 mặt, bốn video là 65/91); bỏ `subject23` và `subject24` thì còn 2,18 mỗi 10 phút (43 đợt / 198 phút). Trung vị
+  theo video: 2,05 mỗi 10 phút; 3 trong 19 video không có đợt nhầm nào. Các video đó là diễn viên có thể có người thứ hai / vật giống điện thoại trong khung
+  mà nhãn không ghi (xem giới hạn): chưa ai xem lại các đợt đó, nên không biết có phải báo nhầm thật hay hành vi chưa gán nhãn.
+- **Sinh viên thật (nhóm sát thực tế nhất): 1,70 nhầm mỗi 10 phút** (in-sample 0,99, hai người), thấp hơn luật cũ (8,95) 5 lần, trúng ít hơn luật cũ
+  (18 so với 94 trên 218) nhưng 18 > mức ngẫu nhiên 11 trong khi luật cũ 94 chỉ hơn 83 một chút.
+- **Luật cũ không "tốt hơn" chỉ vì trúng nhiều**: nó ồn hơn (6,16 so với 4,12) và ở sinh viên thật không hơn ngẫu nhiên (94 so với 83, P 0,109). Nhưng ở
+  mức gộp nó là luật duy nhất trong hai luật có P ≤ 0,01 trên tập mới (200 so với 170, tức 42,5 % so với 36 %).
+- Thêm (không tính vào luật): nếu `gaze_down` cũng được tính ("what-if" của công cụ) thì 78/471, ngẫu nhiên 60 (50-71), P 0,02; báo nhầm 4,44. Đây là
+  chuyện "khảo sát", không phải mặc định.
+
+Từng video (`new` = luật server mặc định, `old` = luật cũ trung thành):
+
+| video | nhóm | phút | trúng old | trúng new | nhầm/10 phút old | nhầm/10 phút new |
+|---|---|---|---|---|---|---|
+| subject4 | diễn viên | 14,7 | 1/5 | 0/5 | 1,70 | 0,85 |
+| subject5 | diễn viên | 14,3 | 0/24 | 0/24 | 0,00 | 4,84 |
+| subject6 | diễn viên | 18,3 | 9/21 | 0/21 | 0,00 | 1,47 |
+| subject7 | diễn viên | 15,7 | 3/24 | 0/24 | 1,08 | 1,08 |
+| subject8 | diễn viên | 18,6 | 5/36 | 1/36 | 1,99 | 0,00 |
+| subject9 | diễn viên | 17,7 | 0/8 | 1/8 | 0,72 | 0,00 |
+| subject17 | diễn viên | 15,8 | 7/42 | 9/42 | 0,00 | 2,24 |
+| subject20 | diễn viên | 15,5 | 10/14 | 0/14 | 7,83 | 0,71 |
+| subject21 | diễn viên | 15,2 | 20/26 | 7/26 | 20,16 | 9,64 |
+| subject22 | diễn viên | 13,8 | 6/7 | 0/7 | 6,12 | 4,59 |
+| subject23 | diễn viên | 17,7 | 34/34 | 14/34 | 2,61 | 16,52 |
+| subject24 | diễn viên | 14,3 | 11/12 | 3/12 | 5,91 | 24,47 |
+| subject12 | thật | 22,8 | 1/14 | 7/14 | 4,61 | 2,05 |
+| subject13 | thật | 24,3 | 25/36 | 1/36 | 5,03 | 0,72 |
+| subject14 | thật | 12,3 | 3/14 | 0/14 | 4,77 | 3,58 |
+| subject15 | thật | 19,4 | 13/15 | 3/15 | 7,59 | 0,63 |
+| subject16 | thật | 15,7 | 9/21 | 0/21 | 23,29 | 3,10 |
+| subject18 | thật | 25,1 | 24/82 | 3/82 | 4,54 | 0,00 |
+| subject19 | thật | 19,1 | 19/36 | 4/36 | 14,47 | 2,23 |
+
+Luật server có 0 khoảng trúng ở 8 trong 19 video; `subject23` (14), `subject17` (9), `subject21` và `subject12` (7 mỗi video) cộng lại 37 trong 53.
+
+### 2. Bộ não rủi ro trên 19 người (`brain_eval`, pha `oa`; pha `interview` cho đúng cùng số)
+
+| Độ dài đoạn | đoạn sạch / có gian lận | `high` khi sạch (báo cao nhầm) | medium+ khi sạch | medium+ khi có gian lận (ngẫu nhiên: trung vị, p90, P) | `high` khi có gian lận (ngẫu nhiên, P) |
+|---|---|---|---|---|---|
+| cả video (19 pha) | 0 / 19 | - | - | 18/19 (18, 18, P 1,0) | 11/19 (11, P 0,70) |
+| 10 phút | 1 / 33 | 0/1 | 0/1 | 23/33 (22, 24, P 0,42) | 11/33 (12, P 0,99) |
+| 5 phút | 8 / 60 | **2/8** | 3/8 | 26/60 (26, 28, P 0,77) | 13/60 (13,5, P 0,79) |
+| 2 phút | 45 / 121 | **3/45** (6,7 %) | 13/45 (29 %) | 32/121 (31, 34, P 0,44) | 15/121 (14, P 0,46) |
+| 1 phút | 142 / 188 | **7/142** (4,9 %) | 24/142 (17 %) | 31/188 (31, 35, P 0,57) | 12/188 (12, P 0,60) |
+
+Chỉ sinh viên thật (7 người): 1 phút: sạch 56, `high` khi sạch **0/56**, medium+ khi sạch 5/56 (9 %); có gian lận 82, medium+ 10/82 (ngẫu nhiên 7, p90 9,
+P 0,08), `high` 2/82. 2 phút: sạch 15, `high` 0/15, medium+ 4/15; có gian lận 55, medium+ 9/55 (ngẫu nhiên 9, P 0,58). 5 phút: sạch 1 (0/1),
+có gian lận 27, medium+ 8/27 (ngẫu nhiên 9, P 0,97). Diễn viên, 1 phút: sạch 86, `high` khi sạch **7/86 (8 %)**, medium+ khi sạch 19/86 (22 %); có gian lận
+106, medium+ 21/106 (ngẫu nhiên 23, P 0,81).
+
+(In-sample, 29/11: 1 phút `high` khi sạch 0/40, medium+ 2/40 (5 %); medium+ khi có gian lận 7/49, ngẫu nhiên 4, P 0,045; 2 phút: medium+ khi sạch 1/8.)
+
+- **Báo cao nhầm đã xuất hiện, chỉ ở diễn viên.** 7 đoạn sạch 1 phút lên `high` (3 đoạn 2 phút, 2 đoạn 5 phút): 5 do R1 `multiple_faces` (>= 3 đợt mặt
+  trong đoạn), 3 do R1 điện thoại (2 đợt trong 5 phút); một đoạn có cả hai. Cả 7 đoạn thuộc `subject21`, `subject22`, `subject23`, `subject24`, đúng các video có
+  nhiều đợt "nhầm" ở mục 1; có thể đó là người thứ hai / điện thoại thật mà nhãn bỏ sót, có thể là báo nhầm thật. **Ở 7 sinh viên thật: 0 `high` trong 56
+  đoạn sạch 1 phút và 0 trong 15 đoạn sạch 2 phút.**
+- **medium+ trên đoạn sạch không hiếm**: 17 % (1 phút), 29 % (2 phút) cho tất cả; 9 % và 27 % cho sinh viên thật. Luật gây ra: R1 điện thoại (11 đoạn 1 phút),
+  R1 `multiple_faces` (3), và ở sinh viên thật còn R5 `gaze_away` (3) và R4 `gaze_away` (3) (held-out có nhiều `gaze_away` hơn in-sample: 14 đợt so với 2).
+- **Không hơn ngẫu nhiên ở mức đoạn**: medium+ khi có gian lận bằng hoặc sát mức ngẫu nhiên ở mọi độ dài (P 0,42-1,0 cho tất cả); chỉ có sinh viên thật 1 phút P 0,08 (5 phút P 0,97). Cái
+  "P 0,045 ở 1 phút" của 5 người **không lặp lại** (P 0,57). Lưu ý "cả video" và "10 phút" gần như vô nghĩa vì gần như mọi đoạn đều có nhãn.
+- Chỉ R1 và R4/R5 `gaze_away` xuất hiện (OEP không có sự kiện trình duyệt, nên R2 chuyển tab, R3, R4a, R7 không bao giờ chạy).
+
+### 3. Tỉ lệ `phone_detected` báo nhầm mỗi phút sạch (cái luật "2 điện thoại trong 5 phút" dựa vào)
+
+| Tập | thời gian sạch | `phone_detected` nhầm | mỗi phút sạch |
+|---|---|---|---|
+| in-sample (5 người, 29/11) | 59 phút | 3 | 0,051 |
+| in-sample, sinh viên thật (2) | 30 phút | 3 | 0,099 |
+| **held-out, tất cả (19)** | **221 phút** | **37** | **0,168** |
+| held-out, bỏ `subject24` (18) | 209 phút | 18 | 0,086 |
+| held-out, diễn viên (12) | 133 phút | 32 | 0,241 |
+| **held-out, sinh viên thật (7)** | **88 phút** | **5** | **0,057** |
+| sinh viên thật, gộp in-sample + held-out (9) | 119 phút | 8 | 0,067 |
+
+Theo video (đợt nhầm mỗi phút sạch): 6 trong 19 video **không có** đợt nào; trung vị 0,085; cao nhất `subject24` 1,60 (19 đợt, từ giây 246 đến 822, **chùm
+dày**: 13 đợt trong giây 489-667), rồi `subject23` 0,35 (4 đợt), `subject14` 0,24 (2 đợt cách nhau 12 s), `subject17` 0,22 (2 đợt cách nhau 11 s), `subject6` 0,15 (2 đợt cách nhau 15 s).
+
+Ngoại suy Poisson (giả định các đợt độc lập, **sai với `subject24`** vì các đợt chụm lại; chỉ để cỡ độ lớn, mỗi dòng dùng tỉ lệ ở trên):
+
+| Tỉ lệ | kỳ vọng nhầm trong 30 / 60 phút | P(>= 1 đợt, tức `medium`) 30 / 60 phút | P(`high` = 2 đợt trong 5 phút) 10 / 30 / 60 phút |
+|---|---|---|---|
+| in-sample 0,051 | 1,5 / 3,0 | 78 % / 95 % | 7,5 % / 23 % / 42 % |
+| held-out, sinh viên thật 0,057 | 1,7 / 3,4 | 82 % / 97 % | - / 27 % / 48 % |
+| held-out, tất cả 0,168 | 5,0 / 10,1 | 99 % / 100 % | - / 85 % / 98 % |
+
+Đọc: **ở sinh viên thật, tỉ lệ held-out (0,057) khớp tỉ lệ in-sample (0,051 hay 0,099 cho hai người thật)**, nên ước lượng cũ "một buổi sạch 30 phút có
+khoảng một phần tư tới một nửa khả năng lên `high`" vẫn đứng; **ở diễn viên nó gấp 4 lần và dồn vào 3-4 video**. Vì chưa ai xem lại các đợt đó nên không
+biết số cao đó là báo nhầm hay điện thoại thật chưa gán nhãn; **không nên** dùng 0,168 làm tỉ lệ thật của một thí sinh trung thực, cũng không nên dùng 0,051 mà bỏ qua nó.
+
+### Giới hạn (đọc trước khi trích số)
+
+- **Loại OEP chỉ là số** (1, 2, 3, 5, 6; chưa đọc được bài báo). Không biết loại nào là điện thoại, người thứ hai, v.v.
+- **Không có sự kiện trình duyệt trong OEP** (chuyển tab, dán, đổi thiết bị): bộ não chỉ chạy tín hiệu server (dấu hiệu `usb` chỉ để độ phủ đầy đủ).
+- **"Sạch" = không có nhãn**, không phải "không có gian lận". Nhãn OEP phủ dày, và diễn viên được dặn gian lận nên các khoảng "sạch" có thể chứa hành vi
+  chưa gán nhãn (người thứ hai đi qua, điện thoại cầm thật). Chưa xem lại bằng mắt người một đợt nào (không in khung hình, theo quy ước); vì vậy "báo nhầm" ở
+  `subject21`-`24` có thể một phần là đúng.
+- **Diễn viên khác sinh viên thật**: diễn viên được dặn gian lận và làm động tác cường điệu; sinh viên thật chỉ 7 người, cheats do giám thị gợi ra. Số của
+  hai nhóm được tách, đừng gộp khi nói về thí sinh thật. Đoạn "sạch" của sinh viên thật chỉ 56 đoạn 1 phút, 15 đoạn 2 phút, 1 đoạn 5 phút.
+- **Cỡ mẫu nhỏ ở mức đoạn**: một video chỉ chiếm tối đa vài chục đoạn, nên 7 `high` nhầm thuộc 4 video. Mức ngẫu nhiên (dời vòng) nhạy với cỡ đoạn.
+- **P không hiệu chỉnh cho nhiều phép thử** (nhiều độ dài đoạn, nhiều nhóm); P 0,05 ở sinh viên thật nên đọc là "có thể có gì đó", không phải bằng chứng.
+- Trích dày rồi thưa xuống thay vì trích riêng ở `phone_every=4` (xem trên): cho cùng đợt như lần 29/11 đã kiểm chứng, nhưng số CPU/thời gian trong JSON
+  không dùng được cho sản phẩm.
+- Không có luật hay ngưỡng nào đổi vì số này; mọi quyết định đổi luật (điện thoại, `multiple_faces`) thuộc về người dùng.
+
 ## Cách đo
 
 - **Cùng một dòng đặc trưng cho cả hai bên.** Video được giải mã và đo một lần ở 4 khung/giây (điện thoại 1 khung/giây) bằng
