@@ -5,7 +5,7 @@ Tables: none directly — pure functions over the ctx built by services.evidence
   ctx {type, mode, oa | answers+asked | transcript+segments+notes+scorecards, events}
      │
      ├─ ai_assist on  ─▶ evaluate()  ─▶ report v2 {score, verdict_hint, items[evidence t], competencies,
-     │                                             stations?, oa?, integrity (null for Phase 2), integrity_note}
+     │                                             stations?, oa?, integrity (null for an unproctored Phase 2), integrity_note}
      └─ ai_assist off ─▶ manual()    ─▶ facts only (OA automatic score kept), no AI score / narrative
   phases[] ─▶ rollup()  ─▶ {summary, recommendation hire|hold|reject, risks, integrity_overview}
   question + expected + answer ─▶ followup() ─▶ one question | None   (budget enforced by the caller)
@@ -184,7 +184,15 @@ def _narrative(kind: str, facts: str, lang: str, fallback: str) -> tuple[str, st
     return (out, "ai") if out else (fallback, "mock")
 
 
-_NOT_FOR_GRADER = ("events", "server_checking", "server_not_checked")  # integrity data: kept out of the grader's ctx
+# integrity data: kept out of the grader's ctx (a proctored phase is graded the same as one that is not)
+_NOT_FOR_GRADER = ("events", "proctored", "server_checking", "server_not_checked")
+
+
+def _integrity(ctx: dict) -> tuple[dict | None, str]:
+    """The report's integrity part: Phase 1/3 always; Phase 2 only when proctored (ctx["proctored"], services)."""
+    if ctx["type"] == "screening" and not ctx.get("proctored"):
+        return None, "Not proctored."
+    return integrity_block(ctx.get("events", []), ctx.get("server_checking", False), ctx.get("server_not_checked", ()))
 
 
 def _bridge_screening(ctx: dict) -> dict | None:
@@ -201,7 +209,7 @@ def _bridge_screening(ctx: dict) -> dict | None:
         log.warning("bridge /evaluate failed: unusable report")
         return None
     rep["verdict_hint"] = _verdict(score)
-    rep["integrity"], rep["integrity_note"] = None, "Not proctored."
+    rep["integrity"], rep["integrity_note"] = _integrity(ctx)
     return rep
 
 
@@ -317,11 +325,7 @@ def evaluate(ctx: dict) -> dict:
         rep["summary"], rep["source"] = _narrative("Panel interview", fallback, ctx["language"], fallback)
     rep["score"] = rep["overall_score"] = score
     rep["verdict_hint"] = _verdict(score)
-    if t == "screening":
-        rep["integrity"], rep["integrity_note"] = None, "Not proctored."
-    else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False),
-                                                              ctx.get("server_not_checked", ()))
+    rep["integrity"], rep["integrity_note"] = _integrity(ctx)
     return rep
 
 
@@ -346,11 +350,7 @@ def manual(ctx: dict) -> dict:
                            for s in ctx.get("segments", [])]
     rep["score"] = rep["overall_score"] = score
     rep["verdict_hint"] = None
-    if t == "screening":
-        rep["integrity"], rep["integrity_note"] = None, "Not proctored."
-    else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False),
-                                                              ctx.get("server_not_checked", ()))
+    rep["integrity"], rep["integrity_note"] = _integrity(ctx)
     return rep
 
 
@@ -381,7 +381,9 @@ def rollup(phases: list[dict], language: str) -> dict:
     text = llm([{"role": "system", "content": "Summarise a candidate's three hiring phases in 3 sentences. Suggest, never decide."},
                 {"role": "user", "content": str([{k: p.get(k) for k in ('order', 'type', 'status', 'score', 'summary', 'hr_evaluation', 'hr_decision')} for p in phases])}])
     return {"summary": text or fallback, "recommendation": rec, "risks": risks,
-            "integrity_overview": f"{confirmed} confirmed, {unreviewed} unreviewed" + (" (Phase 2 not proctored)" if len(phases) > 1 else ""),
+            "integrity_overview": f"{confirmed} confirmed, {unreviewed} unreviewed" + (
+                " (Phase 2 not proctored)" if any(p.get("type") == "screening" and not p.get("proctored", False)
+                                                  for p in phases) else ""),
             "phases_considered": [p["order"] for p in phases if p.get("status") in ("done", "skipped")],
             "source": "ai" if text else "mock", "generated_at": datetime.now(timezone.utc).isoformat()}
 

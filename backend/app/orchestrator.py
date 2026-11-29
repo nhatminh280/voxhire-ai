@@ -477,8 +477,11 @@ def _apply_transcript(db, s: PhaseSession, data: dict):
 
 
 def _apply_checkpoint(db, s: PhaseSession, cp: dict):
-    """#18. Phase 2 is not proctored (C7): its marks are dropped. Other phases: one integrity row per checkpoint id."""
-    if s.type == "screening":
+    """#18 / #28. One integrity row per checkpoint id (a resent webhook updates it, never adds one). A phase that is not
+    proctored (a Phase 2 with P2_PROCTORING off, profile off, or a consent from before the change) drops its marks and
+    counts them; in a proctored Phase 2 the other-voice mark and the look-aways are listed, never counted."""
+    from .services import counted_kind, proctored
+    if not proctored(s):
         put(s, dropped_checkpoints=int(state_of(s).get("dropped_checkpoints") or 0) + 1)
         return
     cid = str(cp.get("checkpoint_id") or "")
@@ -486,13 +489,16 @@ def _apply_checkpoint(db, s: PhaseSession, cp: dict):
         return
     ep = "orch:" + hashlib.sha256(cid.encode()).hexdigest()[:40]
     e = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id, IntegrityEvent.episode_id == ep)).first()
+    kind = str(cp.get("kind") or "unknown")[:32]
     if e is None:
-        e = IntegrityEvent(session_id=s.id, episode_id=ep, kind=str(cp.get("kind") or "unknown")[:32], severity="high",
+        from .routes.room import SEVERITY  # late: routes import this module
+        e = IntegrityEvent(session_id=s.id, episode_id=ep, kind=kind,
+                           severity=SEVERITY.get(kind, "high") if s.type == "screening" else "high",
                            started_at=datetime.fromtimestamp(float(cp["start_ts"]), tz=timezone.utc))
         db.add(e)
     if cp.get("end_ts") is not None:
         e.ended_at = datetime.fromtimestamp(float(cp["end_ts"]), tz=timezone.utc)
-    e.counted = not cp.get("superseded_by")
+    e.counted = not cp.get("superseded_by") and counted_kind(s, e.kind)
     e.details = {**(e.details or {}), "source": "orchestrator", "checkpoint_id": cid, "note": cp.get("note"),
                  "n_signals": cp.get("n_signals"), "superseded_by": cp.get("superseded_by")}
 
@@ -518,8 +524,10 @@ def apply_webhook(db, env: dict) -> str:
 
 
 def _apply_webhook(db, env: dict, osid: str) -> str:
+    from . import services
     from .services import lock_session
     pid = phase_id(osid)
+    check = False
     kind, data = env.get("type"), env.get("data") or {}
     t0 = None
     if kind in T0_KINDS:  # a plain read, then the Orchestrator call with no row lock held
@@ -553,6 +561,7 @@ def _apply_webhook(db, env: dict, osid: str) -> str:
         put(s, report_v2=data.get("report"), report_cause=data.get("cause"))
         _t0(s)
         s.report = team_report(s)
+        check = services.voice_report_integrity(db, s)  # a proctored phase: integrity part, server check flagged
         if s.status in ("in_progress", "evaluating"):
             s.status, s.ended_at = "done", s.ended_at or now()
         s.case.changed_at = now()
@@ -569,7 +578,8 @@ def _apply_webhook(db, env: dict, osid: str) -> str:
     try:  # applied and committed: a failing side effect must not make the Orchestrator resend (it would be a duplicate)
         if kind in ("report.ready", "report.updated"):
             events.publish("report_ready", case_id=case_id, session_id=sid)
-            from . import services
+            if check:  # after the report is out, as run_post_session does
+                services.start_server_proctor(sid)
             services.schedule_rollup(case_id)
         elif kind in ("session.notice", "session.hr_reminder"):
             events.publish("ai_notice", case_id=case_id, session_id=sid, notice=data.get("kind") or "hr_reminder")
@@ -585,8 +595,10 @@ def _apply_webhook(db, env: dict, osid: str) -> str:
 def catch_up(sid: str):
     """A seq gap: pull the state and the latest report (contract 5.3). The calls run under phase_guard with no row lock;
     the write locks the session row alone (no case column is written here)."""
+    from . import services
     from .db import db_session
     from .services import lock_session
+    check = False
     try:
         with phase_guard(sid), db_session() as db:
             s = db.get(PhaseSession, sid)  # plain read
@@ -605,9 +617,12 @@ def catch_up(sid: str):
                     put(s, t0=t0)
                 _t0(s)
                 s.report = team_report(s)
+                check = services.voice_report_integrity(db, s)
                 if s.status in ("in_progress", "evaluating"):
                     s.status, s.ended_at = "done", s.ended_at or now()
         events.publish("phase_changed", case_id=s.case_id, session_id=sid)
+        if check:
+            services.start_server_proctor(sid)
     except Exception:  # noqa: BLE001
         logger.exception("catch-up failed for %s", sid)
 
@@ -677,5 +692,6 @@ def team_report(s: PhaseSession) -> dict:
             "strengths": strengths, "concerns": concerns, "summary": summary, "verdict_hint": _verdict(score),
             "ai_verdict": rep.get("verdict"), "pass_threshold": rep.get("pass_threshold"), "markdown": md,
             "transcript_source": rep.get("transcript_source"), "complete": rep.get("complete"),
+            # a proctored phase gets its integrity part from the stored events (services.voice_report_integrity)
             "grader": rep.get("grader"), "integrity": None, "integrity_note": "Not proctored.",
             "generated_at": datetime.now(timezone.utc).isoformat()}

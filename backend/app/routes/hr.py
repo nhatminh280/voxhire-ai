@@ -248,9 +248,10 @@ def put_structure(sid: str, body: StructureIn, db=Depends(get_db)):
             q["followup"] = q.get("followup") if q.get("followup") in ("auto", "off") else "auto"
             q["tag"] = q.get("tag") if q.get("tag") in ("qa", "behavioral") else "qa"
         st["screening"] = sc
-        st.pop("proctoring", None)  # Phase 2 is never proctored (Q2)
         if s.mode == "ai_led":
             st["ai_assist"] = True  # the AI is the interviewer: cannot be switched off
+    if not sv.proctoring_allowed(s):
+        st.pop("proctoring", None)  # Phase 2 with P2_PROCTORING off: never proctored (Q2 before 29/11)
     elif st.get("proctoring") not in ("standard", "strict", "off"):
         st["proctoring"] = "standard"
     s.structure = st

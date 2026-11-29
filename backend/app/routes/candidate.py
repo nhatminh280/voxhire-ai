@@ -55,8 +55,24 @@ def candidate_session(sid: str, a: Actor, db) -> PhaseSession:
     if a.sub != sid:
         # Case-wide tokens are never issued; a link opens its own phase only (T6).
         raise HTTPException(403, "wrong_phase")
+    check_link(a, s)
+    return s
+
+
+def check_link(a: Actor, s: PhaseSession):
+    """410 when the link was replaced (a reschedule bumps link_version). Checked again after a start locks the row: a
+    reschedule committed in between is seen (#25)."""
     if a.claims.get("v") != s.link_version:
         raise HTTPException(410, "link_replaced")
+
+
+def lock_start(db, sid: str, a: Actor) -> PhaseSession:
+    """The session row locked alone (services.SESSION_LOCK) and re-read before a start checks the status and writes
+    in_progress: an HR cancel / reschedule that commits first is seen and refused, never overwritten (#25)."""
+    s = sv.lock_session(db, sid, case=False)
+    if s is None:
+        raise HTTPException(404, "not_found")
+    check_link(a, s)
     return s
 
 
@@ -72,7 +88,7 @@ def window(s: PhaseSession) -> dict:
 def entry(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     s = candidate_session(sid, a, db)
     c = s.case
-    proctoring = "off" if s.type == "screening" else (s.structure or {}).get("proctoring", "standard")
+    proctoring = (s.structure or {}).get("proctoring", "standard") if sv.proctored(s) else "off"
     return {"session_id": s.id, "type": s.type, "mode": s.mode, "status": s.status, "state": sv.phase_state(db, s),
             "candidate_name": c.candidate_name, "position": c.position, "language": c.language, "company": config.COMPANY_NAME,
             "duration_min": s.duration_min, "window": window(s), "consented": s.consent_at is not None,
@@ -83,6 +99,7 @@ def entry(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
 
 class ConsentIn(BaseModel):
     accepted: bool
+    proctoring: str | None = None  # the profile the consent screen showed (entry's `proctoring`); None = an older page
 
 
 @router.post("/{sid}/consent")
@@ -90,7 +107,15 @@ def consent(sid: str, body: ConsentIn, request: Request, a: Actor = Depends(acto
     s = candidate_session(sid, a, db)
     if not body.accepted:
         raise HTTPException(422, "consent_required")
+    s = sv.lock_session(db, sid, case=False)  # `live` is rewritten below: re-read under the lock
+    # the page showed the proctoring text (it sends the profile it showed) and the candidate agreed to it; a Phase 2
+    # consent without this mark (given before Q2 changed, or on a page loaded before) keeps that phase unproctored
+    # (services.proctored, #28)
+    said_proctored = (s.type == "screening" and sv.proctored(s) and s.consent_at is None
+                      and body.proctoring not in (None, "off"))
     s.consent_at, s.consent_ip = now(), request.client.host if request.client else None
+    if said_proctored:
+        s.live = {**(s.live or {}), "consent_proctored": True}
     log(db, "consent", s.case_id, s.id, actor="candidate")
     db.commit()
     return {"ok": True}
@@ -136,7 +161,7 @@ def oa_get(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
 @router.post("/{sid}/oa/start")
 def oa_start(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     candidate_session(sid, a, db)
-    s = sv.lock_session(db, sid, case=False)  # re-read under the lock: one snapshot even with two tabs
+    s = lock_start(db, sid, a)  # re-read under the lock: one snapshot even with two tabs, the link still current
     if s.type != "oa":
         raise HTTPException(409, "not_oa")
     if not (s.oa_state or {}).get("snapshot"):
@@ -250,6 +275,8 @@ def screening_start(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
         raise HTTPException(409, "not_ai_screening")
     if orch.is_voice(s):
         raise HTTPException(409, "voice_mode")  # this phase runs in the LiveKit room (ScreeningVoice)
+    if s.status == "invited":  # a plain read; the start itself re-reads under the lock
+        s = lock_start(db, sid, a)
     if s.status == "invited":
         require_started_ok(s)
         orch.lock_web_speech(s)
@@ -295,10 +322,11 @@ def screening_answer(sid: str, body: ScreeningAnswerIn, a: Actor = Depends(actor
         raise HTTPException(404, "question_not_found")
     if db.scalars(select(Answer).where(Answer.session_id == sid, Answer.question_id == body.question_id)).first():
         return {"followup": None, "duplicate": True}
-    live = dict(s.live or {})
+    live = dict(s.live or {})  # a plain read: the follow-up budget; the write below re-reads under the lock
     qtext = live.get("pending_followups", {}).get(base_id, "") if is_fu else q["text"]
     db.add(Answer(session_id=sid, question_id=body.question_id, question_text=qtext, text=body.text.strip(),
                   started_at=sv.aware(body.started_at) or now(), ended_at=sv.aware(body.ended_at) or now()))
+    db.commit()  # the answer first: no row is held across the follow-up's LLM call
     followup = None
     reason = None
     if not is_fu:
@@ -319,12 +347,14 @@ def screening_answer(sid: str, body: ScreeningAnswerIn, a: Actor = Depends(actor
             followup = evaluator.followup(q, body.text, s.case.language, position=s.case.position)
             reason = None if followup else "answer_covers_expected"
         if followup:
-            live["followups"] = used + 1
-            pf = dict(live.get("pending_followups", {}))
-            pf[base_id] = followup
-            live["pending_followups"] = pf
+            # only its own keys, onto `live` as it is now (services.SESSION_LOCK): a grading's generation or the server
+            # check's flag committed meanwhile is kept
+            s = sv.lock_session(db, sid, case=False)
+            live = dict(s.live or {})
+            live["followups"] = int(live.get("followups") or 0) + 1
+            live["pending_followups"] = {**(live.get("pending_followups") or {}), base_id: followup}
             s.live = live
-    db.commit()
+            db.commit()
     return {"followup": followup, "reason": reason}
 
 

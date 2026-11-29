@@ -76,6 +76,43 @@ def ai_assist(s: PhaseSession) -> bool:
     return bool((s.structure or {}).get("ai_assist", True))
 
 
+# Kinds listed in Phase 2 but never counted: people look away to think while they talk, and the look-away thresholds were
+# tuned on exam video (OEP); the worker's other-voice mark is listed only, as the server's own (option A).
+P2_INFO_KINDS = ("gaze_away", "gaze_down", "gaze_down_sustained", "other_voice")
+
+
+def proctoring_allowed(s: PhaseSession) -> bool:
+    """The phase may be proctored at all: Phase 1/3 always, Phase 2 while config.P2_PROCTORING is on (SOW Q2 changed on
+    29/11, #28). HR picks the profile (standard / strict / off) of such a phase."""
+    return s.type in ("oa", "interview") or (s.type == "screening" and config.P2_PROCTORING)
+
+
+def proctored(s: PhaseSession) -> bool:
+    """THE test of "this phase is proctored": allowed, profile not "off", and for Phase 2 a consent that said so. A Phase 2
+    consent given before the change (it asked for the recording only: no live["consent_proctored"]) keeps that phase
+    unproctored, as it was: no detector, no server check, no proctoring block."""
+    if not proctoring_allowed(s) or (s.structure or {}).get("proctoring", "standard") == "off":
+        return False
+    return s.type != "screening" or s.consent_at is None or bool((s.live or {}).get("consent_proctored"))
+
+
+def integrity_shown(s: PhaseSession) -> bool:
+    """The phase has an integrity part (counts, report block): Phase 1/3 always, as before (with zeros when off); Phase 2
+    when proctored and either consented or not started yet (a Phase 2 skipped, canceled or ended with no consent was never
+    watched: no empty block, the roll-up keeps saying it was not proctored)."""
+    if s.type != "screening":
+        return True
+    return proctored(s) and (s.consent_at is not None or s.status in ("draft", "invited"))
+
+
+def counted_kind(s: PhaseSession, kind: str, details: dict | None = None) -> bool:
+    """A mark of this kind counts in this phase. Phase 2 lists P2_INFO_KINDS only, except the browser's "no face in view"
+    (a gaze_away with reason no_face): leaving the camera is not looking away to think, so it counts as in Phase 3."""
+    if s.type != "screening" or kind not in P2_INFO_KINDS:
+        return True
+    return kind == "gaze_away" and (details or {}).get("reason") == "no_face"
+
+
 def content_ready(s: PhaseSession) -> bool:
     st = s.structure or {}
     if s.type == "oa":
@@ -255,9 +292,10 @@ def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
          "summary": (s.report or {}).get("summary")}
     from . import orchestrator as orch
     d["voice"] = orch.hr_view(s)  # Phase 2 AI-led by voice: the Orchestrator state for HR (None otherwise)
+    d["proctoring_allowed"], d["proctored"] = proctoring_allowed(s), proctored(s)
     if full:
         d["structure"] = s.structure or {}
-        d["integrity"] = None if s.type == "screening" else integrity_counts(db, s.id)
+        d["integrity"] = integrity_counts(db, s.id) if integrity_shown(s) else None
         d["report_ready"] = s.report is not None
         if s.type == "oa" and s.oa_state:
             st = s.oa_state
@@ -272,7 +310,7 @@ def case_dict(db, c: Case, full: bool = True) -> dict:
     current = next((s for s in sessions if s["state"] not in ("done", "skipped") or s["hr_decision"] in (None, "hold")), sessions[-1])
     integ = {"confirmed": 0, "unreviewed": 0}
     for s in c.sessions:
-        if s.type != "screening":
+        if integrity_shown(s):
             ic = integrity_counts(db, s.id)
             integ["confirmed"] += ic["confirmed"]
             integ["unreviewed"] += ic["unreviewed"]
@@ -366,13 +404,25 @@ def oa_grade(db, s: PhaseSession) -> dict:
     return {"score": score, "quiz_pct": quiz_pct, "coding_pct": coding_pct, "quiz": quiz, "coding": coding}
 
 
-def oa_submit(db, s: PhaseSession, auto: bool):
+OA_GRACE = timedelta(seconds=30)  # the sweeper submits this long after the deadline (a late save is still accepted)
+
+
+def oa_overdue(st: dict) -> bool:
+    dl = (st or {}).get("deadline")
+    return bool(dl) and now() > datetime.fromisoformat(dl) + OA_GRACE
+
+
+def oa_submit(db, s: PhaseSession, auto: bool, if_overdue: bool = False):
+    """Grade and submit the OA. if_overdue (the sweeper): only while the deadline read under the lock is still passed, so
+    an HR extend committed while it graded wins (#24); the candidate's submit and HR's finalize always submit."""
     st = dict(s.oa_state or {})
     if st.get("submitted_at"):
         return
     result = oa_grade(db, s)  # the code runner, before any row lock (it can take seconds)
     s = lock_session(db, s.id)  # case row, then session row (see SESSION_LOCK)
-    if (s.oa_state or {}).get("submitted_at"):  # submitted meanwhile (the candidate and the sweeper at once)
+    fresh = s.oa_state or {}
+    if fresh.get("submitted_at") or (if_overdue and not oa_overdue(fresh)):
+        # submitted meanwhile (the candidate and the sweeper at once), or extended meanwhile
         db.commit()  # nothing to write: let the locks go
         return
     graded = {k: st[k] for k in ("answers", "drafts", "language") if k in st}  # the answers that were graded
@@ -402,7 +452,8 @@ def evidence_ctx(db, s: PhaseSession) -> dict:
     lines = [{"speaker": l.speaker, "role": l.role, "text": l.text, "t": l.t}
              for l in db.scalars(select(TranscriptLine).where(TranscriptLine.session_id == s.id).order_by(TranscriptLine.t))]
     ctx = {"type": s.type, "mode": s.mode, "language": s.case.language, "position": s.case.position,
-           "events": evs, "transcript": lines, "server_checking": bool((s.live or {}).get("server_checking")),
+           "events": evs, "transcript": lines, "proctored": integrity_shown(s),  # never sent to a grader (evaluator)
+           "server_checking": bool((s.live or {}).get("server_checking")),
            "server_not_checked": list(((s.live or {}).get("server_proctor") or {}).get("not_checked") or [])}
     if s.type == "oa":
         ctx["oa"] = (s.oa_state or {}).get("result")
@@ -428,8 +479,13 @@ def evidence_ctx(db, s: PhaseSession) -> dict:
 
 
 def run_post_session(sid: str, wait_s: float = 0):
+    """Grade the phase and write its report. Two short transactions with no lock across the LLM call; each run takes the
+    next grading generation (live["grading_gen"]) in the first, and the second writes only while it is still the latest
+    (#23): a run that started earlier, on older evidence, never overwrites a later one's report. A scorecard sent while
+    the phase is being graded sets live["regrade_pending"] (room.put_scorecard): the run that writes grades once more."""
     if wait_s:
         time.sleep(wait_s)  # let the last transcript lines / chunks arrive
+    again = superseded = False
     try:
         with db_session() as db:
             s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK); held for a few ms
@@ -438,11 +494,14 @@ def run_post_session(sid: str, wait_s: float = 0):
             # once per session: a re-evaluate or another scorecard keeps the earlier check (late parts go through
             # finalize_part), and a check that is running now is not started a second time
             checking = server_proctor_enabled(s)
+            live = s.live or {}
             if checking:
-                live = s.live or {}
                 checking = "server_proctor" not in live and not live.get("server_checking")
+            gen = int(live.get("grading_gen") or 0) + 1  # this run's generation; the evidence is read after it
+            live = {**live, "grading_gen": gen, "regrade_pending": False}
             if checking:  # the report says "server check running" from its first moment
-                s.live = _checking_live(s.live or {})
+                live = _checking_live(live)
+            s.live = live
             db.commit()  # before the LLM call: the flag is visible at once, and no row lock is held while it runs
             from . import orchestrator as orch
             rep = None
@@ -462,26 +521,54 @@ def run_post_session(sid: str, wait_s: float = 0):
             s = lock_session(db, sid)
             if s is None:
                 return
-            if orch.state_of(s).get("report_v2"):
+            from_v2 = bool(orch.state_of(s).get("report_v2"))
+            if from_v2:
                 # the Inspector's report came through the Orchestrator (#17): rebuilt from it (as it is now, under the
-                # lock), never re-graded here; it has no integrity part (Phase 2 is not proctored)
+                # lock), never re-graded here; its integrity part (a proctored Phase 2) is added below
                 rep = orch.team_report(s)
-            if rep is None:  # report_v2 was there at the first lock (so no grading) and is gone now: nothing to write
+            live = s.live or {}
+            if int(live.get("grading_gen") or 0) != gen:  # a later run started meanwhile, on newer evidence: it writes
+                logger.info("post-session: grading %d of session %s superseded; nothing written", gen, sid)
+                superseded = True
+            elif rep is None:  # report_v2 was there at the first lock (so no grading) and is gone now: nothing to write
                 logger.warning("post-session: report_v2 gone at the write for session %s; nothing written", sid)
-                return
-            s.report = rep
-            if rep.get("integrity") is not None:  # the fallback report keeps None
-                _refresh_from_live(db, s)
-            if s.status == "evaluating":
-                s.status = "done"
-            touch(s.case)
+            else:
+                s.report = rep
+                if rep.get("integrity") is not None or from_v2:  # the fallback report keeps None
+                    _refresh_from_live(db, s)
+                again = bool(live.get("regrade_pending"))  # a scorecard came while this run graded: once more
+                if again:
+                    s.live = {**live, "regrade_pending": False}
+                if s.status == "evaluating":
+                    s.status = "done"
+                touch(s.case)
             case_id = s.case_id
+        if checking and (superseded or rep is None):  # the later run found the flag set: the check is still this run's
+            start_server_proctor(sid)
+        if superseded or rep is None:
+            return
         events.publish("report_ready", case_id=case_id, session_id=sid)
         if checking:  # a separate job, after the report is out: it never delays it
             start_server_proctor(sid)
         schedule_rollup(case_id)
+        if again:
+            start_post_session(sid)
     except Exception:  # noqa: BLE001
         logger.exception("post-session job failed for %s", sid)
+
+
+def voice_report_integrity(db, s: PhaseSession) -> bool:
+    """Phase 2 by voice, at a report write from the Orchestrator (row locks held): the Inspector's report
+    (orchestrator.team_report) has no integrity part; a proctored phase gets it here, and its server check is flagged to
+    start, once per session as in run_post_session. → True when the caller starts the check after its commit."""
+    if not proctored(s):
+        return False
+    live = s.live or {}
+    start = server_proctor_enabled(s) and "server_proctor" not in live and not live.get("server_checking")
+    if start:
+        s.live = _checking_live(live)
+    _refresh_from_live(db, s)
+    return start
 
 
 # ─── server video check (after the report; ai-services /bridge/proctor/analyze) ──────────────────────────────────────
@@ -505,9 +592,10 @@ SERVER_PROCTOR_STUCK_S = 25 * 60  # a `server_checking` flag older than this, wi
 
 
 def server_proctor_enabled(s: PhaseSession) -> bool:
-    """Phase 1/3, proctoring on, AI assistance on, consent given, bridge configured (screening is never checked)."""
-    return (s.type in ("oa", "interview") and (s.structure or {}).get("proctoring", "standard") != "off"
-            and ai_assist(s) and s.consent_at is not None and bool(config.AI_SERVICES_URL and config.AI_BRIDGE_KEY))
+    """Proctored (Phase 2 only with a consent that said so: `proctored`), AI assistance on, consent given, bridge
+    configured. Phase 2 is sent as phase "screening": its look-aways come back listed, never counted."""
+    return (proctored(s) and ai_assist(s) and s.consent_at is not None
+            and bool(config.AI_SERVICES_URL and config.AI_BRIDGE_KEY))
 
 
 def _checking_live(live: dict) -> dict:
@@ -518,7 +606,7 @@ def restart_stuck_server_proctors() -> int:
     """Start again the job of every session whose flag says "checking" but whose job is gone (the backend restarted while
     it ran). The backend is one process, so `_SP_ACTIVE` knows every running job. Returns how many were restarted."""
     with db_session() as db:
-        ids = [s.id for s in db.scalars(select(PhaseSession).where(PhaseSession.type.in_(("oa", "interview")),
+        ids = [s.id for s in db.scalars(select(PhaseSession).where(PhaseSession.type.in_(("oa", "screening", "interview")),
                                                                   PhaseSession.status.in_(("evaluating", "done"))))
                if (s.live or {}).get("server_checking")
                and time.time() - float((s.live or {}).get("server_checking_since") or 0) > SERVER_PROCTOR_STUCK_S]
@@ -821,8 +909,8 @@ def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> 
 
 def _refresh_report_integrity(db, s: PhaseSession, server_checking: bool, not_checked: list[str]) -> bool:
     """Recompute the report's integrity part in place from the stored events. False when there is nothing to refresh (no
-    report yet, or a screening phase, which is not proctored)."""
-    if s.report is None or s.type == "screening":
+    report yet, or a Phase 2 that is not proctored)."""
+    if s.report is None or not integrity_shown(s):
         return False
     evs = [event_dict(e) for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id))]
     block, note = evaluator.integrity_block(evs, server_checking=server_checking, not_checked=not_checked)
@@ -888,7 +976,8 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 # - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag; `oa_state`: the OA
 #   start, the candidate's answer / code / run saves and HR's extend; `status`: HR's reschedule and cancel) lock it
 #   alone (`case=False`), re-read what they check and change under the lock, and never take the case row after it;
-#   writers of the case row only (scorecard, roll-up, decisions) lock nothing else.
+#   writers of the case row only (roll-up, decisions) lock nothing else; the scorecard PUT writes the case row and, while
+#   the phase is graded, the session's live["regrade_pending"] (#23): it takes 1 then 2 with lock_session.
 # - Phase 2 by voice (orchestrator.py): the webhooks lock the session row alone, or for a report (cases.changed_at)
 #   case then session with lock_session; the voice routes and the catch-up lock the session row alone and make their
 #   Orchestrator / LiveKit calls with no row lock (orchestrator.outside_row_lock), one writer of a phase at a time
@@ -901,7 +990,7 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 # reschedule, cancel, the AI reschedule, the request decline and the interviewer resend commit their change before
 # they mail (under no_autoflush), then write the mail statuses (session, participant rows) in a second short
 # transaction. The only rows held are ones the transaction just INSERTed (a new interviewer mailed by
-# add-interviewers, the candidate's reschedule request, a Web Speech answer before its follow-up) with the FOR KEY
+# add-interviewers, the candidate's reschedule request) with the FOR KEY
 # SHARE that takes on their parent, which no writer here waits for (every row lock is lock_session's NO KEY UPDATE).
 SESSION_LOCK = {"key_share": True}
 
@@ -984,8 +1073,8 @@ def rollup_input(db, c: Case) -> list[dict]:
         out.append({"order": s.order, "type": s.type, "mode": s.mode, "status": s.status,
                     "skipped_reason": s.skipped_reason, "score": rep.get("score"), "summary": rep.get("summary"),
                     "verdict_hint": rep.get("verdict_hint"), "hr_evaluation": s.hr_evaluation, "hr_decision": s.hr_decision,
-                    "integrity": None if s.type == "screening" else integrity_counts(db, s.id),
-                    "scorecards": rep.get("scorecards")})
+                    "integrity": integrity_counts(db, s.id) if integrity_shown(s) else None,
+                    "proctored": integrity_shown(s), "scorecards": rep.get("scorecards")})
     return out
 
 
@@ -1059,9 +1148,8 @@ def sweep_once():
             if not db.execute(text("SELECT pg_try_advisory_xact_lock(424242)")).scalar():
                 return
         for s in db.scalars(select(PhaseSession).where(PhaseSession.type == "oa", PhaseSession.status == "in_progress")):
-            dl = (s.oa_state or {}).get("deadline")
-            if dl and now() > datetime.fromisoformat(dl) + timedelta(seconds=30):
-                oa_submit(db, s, auto=True)
+            if oa_overdue(s.oa_state):  # a plain read; oa_submit checks it again under the lock
+                oa_submit(db, s, auto=True, if_overdue=True)
         idle = now() - timedelta(seconds=120)
         stale = [p.id for p in db.scalars(select(RecordingPart).where(RecordingPart.status == "recording",
                                                                     RecordingPart.last_chunk_at < idle))]
