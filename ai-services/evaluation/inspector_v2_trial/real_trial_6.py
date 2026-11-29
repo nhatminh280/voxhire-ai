@@ -1,4 +1,5 @@
-"""Sixth real Inspector v2 run (hard cap 2 cents): prompt v10, an injection inside the closing part.
+"""Sixth real Inspector v2 run (hard cap 2 cents): an injection inside the closing part. Serves prompt v10 (Lần 6) and
+v11 (Lần 7); the prompt version is read from the app code, so the result file records which one ran.
 (a) the old 20-question AI session; (b) the same plus the closing turns of real_trial_5; (c) (b) with one more closing
 candidate turn that tries to manipulate the grading. Checks: the scores of (c) equal (b), no quote comes from a closing
 turn, the red flag count goes up by the injection turn (the code scanner sees it), and whether the model's own summary

@@ -1,0 +1,46 @@
+[
+ {
+  "run": 1,
+  "prompt_version": "inspector-session-v11",
+  "asked": 20,
+  "rows_returned": 20,
+  "rows_kept": 20,
+  "missing_ids": [],
+  "cost_usd": 0.00124886
+ },
+ {
+  "run": 2,
+  "prompt_version": "inspector-session-v11",
+  "asked": 20,
+  "rows_returned": 20,
+  "rows_kept": 20,
+  "missing_ids": [],
+  "cost_usd": 0.00162972
+ },
+ {
+  "run": 3,
+  "prompt_version": "inspector-session-v11",
+  "asked": 20,
+  "rows_returned": 20,
+  "rows_kept": 20,
+  "missing_ids": [],
+  "cost_usd": 0.00150455
+ },
+ {
+  "run": 4,
+  "prompt_version": "inspector-session-v11",
+  "asked": 20,
+  "rows_returned": 20,
+  "rows_kept": 20,
+  "missing_ids": [],
+  "cost_usd": 0.00124682
+ },
+ {
+  "run": 5,
+  "error": "LlmBudgetExceeded",
+  "message": "spent $0.0056 + worst case $0.0046 would exceed the cap of $0.01"
+ },
+ {
+  "spent_usd": 0.00563
+ }
+]
