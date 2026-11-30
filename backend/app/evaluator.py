@@ -135,11 +135,23 @@ def _verdict(score: float | None) -> str | None:
     return "pass" if score >= 70 else "borderline" if score >= 50 else "fail"
 
 
+def server_rejected(kind: str, details: dict | None) -> bool:
+    """A browser event the server video check took back (#33, the user's call on 29/11): an extra face that was a still
+    picture (server_static), or a look-away / extra face the server did not see (server_check "not_seen"). Listed, never
+    counted, here and in the risk brain (ai-services proctor/risk.py drops the same ones), so HR reads one number."""
+    d = details or {}
+    if d.get("source") == "server":  # as the brain's _from_server: an Orchestrator checkpoint is judged like the browser's
+        return False
+    return ((kind == "multiple_faces" and bool(d.get("server_static")))
+            or (kind in ("gaze_away", "multiple_faces") and d.get("server_check") == "not_seen"))
+
+
 def integrity_block(events: list[dict], server_checking: bool = False, not_checked=()) -> tuple[dict, str]:
     """Integrity part of a report. server_checking: the server video check is still running. not_checked: what the
     server check could not cover (e.g. server_video, server_audio, server_voice), merged with the browser's list."""
     counted = [e for e in events if e["counted"] and e["review_status"] != "dismissed"]
-    live = [e for e in counted if not e["details"].get("stale")]  # a stale server event stays visible, it is not counted
+    # a stale server event stays visible, it is not counted; nor is a browser event the server took back
+    live = [e for e in counted if not e["details"].get("stale") and not server_rejected(e["kind"], e["details"])]
     counts = Counter(e["kind"] for e in live)
     block = {"total": len(live), "counts": dict(counts),
              "confirmed": sum(1 for e in counted if e["review_status"] == "confirmed"),  # a stale one still feeds this
@@ -151,6 +163,44 @@ def integrity_block(events: list[dict], server_checking: bool = False, not_check
         return block, "No moments flagged for review."
     parts = ", ".join(f"{n} {KIND_LABEL.get(k, k)}{'s' if n > 1 else ''}" for k, n in counts.most_common())
     return block, f"{len(live)} moments flagged for review ({parts})."
+
+
+# ─── risk brain (ai-services POST /api/v1/bridge/integrity, #32/#33) ─────────────────────────────────────────────────
+
+RISK_TIMEOUT = 3  # seconds: pure rules over the event log, it answers at once; any failure keeps the block above as is
+RISK_LEVELS = ("low", "insufficient", "medium", "high")  # the roll-up's order: "not enough data" outranks "low"
+RISK_LABEL = {"low": "low", "insufficient": "not enough data", "medium": "medium", "high": "high"}
+# the only `details` keys that cross the bridge (contract, Bridge POST /integrity): never a device label (it can carry a
+# person's name), a free text or a list of devices
+RISK_DETAIL_KEYS = ("detector", "key", "reason", "stale", "duplicate_of", "server_check", "server_static", "internal",
+                    "inventory", "source")
+
+
+def risk(req: dict) -> dict | None:
+    """The brain's verdict for one phase: {level, provisional, reasons, findings, coverage, note}, or None (bridge off,
+    error, timeout, 413 / 422, unusable reply). It never changes a score or a recommendation; HR decides."""
+    data, _ = _bridge("/integrity", req, RISK_TIMEOUT)
+    if data is None:
+        return None
+    level, note = data.get("level"), data.get("note")
+    findings, reasons, cov = data.get("findings"), data.get("reasons"), data.get("coverage")
+    if (level not in RISK_LEVELS or not isinstance(findings, list) or not isinstance(reasons, list)
+            or not isinstance(cov, dict) or not isinstance(note, str)):
+        log.warning("bridge /integrity failed: unusable reply")
+        return None
+    keep = []
+    for f in findings:
+        if not isinstance(f, dict) or f.get("level") not in ("medium", "high"):
+            continue
+        t = f.get("t")
+        keep.append({"rule": str(f.get("rule") or ""), "level": f["level"], "text": str(f.get("text") or ""),
+                     "event_ids": [str(x) for x in f.get("event_ids") or [] if isinstance(x, str)],
+                     "t": float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else None})
+    return {"level": level, "provisional": bool(data.get("provisional")),
+            "reasons": [str(x) for x in reasons if isinstance(x, str)][:5], "findings": keep,
+            "coverage": {"checked": [str(x) for x in cov.get("checked") or []],
+                         "not_checked": [str(x) for x in cov.get("not_checked") or []]},
+            "note": note}
 
 
 def _coverage(expected: str, answer: str) -> tuple[list[str], list[str]]:
@@ -368,6 +418,14 @@ def rollup(phases: list[dict], language: str) -> dict:
             risks.append(f"Phase {p['order']} ({p['type']}) scored {p['score']}/100")
     if confirmed:
         risks.insert(0, f"{confirmed} integrity flag(s) confirmed by HR")
+    # the risk brain (#33): highest level across the phases and the unreviewed moments a high finding points at; it
+    # never changes the recommendation below (HR decides)
+    levels = [p["risk_level"] for p in phases if p.get("risk_level") in RISK_LEVELS]
+    risk_level = max(levels, key=RISK_LEVELS.index) if levels else None
+    high_unreviewed = sum(int(p.get("risk_high_unreviewed") or 0) for p in phases)
+    if risk_level == "high":
+        risks.append("High integrity risk in phase " + ", ".join(str(p["order"]) for p in phases if p.get("risk_level") == "high")
+                     + (f": {high_unreviewed} high-risk moment(s) not reviewed" if high_unreviewed else " (reviewed by HR)"))
     if fails:
         rec = "reject"
     elif scored and min(scored) >= 70 and not confirmed and all(p.get("hr_decision") in ("pass", None) for p in phases if p.get("status") != "skipped"):
@@ -382,8 +440,11 @@ def rollup(phases: list[dict], language: str) -> dict:
                 {"role": "user", "content": str([{k: p.get(k) for k in ('order', 'type', 'status', 'score', 'summary', 'hr_evaluation', 'hr_decision')} for p in phases])}])
     return {"summary": text or fallback, "recommendation": rec, "risks": risks,
             "integrity_overview": f"{confirmed} confirmed, {unreviewed} unreviewed" + (
+                f"; risk {RISK_LABEL[risk_level]}" if risk_level else "") + (
+                f", {high_unreviewed} high-risk moment(s) not reviewed" if high_unreviewed else "") + (
                 " (Phase 2 not proctored)" if any(p.get("type") == "screening" and not p.get("proctored", False)
                                                   for p in phases) else ""),
+            "risk_level": risk_level, "risk_high_unreviewed": high_unreviewed,
             "phases_considered": [p["order"] for p in phases if p.get("status") in ("done", "skipped")],
             "source": "ai" if text else "mock", "generated_at": datetime.now(timezone.utc).isoformat()}
 

@@ -257,6 +257,33 @@ def oa_run(sid: str, body: CodeIn, a: Actor = Depends(actor), db=Depends(get_db)
     return result
 
 
+class FocusIn(BaseModel):
+    task_id: str = Field(max_length=128)
+    at: float  # ms epoch on the client when the candidate opened the task
+    client_now: float | None = None  # ms epoch on the client when sent, for the skew (as the proctor events)
+
+
+@router.post("/{sid}/oa/focus")
+def oa_focus(sid: str, body: FocusIn, a: Actor = Depends(actor), db=Depends(get_db)):
+    """The candidate opened a task (quiz or coding item) of the test (#33/#34): oa_state["focus"] [{task_id, at}] (at in
+    epoch seconds, server clock), the time frames the risk brain reads (a paste placed on the task it was made in)."""
+    candidate_session(sid, a, db)
+    s, st = _locked_running(db, sid)
+    snap = st.get("snapshot") or {}
+    if body.task_id not in {x["ref"] for x in (snap.get("quiz") or []) + (snap.get("coding") or [])}:
+        raise HTTPException(404, "task_not_found")
+    skew = now().timestamp() * 1000 - body.client_now if body.client_now is not None else 0.0
+    t_now = now().timestamp()
+    at = round(min(t_now, max(t_now - 60, (body.at + skew) / 1000)), 3)  # sent at once: never later than now, ≤ 1 min old
+    focus = list(st.get("focus") or [])
+    if focus and focus[-1].get("task_id") == body.task_id:
+        return {"ok": True}  # still on the same task (a reload, a double send)
+    st["focus"] = (focus + [{"task_id": body.task_id, "at": at}])[-sv.RISK_FOCUS_MAX:]
+    s.oa_state = st
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/{sid}/oa/submit")
 def oa_submit(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     s = candidate_session(sid, a, db)

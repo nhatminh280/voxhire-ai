@@ -490,6 +490,12 @@ class ProctorIn(BaseModel):
     details: dict = {}
 
 
+# details only the backend writes (server check, review, dedup): a page that sends them is ignored for those keys, so it
+# can neither take an event out of the counts nor of the risk brain's findings (#33)
+SERVER_OWNED = ("source", "server_check", "server_static", "server_confidence", "server_counted", "stale", "duplicate_of",
+                "superseded_by", "provisional", "reviewed_by", "static", "confidence")
+
+
 @router.post("/{sid}/proctor-event")
 def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depends(get_db)):
     s = load(sid, a, db, ("candidate",))
@@ -499,6 +505,7 @@ def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depen
         raise HTTPException(409, "not_running")  # a late "end" of an open episode is still accepted
     if body.kind not in SEVERITY:
         raise HTTPException(422, "unknown_kind")
+    body.details = {k: v for k, v in (body.details or {}).items() if k not in SERVER_OWNED}
     skew = now().timestamp() * 1000 - body.client_now
     when = datetime.fromtimestamp((body.at + skew) / 1000, tz=timezone.utc)
     e = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.episode_id == body.episode_id)).first()
@@ -517,6 +524,8 @@ def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depen
         return {"ignored": True}
     db.commit()
     events.publish("integrity", case_id=s.case_id, session_id=sid, event=sv.event_dict(e))
+    if body.phase == "end" and s.report is not None and sv.risk_enabled(s):  # a late end of a graded phase (#33)
+        sv.start_risk(sid)
     return sv.event_dict(e)
 
 

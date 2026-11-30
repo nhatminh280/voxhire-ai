@@ -267,12 +267,14 @@ def event_dict(e: IntegrityEvent) -> dict:
             "started_at": iso(e.started_at), "ended_at": iso(e.ended_at),
             "duration_s": round(ts(e.ended_at) - ts(e.started_at), 1) if e.ended_at else None,
             "details": e.details or {}, "frames": e.frames, "review_status": e.review_status,
-            "review_note": e.review_note, "reviewed_at": iso(e.reviewed_at), "session_id": e.session_id}
+            "review_note": e.review_note, "reviewed_at": iso(e.reviewed_at),
+            "reviewed_by": (e.details or {}).get("reviewed_by"), "session_id": e.session_id}
 
 
 def integrity_counts(db, sid: str) -> dict:
     evs = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.counted.is_(True))).all()
-    live = [e for e in evs if not (e.details or {}).get("stale")]  # a stale server event is not counted (it can be confirmed)
+    # a stale server event is not counted (it can be confirmed), nor a browser event the server took back (as the report)
+    live = [e for e in evs if not (e.details or {}).get("stale") and not evaluator.server_rejected(e.kind, e.details)]
     return {"total": sum(1 for e in live if e.review_status != "dismissed"),
             "confirmed": sum(1 for e in evs if e.review_status == "confirmed"),
             "unreviewed": sum(1 for e in live if e.review_status == "unreviewed")}
@@ -794,7 +796,8 @@ def _upsert_server_event(db, sid: str, ne: dict, existing: dict, severity: dict)
         db.add(e)
     else:
         e.kind, e.severity, e.counted = ne["kind"], severity.get(ne["kind"], "medium"), bool(ne["counted"])
-        e.started_at, e.ended_at, e.details = start, end, details
+        kept = {"reviewed_by": e.details["reviewed_by"]} if (e.details or {}).get("reviewed_by") else {}
+        e.started_at, e.ended_at, e.details = start, end, {**details, **kept}  # the reviewer is a review field too
     return e
 
 
@@ -914,8 +917,132 @@ def _refresh_report_integrity(db, s: PhaseSession, server_checking: bool, not_ch
         return False
     evs = [event_dict(e) for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id))]
     block, note = evaluator.integrity_block(evs, server_checking=server_checking, not_checked=not_checked)
-    s.report = {**s.report, "integrity": block, "integrity_note": note}
+    s.report = {**s.report, "integrity": block, "integrity_note": note}  # no `risk`: it was read off the old evidence
+    if risk_enabled(s):  # the brain is asked again after the commit (risk_after_commit), never under these locks
+        db.info.setdefault("risk_sids", set()).add(s.id)
     return True
+
+
+# ─── risk brain (#33): ai-services POST /api/v1/bridge/integrity, after the commit, never under a row lock ────────────
+#
+#   any integrity refresh (grading write, HR review, server check finish, voice report) ─commit─▶ run_risk(sid) thread
+#     read: risk_request(evidence as committed) ─▶ evaluator.risk (3 s) ─▶ lock the session row alone ─▶ same request?
+#     ─ yes ─▶ report.integrity.risk + integrity_note = the brain's note ─▶ SSE integrity_updated + roll-up
+#     ─ no (newer evidence came in meanwhile) ─▶ ask again with it (RISK_TRIES in all)
+#   bridge off / error / timeout / 413 / 422 ─▶ nothing written: the report keeps integrity_block's part and note
+
+RISK_TRIES = 3
+RISK_FOCUS_MAX = 500  # OA task switches kept per phase (oa_state["focus"])
+
+
+def risk_enabled(s: PhaseSession) -> bool:
+    """Proctored phase (profile not "off"; Phase 2 with a consent that said so) and the bridge configured."""
+    return proctored(s) and bool(config.AI_SERVICES_URL and config.AI_BRIDGE_KEY)
+
+
+def phase_window(s: PhaseSession, parts: list[dict]) -> tuple[float | None, float | None]:
+    """The phase's time frame in epoch seconds, as sent to /proctor/analyze: the session's start / end, else the first /
+    last recorded part's. None when neither exists (a phase with no start and no recording has no frame)."""
+    start = ts(s.started_at) if s.started_at else (parts[0]["started_at"] if parts else None)
+    end = ts(s.ended_at) if s.ended_at else max((p["ended_at"] for p in parts), default=None)
+    return start, end
+
+
+def risk_request(db, s: PhaseSession) -> dict | None:
+    """The brain's input for one phase (contract, Bridge POST /integrity), or None when it is not asked: not proctored,
+    no report or no integrity part yet, no time frame. Epoch seconds everywhere; event details cut to RISK_DETAIL_KEYS."""
+    if not proctored(s) or not isinstance((s.report or {}).get("integrity"), dict):
+        return None
+    # every part, also those deleted after RETENTION_DAYS: the video is gone but it was recorded (no "no recording" later)
+    parts = [p for p in (_part_view(r) for r in db.scalars(select(RecordingPart).where(RecordingPart.session_id == s.id)
+                                                           .order_by(RecordingPart.started_at)))
+             if p["started_at"] is not None and p["ended_at"] is not None]
+    start, end = phase_window(s, parts)
+    if start is None or end is None:
+        return None
+    end = max(start, end)
+    live = s.live or {}
+    sp = live.get("server_proctor")
+    sp_not_checked = [str(x) for x in (sp.get("not_checked") or [])] if isinstance(sp, dict) else []
+    evs = []
+    for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id).order_by(IntegrityEvent.started_at,
+                                                                                             IntegrityEvent.id)):
+        d = e.details or {}
+        evs.append({"id": e.id, "kind": e.kind, "source": d.get("source") or "browser", "severity": e.severity or "",
+                    "counted": bool(e.counted), "review_status": e.review_status, "started_at": ts(e.started_at),
+                    "ended_at": ts(e.ended_at), "details": {k: d[k] for k in evaluator.RISK_DETAIL_KEYS if k in d}})
+    req = {"phase": s.type, "language": "vi" if (s.case.language or "").lower().startswith("vi") else "en",
+           "started_at": start, "ended_at": end, "ai_assist": ai_assist(s),
+           "server_checking": bool(live.get("server_checking")),
+           "server_checked": isinstance(sp, dict) and "server_video" not in sp_not_checked,
+           "not_checked": sp_not_checked, "events": evs,
+           "recording_parts": [{"started_at": p["started_at"], "ended_at": p["ended_at"]} for p in parts]}
+    if s.type == "interview":
+        req["stations"] = [{"t0": ts(g.started_at), "t1": ts(g.ended_at) if g.ended_at else end, "kind": g.kind}
+                           for g in _segments(db, s.id) if g.started_at is not None]
+    elif s.type == "oa":
+        st = s.oa_state or {}
+        req["focus"] = [{"task_id": str(m["task_id"]), "at": float(m["at"])} for m in st.get("focus") or []
+                        if isinstance(m, dict) and m.get("task_id") and isinstance(m.get("at"), (int, float))]
+        req["task_results"] = [{"task_id": str(c["task_id"]), "all_passed": bool(c.get("total")) and c.get("passed") == c.get("total")}
+                               for c in (st.get("result") or {}).get("coding") or [] if c.get("task_id")]
+    elif s.type == "screening":  # AI-led by voice: the Orchestrator's answers, relative to its time zero (orch.t0)
+        from . import orchestrator as orch
+        o = orch.state_of(s)
+        t0 = float(o.get("t0") or 0)
+        rel = lambda x: t0 + float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None  # noqa: E731
+        req["answer_windows"] = [{"question_id": str(q), "asked_at": rel(a.get("asked_at_s")), "start": rel(a.get("answer_start_s")),
+                                  "end": rel(a.get("answer_end_s"))}
+                                 for q, a in sorted((o.get("answers") or {}).items())
+                                 if t0 and isinstance(a, dict) and rel(a.get("asked_at_s")) is not None]
+    return req
+
+
+def start_risk(sid: str):
+    threading.Thread(target=run_risk, args=(sid,), daemon=True).start()
+
+
+def run_risk(sid: str) -> None:
+    """Ask the brain for one phase and store its verdict in the report's integrity part (see the diagram above)."""
+    try:
+        with db_session() as db:
+            s = db.get(PhaseSession, sid)
+            req = risk_request(db, s) if s is not None else None
+        for _ in range(RISK_TRIES):
+            if req is None:
+                return
+            res = evaluator.risk(req)
+            if res is None:
+                return  # the report keeps integrity_block's part
+            case_id = None
+            with db_session() as db:
+                s = lock_session(db, sid, case=False)  # writes the report only: the session row alone (SESSION_LOCK)
+                now_req = risk_request(db, s) if s is not None else None
+                if now_req is not None and now_req == req:
+                    note = res.pop("note")
+                    s.report = {**s.report, "integrity": {**s.report["integrity"], "risk": res}, "integrity_note": note}
+                    case_id = s.case_id
+            if case_id is not None:
+                logger.info("risk: session %s level=%s findings=%d", sid, res["level"], len(res["findings"]))
+                events.publish("integrity_updated", case_id=case_id, session_id=sid)
+                schedule_rollup(case_id)
+                return
+            req = now_req  # newer evidence came in while the brain answered: ask again with it
+        if req is not None:  # still moving after RISK_TRIES: the next refresh (or finalize_part) asks again
+            logger.warning("risk: session %s evidence kept changing; nothing written", sid)
+    except Exception as e:  # noqa: BLE001 — the report keeps its old integrity part
+        logger.warning("risk failed for %s: %s", sid, type(e).__name__)
+
+
+@event.listens_for(Session, "after_commit")
+def _risk_after_commit(db):
+    for sid in db.info.pop("risk_sids", ()):
+        start_risk(sid)
+
+
+@event.listens_for(Session, "after_rollback")
+def _risk_after_rollback(db):
+    db.info.pop("risk_sids", None)
 
 
 def _near(kind: str, s0: float, s1: float, b: IntegrityEvent) -> bool:
@@ -975,7 +1102,8 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 #   else held (the room's late "end", a thumbnail count).
 # - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag; `oa_state`: the OA
 #   start, the candidate's answer / code / run saves and HR's extend; `status`: HR's reschedule and cancel) lock it
-#   alone (`case=False`), re-read what they check and change under the lock, and never take the case row after it;
+#   alone (`case=False`), re-read what they check and change under the lock, and never take the case row after it (the
+#   risk job's report write, run_risk, is one: it asks the brain with no lock held, then locks the session row alone);
 #   writers of the case row only (roll-up, decisions) lock nothing else; the scorecard PUT writes the case row and, while
 #   the phase is graded, the session's live["regrade_pending"] (#23): it takes 1 then 2 with lock_session.
 # - Phase 2 by voice (orchestrator.py): the webhooks lock the session row alone, or for a report (cases.changed_at)
@@ -1066,28 +1194,61 @@ def start_post_session(sid: str, wait_s: float = 0):
     threading.Thread(target=run_post_session, args=(sid, wait_s), daemon=True).start()
 
 
+def risk_summary(db, s: PhaseSession) -> tuple[str | None, int]:
+    """(the brain's level, how many distinct events a `high` finding points at are still unreviewed): the review status
+    as it is now, not when the brain answered. (None, 0) without a stored verdict."""
+    rk = ((s.report or {}).get("integrity") or {}).get("risk") if integrity_shown(s) else None
+    if not isinstance(rk, dict):
+        return None, 0
+    ids = {i for f in rk.get("findings") or [] if f.get("level") == "high" for i in f.get("event_ids") or []}
+    n = 0
+    if ids:
+        n = sum(1 for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id,
+                                                                  IntegrityEvent.id.in_(ids)))
+                if e.review_status == "unreviewed")
+    return rk.get("level"), n
+
+
 def rollup_input(db, c: Case) -> list[dict]:
     out = []
     for s in c.sessions:
         rep = s.report or {}
+        level, high_unreviewed = risk_summary(db, s)
         out.append({"order": s.order, "type": s.type, "mode": s.mode, "status": s.status,
                     "skipped_reason": s.skipped_reason, "score": rep.get("score"), "summary": rep.get("summary"),
                     "verdict_hint": rep.get("verdict_hint"), "hr_evaluation": s.hr_evaluation, "hr_decision": s.hr_decision,
                     "integrity": integrity_counts(db, s.id) if integrity_shown(s) else None,
-                    "proctored": integrity_shown(s), "scorecards": rep.get("scorecards")})
+                    "proctored": integrity_shown(s), "scorecards": rep.get("scorecards"),
+                    "risk_level": level, "risk_high_unreviewed": high_unreviewed})
     return out
 
 
+ROLLUP_TRIES = 3
+
+
 def run_rollup(case_id: str):
+    """Write the case's roll-up. Two runs can overlap (an HR review schedules one, the risk job that follows it another):
+    the input is read again at the write, and a run made from an older input does it again (ROLLUP_TRIES in all), so
+    the slower LLM call of an older run never overwrites a newer roll-up (#33)."""
     try:
         with db_session() as db:
             c = db.get(Case, case_id)
             data = rollup_input(db, c)
             lang = c.language
-        result = evaluator.rollup(data, lang)
-        with db_session() as db:
-            c = db.get(Case, case_id)
-            c.rollup, c.rollup_status, c.rollup_generated_at = result, "ready", now()
+        for _ in range(ROLLUP_TRIES):
+            result = evaluator.rollup(data, lang)
+            with db_session() as db:
+                c = db.get(Case, case_id)
+                fresh = rollup_input(db, c)
+                if fresh == data:
+                    c.rollup, c.rollup_status, c.rollup_generated_at = result, "ready", now()
+                    break
+            data = fresh
+        else:
+            logger.info("roll-up of case %s: input kept changing; the last run writes", case_id)
+            with db_session() as db:
+                c = db.get(Case, case_id)
+                c.rollup, c.rollup_status, c.rollup_generated_at = evaluator.rollup(rollup_input(db, c), lang), "ready", now()
         events.publish("rollup_ready", case_id=case_id)
     except Exception:  # noqa: BLE001
         logger.exception("roll-up failed")
@@ -1136,8 +1297,11 @@ def finalize_part(rid: str):
         db.get(RecordingPart, rid).status = "ready"
         s = db.get(PhaseSession, sid)
         analysed = s is not None and "server_proctor" in (s.live or {})
+        risk = s is not None and s.report is not None and risk_enabled(s)
     if analysed or _server_proctor_running(sid):  # a part that came late: the server check runs again
         start_server_proctor(sid)
+    elif risk:  # no check to refresh the report: the brain reads the part's final end itself
+        start_risk(sid)
 
 
 # ─── background loop: OA sweeper, idle recordings, retention ─────────────────

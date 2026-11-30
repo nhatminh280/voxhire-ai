@@ -20,7 +20,7 @@ from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
 from ..entities import (Activity, Candidate, Case, IntegrityEvent, Participant, PhaseSession, Problem,
-                      QuestionSet, RescheduleRequest, log, now)
+                      QuestionSet, RescheduleRequest, User, log, now)
 from ..security import Actor, require_hr
 
 router = APIRouter(prefix="/api", tags=["hr"], dependencies=[Depends(require_hr)])
@@ -658,15 +658,30 @@ class ReviewIn(BaseModel):
     note: str | None = None
 
 
+def _reviewer(db, a) -> str | None:
+    """Who reviewed (the HR account's e-mail), kept in the event's details["reviewed_by"]: create_all adds no column to
+    an existing table. None when the route is called without an actor (tests call it directly)."""
+    if not isinstance(a, Actor):
+        return None
+    u = db.get(User, a.sub)
+    return u.email if u else None
+
+
+def _mark_review(e: IntegrityEvent, status: str, note: str | None, by: str | None):
+    e.review_status, e.review_note, e.reviewed_at = status, note, now()
+    d = {k: v for k, v in (e.details or {}).items() if k != "reviewed_by"}
+    e.details = {**d, "reviewed_by": by} if by else d
+
+
 @router.patch("/sessions/{sid}/integrity/{eid}")
-def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
+def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db), a: Actor = Depends(require_hr)):
     if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")
     s = get_session(db, sid, lock=True)  # case row, session row, then event rows; reviews of a session one at a time
     e = db.get(IntegrityEvent, eid)
     if not e or e.session_id != sid:
         raise HTTPException(404, "not_found")
-    e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
+    _mark_review(e, body.review_status, body.note, _reviewer(db, a))
     sv.after_integrity_review(db, s, [e])  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     log(db, "integrity_review", s.case_id, sid, event=eid, status=body.review_status)
@@ -683,14 +698,18 @@ class BulkReviewIn(BaseModel):
 
 
 @router.post("/sessions/{sid}/integrity/review")
-def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db)):
+def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db), a: Actor = Depends(require_hr)):
+    """Every row of one kind at once, except the ones HR already confirmed one by one (#33): a bulk dismiss of a noisy
+    kind never undoes a confirmation (change a confirmed row with the single review)."""
     if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")
     s = get_session(db, sid, lock=True)  # as in review_event
-    rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
-                                                        IntegrityEvent.kind == body.kind)))
+    rows = [e for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
+                                                               IntegrityEvent.kind == body.kind))
+            if e.review_status != "confirmed"]
+    by = _reviewer(db, a)
     for e in rows:
-        e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
+        _mark_review(e, body.review_status, body.note, by)
     sv.after_integrity_review(db, s, rows)  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     db.commit()

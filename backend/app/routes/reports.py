@@ -79,6 +79,11 @@ def final_report(cid: str, db=Depends(get_db)):
             rep["items"] = items
             rep["criteria"] = [dict(c, evidence=[dict(ev, jump=jump(parts, ev.get("t"), 2)) for ev in c.get("evidence", [])])
                                for c in rep.get("criteria", [])]
+            integ = rep.get("integrity")
+            if isinstance(integ, dict) and isinstance(integ.get("risk"), dict):  # the brain's findings (#33): ▶ t − 5 s,
+                rk = dict(integ["risk"])  # also for a finding with no event (a recording gap computed from the parts)
+                rk["findings"] = [dict(f, jump=jump(parts, f.get("t"), 5)) for f in rk.get("findings") or []]
+                rep["integrity"] = {**integ, "risk": rk}
         phases.append(sv.session_dict(db, s) | {
             "report": rep, "events": evs, "transcript": lines,
             "candidate_questions": [dict(q, jump=jump(parts, q["t"], 2)) for q in orch.candidate_questions(s)],
