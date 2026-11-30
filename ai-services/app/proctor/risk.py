@@ -21,13 +21,16 @@ from app.proctor.risk_models import Coverage, Finding, RiskEvent, RiskRequest, R
 logger = logging.getLogger(__name__)
 
 # R1: strong signals on their own
-MULTI_FACE_MIN_S = 5.0  # multiple_faces lasting at least this long -> medium
-MULTI_FACE_HIGH_COUNT = 3  # (Claude chọn: any counted episode, not only the long ones) this many episodes in the session -> high
+# (user 30/11) the invitation asks the candidate to sit alone, so ONE counted episode is high in every phase; pictures /
+# posters are still dropped once the server checked the video (`server_static`, `server_check`). Was: 5 s -> medium, 3 -> high
+MULTI_FACE_HIGH_COUNT = 1
 PHONE_MEDIUM_COUNT = 1  # (Claude chọn) a counted phone_detected (3 of 3 detector runs, about 3 s) -> medium
 PHONE_HIGH_COUNT = 2  # (user 29/11) this many phones within BURST_WINDOW_S of each other -> high; scattered ones stay medium
 # R2: bursts of one kind inside a sliding window
 BURST_WINDOW_S = 300.0  # 5 minutes
-TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH = 3, 6
+TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH = 3, 6  # phase 2 only (a burst in a 5-minute window)
+# (user 30/11) no company lets a candidate look things up: in phases 1 and 3 ONE counted tab switch is high
+STRICT_TAB_PHASES = ("oa", "interview")
 GAZE_MEDIUM, GAZE_HIGH = 4, 8
 # R3: combinations (gap = from the end of the first event to the start of the second)
 TAB_THEN_PASTE_S = 60.0
@@ -63,8 +66,10 @@ _T = {
     "vi": {
         "confirmed": " (HR đã xác nhận)",
         "faces_unverified": " (có thể là ảnh/poster phía sau, server chưa kiểm video)",
-        "r1_faces_long": "Có nhiều khuôn mặt trong khung hình kéo dài {s} giây.",
-        "r1_faces_many": "Nhiều khuôn mặt xuất hiện {n} lần trong buổi.",
+        "r1_faces": "Có nhiều khuôn mặt trong khung hình {n} lần, tổng {s} giây.",
+        "r2_tab": "Chuyển tab {n} lần, tổng {s} giây ở ngoài bài.",
+        "live_faces": " Đang có nhiều khuôn mặt ({s} giây).",
+        "live_tab": " Đang ở tab khác ({s} giây).",
         "r1_phone": "Thấy điện thoại {n} lần.",
         "r1_phone_burst": "Thấy điện thoại {n} lần trong vòng {m} phút.",
         "r2": "{label}: {n} lần trong vòng {m} phút.",
@@ -100,8 +105,10 @@ _T = {
     "en": {
         "confirmed": " (confirmed by HR)",
         "faces_unverified": " (may be a picture or poster behind the candidate; the server has not checked the video)",
-        "r1_faces_long": "More than one face in view for {s} seconds.",
-        "r1_faces_many": "More than one face appeared {n} times in the session.",
+        "r1_faces": "Episodes with more than one face in the frame: {n}, {s} seconds in total.",
+        "r2_tab": "Tab switches: {n}, {s} seconds away in total.",
+        "live_faces": " More than one face right now ({s} seconds).",
+        "live_tab": " In another tab right now ({s} seconds).",
         "r1_phone": "A phone was seen {n} time(s).",
         "r1_phone_burst": "A phone was seen {n} times within {m} minutes.",
         "r2": "{label}: {n} times within {m} minutes.",
@@ -150,6 +157,7 @@ class _Ev:
     seen: bool  # from the server, or a browser event the server saw (details.server_check == "seen")
     internal: bool  # a paste of text copied inside the editor
     inventory: bool  # the device snapshot at the start of a browser run
+    open: bool = False  # no end yet (a call made during the phase): it runs to the request's `ended_at`
 
 
 def _from_server(e: RiskEvent) -> bool:
@@ -172,7 +180,8 @@ def _norm(e: RiskEvent) -> _Ev:
     d = e.details or {}
     end = e.ended_at if e.ended_at is not None and e.ended_at >= e.started_at else e.started_at
     return _Ev(e.id, e.kind, e.started_at, end, e.review_status == "confirmed", str(d.get("key") or ""),
-               _from_server(e) or d.get("server_check") == "seen", bool(d.get("internal")), bool(d.get("inventory")))
+               _from_server(e) or d.get("server_check") == "seen", bool(d.get("internal")), bool(d.get("inventory")),
+               e.ended_at is None)
 
 
 def _union_s(intervals: list[tuple[float, float]]) -> float:
@@ -224,6 +233,7 @@ class _Brain:
         self.evs = [_norm(e) for e in sorted(req.events, key=lambda x: (x.started_at, x.id)) if _usable(e)]
         self.findings: list[Finding] = []
         self.unverified: set[int] = set()  # id() of findings that only browser faces make (live: maybe a poster)
+        self.live: dict[int, str] = {}  # id() of a finding -> "still going on" text, for the live alert only
 
     # -- helpers
     def of(self, *kinds: str) -> list[_Ev]:
@@ -231,6 +241,23 @@ class _Brain:
 
     def gaze_away(self) -> list[_Ev]:
         return self.of("gaze_away") if "gaze_away" in GAZE_KINDS[self.req.phase] else []
+
+    @staticmethod
+    def _running(evs: list[_Ev]) -> _Ev | None:
+        """The event of this kind still going on: the LATEST one, if it is open. An open event with a later one of the same
+        kind lost its end (the page reloaded while it was open): it is not going on and counts as zero seconds."""
+        last = max(evs, key=lambda e: (e.start, e.id), default=None)
+        return last if last is not None and last.open else None
+
+    def total_s(self, evs: list[_Ev]) -> float:
+        """Time covered by the events; the running one runs to the request's `ended_at` ("now" during the phase)."""
+        run = self._running(evs)
+        return _union_s([(e.start, max(e.start, self.req.ended_at) if e is run else e.end) for e in evs])
+
+    def ongoing_s(self, evs: list[_Ev]) -> float:
+        """How long the running event has been going on (0 when none is)."""
+        run = self._running(evs)
+        return max(0.0, self.req.ended_at - run.start) if run is not None else 0.0
 
     def add(self, rule: str, level: str, text: str, events: list[_Ev], t: float | None = None) -> None:
         events = sorted({e.id: e for e in events}.values(), key=lambda e: (e.start, e.id))
@@ -242,14 +269,12 @@ class _Brain:
     # -- rules
     def r1(self) -> None:
         faces = self.of("multiple_faces")
-        longest = max((e.end - e.start for e in faces), default=0.0)
-        level = "high" if len(faces) >= MULTI_FACE_HIGH_COUNT else "medium" if longest >= MULTI_FACE_MIN_S else None
-        if level:
-            text = (self.t["r1_faces_many"].format(n=len(faces)) if level == "high"
-                    else self.t["r1_faces_long"].format(s=round(longest)))
-            self.add("R1", level, text, faces)
+        if len(faces) >= MULTI_FACE_HIGH_COUNT:
+            self.add("R1", "high", self.t["r1_faces"].format(n=len(faces), s=round(self.total_s(faces))), faces)
             if not any(e.seen for e in faces) and not _server_checked(self.req):
                 self.unverified.add(id(self.findings[-1]))
+            if self.ongoing_s(faces) > 0:
+                self.live[id(self.findings[-1])] = self.t["live_faces"].format(s=round(self.ongoing_s(faces)))
         phones = self.of("phone_detected")
         burst = _best_window(phones)
         if len(burst) >= PHONE_HIGH_COUNT:
@@ -273,7 +298,14 @@ class _Brain:
         self.add("R2", level, self.t["r2"].format(label=label, n=len(shown), m=round(BURST_WINDOW_S / 60)), shown)
 
     def r2(self) -> None:
-        self.burst(self.of("tab_switch"), TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH, self.t["label_tab"])
+        tabs = self.of("tab_switch")
+        if self.req.phase in STRICT_TAB_PHASES:
+            if tabs:
+                self.add("R2", "high", self.t["r2_tab"].format(n=len(tabs), s=round(self.total_s(tabs))), tabs)
+                if self.ongoing_s(tabs) > 0:
+                    self.live[id(self.findings[-1])] = self.t["live_tab"].format(s=round(self.ongoing_s(tabs)))
+        else:
+            self.burst(tabs, TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH, self.t["label_tab"])
         # one kind per burst: looking away and looking down are never added together
         away = self.gaze_away()
         self.burst(away, GAZE_MEDIUM, GAZE_HIGH, self.t["label_gaze"], strong=[e for e in away if e.seen])
@@ -480,10 +512,12 @@ def assess(req: RiskRequest) -> RiskResult:
         note.append(t["note_prov"])
     note.append(t["note_end"])
     logger.info("risk assess phase=%s events=%d level=%s findings=%d", req.phase, len(req.events), level, len(findings))
-    # the earliest "high" finding (findings are sorted high first, then by time); phase 2 never alerts, whatever the
-    # caller does. Faces only the browser saw are marked: live, the server has not yet dropped pictures / posters
+    # every "high" finding in time order (they come first in `findings`), each with what is still going on right now;
+    # phase 2 never alerts, whatever the caller does. Faces only the browser saw are marked: live, the server has not yet
+    # dropped pictures / posters
     alert = ""
     if level == "high" and req.phase in LIVE_ALERT_PHASES:
-        alert = findings[0].text + (t["faces_unverified"] if id(findings[0]) in brain.unverified else "")
+        alert = " ".join(f.text + (t["faces_unverified"] if id(f) in brain.unverified else "") + brain.live.get(id(f), "")
+                         for f in findings if f.level == "high")
     return RiskResult(level=level, provisional=req.server_checking, reasons=reasons, findings=findings, coverage=coverage,
                       note=" ".join(note), alert=alert)
