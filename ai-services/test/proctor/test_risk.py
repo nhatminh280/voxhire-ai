@@ -64,10 +64,29 @@ def test_r1_two_short_episodes_is_no_finding():
     assert run([ev("multiple_faces", 100, 2), ev("multiple_faces", 900, 2)]).findings == []
 
 
-def test_r1_phone_one_is_medium_two_is_high():
+def test_r1_phone_one_is_medium_two_close_together_is_high():
     assert finding(run([ev("phone_detected", 100, 3)]), "R1").level == "medium"
-    r = run([ev("phone_detected", 100, 3, id="a"), ev("phone_detected", 900, 3, id="b")])
+    r = run([ev("phone_detected", 100, 3, id="a"), ev("phone_detected", 109, 3, id="b")])
     assert finding(r, "R1").level == "high" and finding(r, "R1").event_ids == ["a", "b"]
+    assert "trong vòng 5 phút" in finding(r, "R1").text
+    r = run([ev("phone_detected", 100, 3, id="a"), ev("phone_detected", 109, 3, id="b")], language="en")
+    assert "within 5 minutes" in finding(r, "R1").text
+
+
+def test_r1_phone_scattered_stays_medium():
+    r = run([ev("phone_detected", 100, 3, id="a"), ev("phone_detected", 935, 3, id="b")])
+    f = finding(r, "R1")
+    assert f.level == "medium" and f.event_ids == ["a", "b"] and "2 lần" in f.text
+    r = run([ev("phone_detected", t, 3, id=str(t)) for t in (100, 900, 1800)])
+    assert finding(r, "R1").level == "medium"
+
+
+def test_r1_phone_window_edge_is_five_minutes_inclusive():
+    """Same edge as R2: starts exactly 300 s apart count as one burst."""
+    r = run([ev("phone_detected", 100, 3, id="a"), ev("phone_detected", 400, 3, id="b")])
+    assert finding(r, "R1").level == "high"
+    r = run([ev("phone_detected", 100, 3, id="a"), ev("phone_detected", 401, 3, id="b")])
+    assert finding(r, "R1").level == "medium"
 
 
 def test_r1_phone_and_faces_are_separate_findings():

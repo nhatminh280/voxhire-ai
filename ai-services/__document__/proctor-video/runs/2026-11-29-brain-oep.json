@@ -1,0 +1,8790 @@
+{
+ "commit": "12270d1",
+ "date": "2026-11-29",
+ "args": {
+  "segments_s": [
+   3600.0,
+   600.0,
+   300.0,
+   120.0,
+   60.0
+  ],
+  "chance_n": 200,
+  "chance_seed": 1,
+  "min_overlap_s": 5.0,
+  "rules": "VideoRules() defaults (option A)",
+  "phone_every": 4
+ },
+ "caveats": [
+  "5 videos only (3 actors, 2 real students); few clean segments, so every rate rests on a handful of segments",
+  "in-sample: the server rules (option A) were tuned on these same 5 videos",
+  "no browser events in OEP: tab switch / paste / device-change rules (R2 tab, R3, R4a, R7) never fire; the browser marker only makes the coverage complete ('browser ran but saw nothing'), so this is the SERVER-ONLY signal",
+  "OEP interval types are unnamed numbers; the actors were told to cheat, the real students' cheats were induced",
+  "one segment is one assess call, as if the segment were a whole phase; an event belongs to the segment its start is in"
+ ],
+ "videos": {
+  "subject1": {
+   "group": "actor",
+   "video_s": 864.2,
+   "gt_intervals": 22,
+   "counted_events_by_kind": {
+    "oa": {
+     "multiple_faces": 1,
+     "phone_detected": 2
+    },
+    "interview": {
+     "multiple_faces": 1,
+     "phone_detected": 2
+    }
+   }
+  },
+  "subject2": {
+   "group": "actor",
+   "video_s": 960.2,
+   "gt_intervals": 7,
+   "counted_events_by_kind": {
+    "oa": {
+     "gaze_away": 1
+    },
+    "interview": {
+     "gaze_away": 1,
+     "gaze_down_sustained": 2
+    }
+   }
+  },
+  "subject3": {
+   "group": "actor",
+   "video_s": 920.2,
+   "gt_intervals": 19,
+   "counted_events_by_kind": {
+    "oa": {
+     "gaze_away": 1
+    },
+    "interview": {
+     "gaze_away": 1,
+     "gaze_down_sustained": 2
+    }
+   }
+  },
+  "subject10": {
+   "group": "real",
+   "video_s": 1537.5,
+   "gt_intervals": 31,
+   "counted_events_by_kind": {
+    "oa": {
+     "phone_detected": 2
+    },
+    "interview": {
+     "phone_detected": 2
+    }
+   }
+  },
+  "subject11": {
+   "group": "real",
+   "video_s": 1054.8,
+   "gt_intervals": 14,
+   "counted_events_by_kind": {
+    "oa": {
+     "multiple_faces": 1,
+     "phone_detected": 4
+    },
+    "interview": {
+     "multiple_faces": 1,
+     "phone_detected": 4
+    }
+   }
+  }
+ },
+ "honest_false": {
+  "oa": {
+   "all": {
+    "honest_s": 3552.8,
+    "false_by_kind": {
+     "gaze_away": 1,
+     "phone_detected": 3
+    },
+    "per_video": {
+     "subject1": {
+      "honest_s": 513.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     },
+     "subject2": {
+      "honest_s": 680.2,
+      "false_by_kind": {
+       "gaze_away": 1
+      },
+      "false_at_s": []
+     },
+     "subject3": {
+      "honest_s": 535.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     },
+     "subject10": {
+      "honest_s": 920.0,
+      "false_by_kind": {
+       "phone_detected": 1
+      },
+      "false_at_s": [
+       4
+      ]
+     },
+     "subject11": {
+      "honest_s": 904.0,
+      "false_by_kind": {
+       "phone_detected": 2
+      },
+      "false_at_s": [
+       60,
+       895
+      ]
+     }
+    },
+    "false_phone_per_honest_min": 0.0507,
+    "poisson_honest_session": {
+     "10": {
+      "expected_false_phone": 0.51,
+      "p_phone_medium_or_high": 0.397,
+      "p_phone_high_scattered": 0.092,
+      "p_phone_high": 0.075
+     },
+     "30": {
+      "expected_false_phone": 1.52,
+      "p_phone_medium_or_high": 0.781,
+      "p_phone_high_scattered": 0.449,
+      "p_phone_high": 0.233
+     },
+     "60": {
+      "expected_false_phone": 3.04,
+      "p_phone_medium_or_high": 0.952,
+      "p_phone_high_scattered": 0.807,
+      "p_phone_high": 0.419
+     }
+    }
+   },
+   "actor": {
+    "honest_s": 1728.8,
+    "false_by_kind": {
+     "gaze_away": 1
+    },
+    "per_video": {
+     "subject1": {
+      "honest_s": 513.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     },
+     "subject2": {
+      "honest_s": 680.2,
+      "false_by_kind": {
+       "gaze_away": 1
+      },
+      "false_at_s": []
+     },
+     "subject3": {
+      "honest_s": 535.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     }
+    },
+    "false_phone_per_honest_min": 0.0,
+    "poisson_honest_session": {
+     "10": {
+      "expected_false_phone": 0.0,
+      "p_phone_medium_or_high": 0.0,
+      "p_phone_high_scattered": 0.0,
+      "p_phone_high": 0.0
+     },
+     "30": {
+      "expected_false_phone": 0.0,
+      "p_phone_medium_or_high": 0.0,
+      "p_phone_high_scattered": 0.0,
+      "p_phone_high": 0.0
+     },
+     "60": {
+      "expected_false_phone": 0.0,
+      "p_phone_medium_or_high": 0.0,
+      "p_phone_high_scattered": 0.0,
+      "p_phone_high": 0.0
+     }
+    }
+   },
+   "real": {
+    "honest_s": 1824.0,
+    "false_by_kind": {
+     "phone_detected": 3
+    },
+    "per_video": {
+     "subject10": {
+      "honest_s": 920.0,
+      "false_by_kind": {
+       "phone_detected": 1
+      },
+      "false_at_s": [
+       4
+      ]
+     },
+     "subject11": {
+      "honest_s": 904.0,
+      "false_by_kind": {
+       "phone_detected": 2
+      },
+      "false_at_s": [
+       60,
+       895
+      ]
+     }
+    },
+    "false_phone_per_honest_min": 0.0987,
+    "poisson_honest_session": {
+     "10": {
+      "expected_false_phone": 0.99,
+      "p_phone_medium_or_high": 0.627,
+      "p_phone_high_scattered": 0.259,
+      "p_phone_high": 0.213
+     },
+     "30": {
+      "expected_false_phone": 2.96,
+      "p_phone_medium_or_high": 0.948,
+      "p_phone_high_scattered": 0.795,
+      "p_phone_high": 0.556
+     },
+     "60": {
+      "expected_false_phone": 5.92,
+      "p_phone_medium_or_high": 0.997,
+      "p_phone_high_scattered": 0.981,
+      "p_phone_high": 0.815
+     }
+    }
+   }
+  },
+  "interview": {
+   "all": {
+    "honest_s": 3552.8,
+    "false_by_kind": {
+     "gaze_away": 1,
+     "phone_detected": 3
+    },
+    "per_video": {
+     "subject1": {
+      "honest_s": 513.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     },
+     "subject2": {
+      "honest_s": 680.2,
+      "false_by_kind": {
+       "gaze_away": 1
+      },
+      "false_at_s": []
+     },
+     "subject3": {
+      "honest_s": 535.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     },
+     "subject10": {
+      "honest_s": 920.0,
+      "false_by_kind": {
+       "phone_detected": 1
+      },
+      "false_at_s": [
+       4
+      ]
+     },
+     "subject11": {
+      "honest_s": 904.0,
+      "false_by_kind": {
+       "phone_detected": 2
+      },
+      "false_at_s": [
+       60,
+       895
+      ]
+     }
+    },
+    "false_phone_per_honest_min": 0.0507,
+    "poisson_honest_session": {
+     "10": {
+      "expected_false_phone": 0.51,
+      "p_phone_medium_or_high": 0.397,
+      "p_phone_high_scattered": 0.092,
+      "p_phone_high": 0.075
+     },
+     "30": {
+      "expected_false_phone": 1.52,
+      "p_phone_medium_or_high": 0.781,
+      "p_phone_high_scattered": 0.449,
+      "p_phone_high": 0.233
+     },
+     "60": {
+      "expected_false_phone": 3.04,
+      "p_phone_medium_or_high": 0.952,
+      "p_phone_high_scattered": 0.807,
+      "p_phone_high": 0.419
+     }
+    }
+   },
+   "actor": {
+    "honest_s": 1728.8,
+    "false_by_kind": {
+     "gaze_away": 1
+    },
+    "per_video": {
+     "subject1": {
+      "honest_s": 513.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     },
+     "subject2": {
+      "honest_s": 680.2,
+      "false_by_kind": {
+       "gaze_away": 1
+      },
+      "false_at_s": []
+     },
+     "subject3": {
+      "honest_s": 535.2,
+      "false_by_kind": {},
+      "false_at_s": []
+     }
+    },
+    "false_phone_per_honest_min": 0.0,
+    "poisson_honest_session": {
+     "10": {
+      "expected_false_phone": 0.0,
+      "p_phone_medium_or_high": 0.0,
+      "p_phone_high_scattered": 0.0,
+      "p_phone_high": 0.0
+     },
+     "30": {
+      "expected_false_phone": 0.0,
+      "p_phone_medium_or_high": 0.0,
+      "p_phone_high_scattered": 0.0,
+      "p_phone_high": 0.0
+     },
+     "60": {
+      "expected_false_phone": 0.0,
+      "p_phone_medium_or_high": 0.0,
+      "p_phone_high_scattered": 0.0,
+      "p_phone_high": 0.0
+     }
+    }
+   },
+   "real": {
+    "honest_s": 1824.0,
+    "false_by_kind": {
+     "phone_detected": 3
+    },
+    "per_video": {
+     "subject10": {
+      "honest_s": 920.0,
+      "false_by_kind": {
+       "phone_detected": 1
+      },
+      "false_at_s": [
+       4
+      ]
+     },
+     "subject11": {
+      "honest_s": 904.0,
+      "false_by_kind": {
+       "phone_detected": 2
+      },
+      "false_at_s": [
+       60,
+       895
+      ]
+     }
+    },
+    "false_phone_per_honest_min": 0.0987,
+    "poisson_honest_session": {
+     "10": {
+      "expected_false_phone": 0.99,
+      "p_phone_medium_or_high": 0.627,
+      "p_phone_high_scattered": 0.259,
+      "p_phone_high": 0.213
+     },
+     "30": {
+      "expected_false_phone": 2.96,
+      "p_phone_medium_or_high": 0.948,
+      "p_phone_high_scattered": 0.795,
+      "p_phone_high": 0.556
+     },
+     "60": {
+      "expected_false_phone": 5.92,
+      "p_phone_medium_or_high": 0.997,
+      "p_phone_high_scattered": 0.981,
+      "p_phone_high": 0.815
+     }
+    }
+   }
+  }
+ },
+ "configs": {
+  "oa_3600": {
+   "phase": "oa",
+   "segment_s": 3600.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 5,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 2,
+       "medium": 1,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 3,
+      "total": 5,
+      "rate": 0.6
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 3,
+       "chance_median": 3.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 0,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 2,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 2,
+      "rate": 0.5
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    }
+   }
+  },
+  "oa_600": {
+   "phase": "oa",
+   "segment_s": 600.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces",
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 10,
+      "levels": {
+       "low": 6,
+       "medium": 2,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 10,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 10,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 4.5,
+       "chance_p90": 5,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 4,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 2,
+       "medium": 2,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 3,
+      "total": 5,
+      "rate": 0.6
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 3,
+       "chance_median": 4.0,
+       "chance_p90": 4,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 2,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 0,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 2,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 2,
+      "rate": 0.5
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    }
+   }
+  },
+  "oa_300": {
+   "phase": "oa",
+   "segment_s": 300.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 600.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 900.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces",
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 900.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 17,
+      "levels": {
+       "low": 11,
+       "medium": 4,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 6,
+      "total": 17,
+      "rate": 0.353
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 17,
+      "rate": 0.118
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 6,
+       "chance_median": 5.0,
+       "chance_p90": 6,
+       "n": 200,
+       "p_one_sided": 0.274
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.721
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 9,
+      "levels": {
+       "low": 7,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 9,
+      "rate": 0.222
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 9,
+      "rate": 0.111
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.567
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.99
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 8,
+      "levels": {
+       "low": 4,
+       "medium": 3,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 8,
+      "rate": 0.5
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 8,
+      "rate": 0.125
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 3.0,
+       "chance_p90": 4,
+       "n": 200,
+       "p_one_sided": 0.353
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.706
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 1,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 3,
+      "rate": 0.667
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 3,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 3,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 3,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 5,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 1,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 3,
+      "rate": 0.667
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    }
+   }
+  },
+  "oa_120": {
+   "phase": "oa",
+   "segment_s": 120.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 720.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 840.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 840.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 840.0,
+     "b": 960.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 960.0,
+     "b": 1080.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1080.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1320.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1320.0,
+     "b": 1440.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1440.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "clean",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces",
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 840.0,
+     "b": 960.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 960.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 8,
+      "levels": {
+       "low": 7,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 37,
+      "levels": {
+       "low": 31,
+       "medium": 4,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 8,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 1,
+      "total": 8,
+      "rate": 0.125
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 6,
+      "total": 37,
+      "rate": 0.162
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 37,
+      "rate": 0.054
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 6,
+       "chance_median": 6.0,
+       "chance_p90": 7,
+       "n": 200,
+       "p_one_sided": 0.527
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 1.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.448
+      },
+      "clean_medium_or_high": {
+       "actual": 1,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.95
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 21,
+      "levels": {
+       "low": 19,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 21,
+      "rate": 0.095
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 21,
+      "rate": 0.048
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.945
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 6,
+      "levels": {
+       "low": 5,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 16,
+      "levels": {
+       "low": 12,
+       "medium": 3,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 6,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 1,
+      "total": 6,
+      "rate": 0.167
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 16,
+      "rate": 0.25
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 16,
+      "rate": 0.062
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 3.0,
+       "chance_p90": 5,
+       "n": 200,
+       "p_one_sided": 0.453
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.507
+      },
+      "clean_medium_or_high": {
+       "actual": 1,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.945
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 7,
+      "levels": {
+       "low": 5,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 7,
+      "rate": 0.286
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 7,
+      "rate": 0.143
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 6,
+      "levels": {
+       "low": 6,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 6,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 6,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 8,
+      "levels": {
+       "low": 8,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 8,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 8,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 11,
+      "levels": {
+       "low": 9,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 11,
+      "rate": 0.182
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 11,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 4,
+      "levels": {
+       "low": 3,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 3,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 4,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 1,
+      "total": 4,
+      "rate": 0.25
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     }
+    }
+   }
+  },
+  "oa_60": {
+   "phase": "oa",
+   "segment_s": 60.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 780.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 840.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 900.0,
+     "b": 960.2,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R5:gaze_away"
+     ]
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 840.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 840.0,
+     "b": 900.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 900.0,
+     "b": 960.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 960.0,
+     "b": 1020.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1020.0,
+     "b": 1080.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1080.0,
+     "b": 1140.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1140.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1260.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1260.0,
+     "b": 1320.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1320.0,
+     "b": 1380.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1380.0,
+     "b": 1440.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1440.0,
+     "b": 1500.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1500.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "clean",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 840.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 900.0,
+     "b": 960.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 960.0,
+     "b": 1020.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 1020.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 40,
+      "levels": {
+       "low": 38,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 49,
+      "levels": {
+       "low": 42,
+       "medium": 5,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 40,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 2,
+      "total": 40,
+      "rate": 0.05
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 7,
+      "total": 49,
+      "rate": 0.143
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 49,
+      "rate": 0.041
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 7,
+       "chance_median": 4.0,
+       "chance_p90": 6,
+       "n": 200,
+       "p_one_sided": 0.045
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.05
+      },
+      "clean_medium_or_high": {
+       "actual": 2,
+       "chance_median": 5.0,
+       "chance_p90": 7,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 17,
+      "levels": {
+       "low": 17,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 28,
+      "levels": {
+       "low": 25,
+       "medium": 2,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 17,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 17,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 3,
+      "total": 28,
+      "rate": 0.107
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 28,
+      "rate": 0.036
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 3,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.408
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.582
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 23,
+      "levels": {
+       "low": 21,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 21,
+      "levels": {
+       "low": 17,
+       "medium": 3,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 23,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 2,
+      "total": 23,
+      "rate": 0.087
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 21,
+      "rate": 0.19
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 21,
+      "rate": 0.048
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.1
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.134
+      },
+      "clean_medium_or_high": {
+       "actual": 2,
+       "chance_median": 4.0,
+       "chance_p90": 5,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.5,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 5,
+      "levels": {
+       "low": 5,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 9,
+      "levels": {
+       "low": 7,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 5,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 5,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 9,
+      "rate": 0.222
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 9,
+      "rate": 0.111
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 9,
+      "levels": {
+       "low": 9,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 7,
+      "levels": {
+       "low": 7,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 9,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 9,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 7,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 7,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 3,
+      "levels": {
+       "low": 3,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 12,
+      "levels": {
+       "low": 11,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 12,
+      "rate": 0.083
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 12,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 10,
+      "levels": {
+       "low": 10,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 16,
+      "levels": {
+       "low": 14,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 10,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 10,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 16,
+      "rate": 0.125
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 16,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 13,
+      "levels": {
+       "low": 11,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 3,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 13,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 2,
+      "total": 13,
+      "rate": 0.154
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     }
+    }
+   }
+  },
+  "interview_3600": {
+   "phase": "interview",
+   "segment_s": 3600.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 3,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 3,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 5,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 2,
+       "medium": 1,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 3,
+      "total": 5,
+      "rate": 0.6
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 3,
+       "chance_median": 3.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 0,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 2,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 2,
+      "rate": 0.5
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    }
+   }
+  },
+  "interview_600": {
+   "phase": "interview",
+   "segment_s": 600.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 3,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces",
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 10,
+      "levels": {
+       "low": 6,
+       "medium": 2,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 10,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 10,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 4.5,
+       "chance_p90": 5,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 4,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 2,
+       "medium": 2,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 3,
+      "total": 5,
+      "rate": 0.6
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 3,
+       "chance_median": 4.0,
+       "chance_p90": 4,
+       "n": 200,
+       "p_one_sided": 0.995
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 1,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 1,
+      "rate": 1.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 2,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 2,
+      "levels": {
+       "low": 0,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 2,
+      "rate": 1.0
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 2,
+      "rate": 0.5
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    }
+   }
+  },
+  "interview_300": {
+   "phase": "interview",
+   "segment_s": 300.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 600.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 900.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces",
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 300.0,
+     "b": 600.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 3,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 900.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 17,
+      "levels": {
+       "low": 11,
+       "medium": 4,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 6,
+      "total": 17,
+      "rate": 0.353
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 17,
+      "rate": 0.118
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 6,
+       "chance_median": 5.0,
+       "chance_p90": 6,
+       "n": 200,
+       "p_one_sided": 0.274
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.721
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 9,
+      "levels": {
+       "low": 7,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 9,
+      "rate": 0.222
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 9,
+      "rate": 0.111
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.567
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.99
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 8,
+      "levels": {
+       "low": 4,
+       "medium": 3,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 8,
+      "rate": 0.5
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 8,
+      "rate": 0.125
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 3.0,
+       "chance_p90": 4,
+       "n": 200,
+       "p_one_sided": 0.353
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.706
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 1,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 3,
+      "rate": 0.667
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 3,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 3,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 3,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 5,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 1,
+      "levels": {
+       "low": 1,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 3,
+      "levels": {
+       "low": 1,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 1,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 3,
+      "rate": 0.667
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 3,
+      "rate": 0.333
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    }
+   }
+  },
+  "interview_120": {
+   "phase": "interview",
+   "segment_s": 120.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 720.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 840.0,
+     "b": 960.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 840.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 840.0,
+     "b": 960.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 960.0,
+     "b": 1080.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1080.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1320.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1320.0,
+     "b": 1440.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1440.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 120.0,
+     "label": "clean",
+     "level": "medium",
+     "counted_events": 2,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces",
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 120.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 240.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 360.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 480.0,
+     "b": 600.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 720.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 840.0,
+     "b": 960.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 960.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 8,
+      "levels": {
+       "low": 7,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 37,
+      "levels": {
+       "low": 31,
+       "medium": 4,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 8,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 1,
+      "total": 8,
+      "rate": 0.125
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 6,
+      "total": 37,
+      "rate": 0.162
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 37,
+      "rate": 0.054
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 6,
+       "chance_median": 6.0,
+       "chance_p90": 7,
+       "n": 200,
+       "p_one_sided": 0.527
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 1.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 0.448
+      },
+      "clean_medium_or_high": {
+       "actual": 1,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.95
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 21,
+      "levels": {
+       "low": 19,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 21,
+      "rate": 0.095
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 21,
+      "rate": 0.048
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 2,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.945
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 0,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 6,
+      "levels": {
+       "low": 5,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 16,
+      "levels": {
+       "low": 12,
+       "medium": 3,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 6,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 1,
+      "total": 6,
+      "rate": 0.167
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 16,
+      "rate": 0.25
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 16,
+      "rate": 0.062
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 3.0,
+       "chance_p90": 5,
+       "n": 200,
+       "p_one_sided": 0.453
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.507
+      },
+      "clean_medium_or_high": {
+       "actual": 1,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.945
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 7,
+      "levels": {
+       "low": 5,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 7,
+      "rate": 0.286
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 7,
+      "rate": 0.143
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 6,
+      "levels": {
+       "low": 6,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 6,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 6,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 0,
+      "levels": {
+       "low": 0,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 8,
+      "levels": {
+       "low": 8,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 0,
+      "rate": null
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 8,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 8,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 2,
+      "levels": {
+       "low": 2,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 11,
+      "levels": {
+       "low": 9,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 2,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 11,
+      "rate": 0.182
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 11,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 4,
+      "levels": {
+       "low": 3,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 3,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 4,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 1,
+      "total": 4,
+      "rate": 0.25
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     }
+    }
+   }
+  },
+  "interview_60": {
+   "phase": "interview",
+   "segment_s": 60.0,
+   "segments": [
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject1",
+     "group": "actor",
+     "a": 780.0,
+     "b": 864.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 840.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject2",
+     "group": "actor",
+     "a": 900.0,
+     "b": 960.2,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R5:gaze_away"
+     ]
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject3",
+     "group": "actor",
+     "a": 840.0,
+     "b": 920.2,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 840.0,
+     "b": 900.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 900.0,
+     "b": 960.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 960.0,
+     "b": 1020.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1020.0,
+     "b": 1080.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1080.0,
+     "b": 1140.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1140.0,
+     "b": 1200.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1200.0,
+     "b": 1260.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1260.0,
+     "b": 1320.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1320.0,
+     "b": 1380.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1380.0,
+     "b": 1440.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1440.0,
+     "b": 1500.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject10",
+     "group": "real",
+     "a": 1500.0,
+     "b": 1537.5,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 0.0,
+     "b": 60.0,
+     "label": "clean",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:multiple_faces"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 60.0,
+     "b": 120.0,
+     "label": "clean",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 120.0,
+     "b": 180.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 180.0,
+     "b": 240.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 240.0,
+     "b": 300.0,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 300.0,
+     "b": 360.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 360.0,
+     "b": 420.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 420.0,
+     "b": 480.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 480.0,
+     "b": 540.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 540.0,
+     "b": 600.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 600.0,
+     "b": 660.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 660.0,
+     "b": 720.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 720.0,
+     "b": 780.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 780.0,
+     "b": 840.0,
+     "label": "cheating",
+     "level": "medium",
+     "counted_events": 1,
+     "high_sources": [],
+     "medium_sources": [
+      "R1:phone_detected"
+     ]
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 840.0,
+     "b": 900.0,
+     "label": "cheating",
+     "level": "high",
+     "counted_events": 2,
+     "high_sources": [
+      "R1:phone_detected"
+     ],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 900.0,
+     "b": 960.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 960.0,
+     "b": 1020.0,
+     "label": "clean",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    },
+    {
+     "video": "subject11",
+     "group": "real",
+     "a": 1020.0,
+     "b": 1054.8,
+     "label": "cheating",
+     "level": "low",
+     "counted_events": 0,
+     "high_sources": [],
+     "medium_sources": []
+    }
+   ],
+   "groups": {
+    "all": {
+     "videos": [
+      "subject1",
+      "subject10",
+      "subject11",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 40,
+      "levels": {
+       "low": 38,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 49,
+      "levels": {
+       "low": 42,
+       "medium": 5,
+       "high": 2,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 40,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 2,
+      "total": 40,
+      "rate": 0.05
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 7,
+      "total": 49,
+      "rate": 0.143
+     },
+     "high_on_cheating": {
+      "hits": 2,
+      "total": 49,
+      "rate": 0.041
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 7,
+       "chance_median": 4.0,
+       "chance_p90": 6,
+       "n": 200,
+       "p_one_sided": 0.045
+      },
+      "cheating_high": {
+       "actual": 2,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.05
+      },
+      "clean_medium_or_high": {
+       "actual": 2,
+       "chance_median": 5.0,
+       "chance_p90": 7,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "actor": {
+     "videos": [
+      "subject1",
+      "subject2",
+      "subject3"
+     ],
+     "clean": {
+      "n": 17,
+      "levels": {
+       "low": 17,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 28,
+      "levels": {
+       "low": 25,
+       "medium": 2,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 17,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 17,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 3,
+      "total": 28,
+      "rate": 0.107
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 28,
+      "rate": 0.036
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {},
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 3,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.408
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 1.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.582
+      },
+      "clean_medium_or_high": {
+       "actual": 0,
+       "chance_median": 1.0,
+       "chance_p90": 2,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    },
+    "real": {
+     "videos": [
+      "subject10",
+      "subject11"
+     ],
+     "clean": {
+      "n": 23,
+      "levels": {
+       "low": 21,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 21,
+      "levels": {
+       "low": 17,
+       "medium": 3,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 23,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 2,
+      "total": 23,
+      "rate": 0.087
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 4,
+      "total": 21,
+      "rate": 0.19
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 21,
+      "rate": 0.048
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     },
+     "chance": {
+      "cheating_medium_or_high": {
+       "actual": 4,
+       "chance_median": 2.0,
+       "chance_p90": 3,
+       "n": 200,
+       "p_one_sided": 0.1
+      },
+      "cheating_high": {
+       "actual": 1,
+       "chance_median": 0.0,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 0.134
+      },
+      "clean_medium_or_high": {
+       "actual": 2,
+       "chance_median": 4.0,
+       "chance_p90": 5,
+       "n": 200,
+       "p_one_sided": 1.0
+      },
+      "clean_high": {
+       "actual": 0,
+       "chance_median": 0.5,
+       "chance_p90": 1,
+       "n": 200,
+       "p_one_sided": 1.0
+      }
+     }
+    }
+   },
+   "per_video": {
+    "subject1": {
+     "clean": {
+      "n": 5,
+      "levels": {
+       "low": 5,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 9,
+      "levels": {
+       "low": 7,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 5,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 5,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 9,
+      "rate": 0.222
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 9,
+      "rate": 0.111
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject2": {
+     "clean": {
+      "n": 9,
+      "levels": {
+       "low": 9,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 7,
+      "levels": {
+       "low": 7,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 9,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 9,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 0,
+      "total": 7,
+      "rate": 0.0
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 7,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject3": {
+     "clean": {
+      "n": 3,
+      "levels": {
+       "low": 3,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 12,
+      "levels": {
+       "low": 11,
+       "medium": 1,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 3,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 1,
+      "total": 12,
+      "rate": 0.083
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 12,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject10": {
+     "clean": {
+      "n": 10,
+      "levels": {
+       "low": 10,
+       "medium": 0,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 16,
+      "levels": {
+       "low": 14,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 10,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 0,
+      "total": 10,
+      "rate": 0.0
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 16,
+      "rate": 0.125
+     },
+     "high_on_cheating": {
+      "hits": 0,
+      "total": 16,
+      "rate": 0.0
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {}
+    },
+    "subject11": {
+     "clean": {
+      "n": 13,
+      "levels": {
+       "low": 11,
+       "medium": 2,
+       "high": 0,
+       "insufficient": 0
+      }
+     },
+     "cheating": {
+      "n": 5,
+      "levels": {
+       "low": 3,
+       "medium": 1,
+       "high": 1,
+       "insufficient": 0
+      }
+     },
+     "false_high": {
+      "hits": 0,
+      "total": 13,
+      "rate": 0.0
+     },
+     "medium_or_high_on_clean": {
+      "hits": 2,
+      "total": 13,
+      "rate": 0.154
+     },
+     "medium_or_high_on_cheating": {
+      "hits": 2,
+      "total": 5,
+      "rate": 0.4
+     },
+     "high_on_cheating": {
+      "hits": 1,
+      "total": 5,
+      "rate": 0.2
+     },
+     "false_high_rules": {},
+     "medium_on_clean_rules": {
+      "R1:multiple_faces": 1,
+      "R1:phone_detected": 1
+     }
+    }
+   }
+  }
+ }
+}
