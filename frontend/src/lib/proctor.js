@@ -2,6 +2,7 @@
 // interrupts, warns or pauses the candidate. Every phase the backend proctors (Phase 2 since 29/11, #28/#29).
 import { useEffect, useState } from 'react'
 import { client } from './api.js'
+import { clipMemory, copiedText } from './clip.js'
 import { newId } from './media.js'
 
 const TAB_GRACE_MS = 1500
@@ -134,17 +135,22 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
       if (combo) instant('key_shortcut', { key: combo, note: 'developer tools' })
     }, true)
     on(window, 'keyup', (e) => { if (e.key === 'PrintScreen') instant('key_shortcut', { key: 'PrintScreen' }) }, true)
+    const clip = clipMemory() // hash of the editor's last copy / cut (#34): a paste of it is internal
     for (const ev of ['copy', 'cut', 'paste']) {
       on(document, ev, (e) => {
         if (allowed(e.target)) {
           if (ev === 'paste') {
-            const len = (e.clipboardData?.getData('text') || '').length
-            if (len > 200) instant('paste_large', { length: len })
+            const text = e.clipboardData?.getData('text') || ''
+            if (text.length > 200) instant('paste_large', clip.isInternal(text) ? { length: text.length, internal: true } : { length: text.length })
           }
           return
         }
+        if (ev !== 'paste') clip.forget() // the clipboard now holds something from outside the editor
         instant('key_shortcut', { key: ev, note: `${ev} outside the editor` })
       }, true)
+    }
+    for (const ev of ['copy', 'cut']) { // bubble phase: after the editor put its text on the clipboard
+      on(document, ev, (e) => { if (allowed(e.target)) clip.remember(copiedText(e)) })
     }
 
     // ── AI vision: look-away / extra faces + evidence frames ──

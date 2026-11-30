@@ -8,7 +8,7 @@ import { errText, hr } from '../lib/api.js'
 import { candidateQuestionsOf } from '../lib/candidateQuestions.js'
 import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
-import { eventLabel, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, splitEvents } from '../lib/integrity.js'
+import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
 import { notProctored, PHASE_TITLE } from '../lib/phase.js'
 import { Button, Card, Field, Modal, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
 import CompleteDialog from './case/CompleteDialog.jsx'
@@ -140,6 +140,36 @@ function CandidateQuestions({ p, onJump }) {
   )
 }
 
+/** The risk brain's view of one proctored phase (#33/#34): a level for HR to look at, its reasons, the findings with ▶
+ *  (t − 5 s; a recording gap has no event but still a time) and what was checked. Rules only; it never decides. */
+function RiskBlock({ risk, onJump }) {
+  if (!risk) return null
+  const cov = coverageText(risk.coverage)
+  return (
+    <div className="cradle col gap-8">
+      <div className="row gap-8 wrap">
+        <span className="caps">Integrity risk</span>
+        <Pill tone={riskTone(risk.level)} dot>{riskLabel(risk.level)}</Pill>
+        {risk.provisional && <Pill tone="ai" dot live>provisional: the server is still checking the video</Pill>}
+        <span className="spacer" />
+        <span className="muted-2 small">From fixed rules over the flagged moments; HR decides</span>
+      </div>
+      {risk.reasons?.length > 0 && <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{risk.reasons.map((x) => <li key={x}>{x}</li>)}</ul>}
+      {risk.findings?.length > 0 && (
+        <div className="col gap-4">{risk.findings.map((f, i) => (
+          <div key={`${f.rule}-${i}`} className="row gap-8 small">
+            <Pill tone={findingTone(f)}>{riskLabel(f.level)}</Pill>
+            <span className="label-mono-sm muted" style={{ width: 28 }}>{f.rule}</span>
+            <span className="grow">{f.text}{f.event_ids?.length > 0 && <span className="muted-2"> · {f.event_ids.length} moment{f.event_ids.length > 1 ? 's' : ''}</span>}</span>
+            {f.t != null && <JumpBtn jump={f.jump} onJump={onJump} label={f.text} />}
+          </div>))}
+        </div>
+      )}
+      {cov && <div className="muted-2 small">{cov}</div>}
+    </div>
+  )
+}
+
 function PhaseSection({ p, onJump, onReview, onBulk }) {
   const rep = p.report
   const { main: counted, info } = splitEvents(p.events)
@@ -248,7 +278,8 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
           <div className="row"><span className="caps grow">Integrity · {rep?.integrity_note || `${counted.length} moments`}</span>
             {integ?.server_checking && <Pill tone="ai" dot live>Checking video…</Pill>}
             {kinds.map((k) => <Button key={k} size="sm" variant="ghost" onClick={() => onBulk(p, k)}>Dismiss all “{KIND_LABEL[k]}”</Button>)}</div>
-          {integ?.not_checked?.length > 0 && <div className="muted-2 small">Not checked: {notCheckedText(integ.not_checked)}</div>}
+          <RiskBlock risk={integ?.risk} onJump={onJump} />
+          {!integ?.risk && integ?.not_checked?.length > 0 && <div className="muted-2 small">Not checked: {notCheckedText(integ.not_checked)}</div>}
           {p.events.length === 0 ? <div className="muted-2 small">No moments flagged.</div> : <>
             {counted.length > 0 && <div className="rows">{counted.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>}
             {info.length > 0 && (
@@ -337,13 +368,20 @@ export default function FinalReport() {
             </div>}>
             {r ? <div className="col gap-8">
               <p>{r.summary}</p>
+              {r.risk_level && (
+                <div className="row gap-8 wrap small">
+                  <span className="caps">Integrity risk · highest phase</span>
+                  <Pill tone={riskTone(r.risk_level)} dot>{riskLabel(r.risk_level)}</Pill>
+                  {r.risk_high_unreviewed > 0 && <span className="warn-text">{r.risk_high_unreviewed} high-risk moment{r.risk_high_unreviewed > 1 ? 's' : ''} not reviewed</span>}
+                </div>
+              )}
               {r.risks?.length > 0 && <div className="col gap-4">{r.risks.map((x) => <div key={x} className="warn-text small">⚠ {x}</div>)}</div>}
               <div className="label-mono-sm muted">Integrity: {r.integrity_overview} · generated {fmtTime(r.generated_at)} · {r.source}</div>
               <div className="muted-2 small">The AI suggests; HR decides.</div>
             </div> : <div className="muted small">It is generated automatically after each phase completes.</div>}
           </Card>
           {data.integrity_strip.length > 0 && (
-            <Card caps="Case integrity strip" title={`${data.integrity_strip.length} moments across Phase 1 and 3`}>
+            <Card caps="Case integrity strip" title={`${data.integrity_strip.length} moments across the proctored phases`}>
               <div className="row wrap gap-4">{data.integrity_strip.map((e) => (
                 <button key={e.id} className={`pill ${e.review_status === 'confirmed' ? 'danger' : e.review_status === 'dismissed' ? 'dim' : 'human'}`} style={{ cursor: 'pointer' }} onClick={() => e.jump && setVideo({ jump: e.jump, title: eventLabel(e) })}>
                   P{e.phase} · {eventLabel(e)} · {fmtClock(e.started_at)}{isStale(e) ? ' · outdated' : ''}

@@ -92,6 +92,13 @@ export default function OATest({ sid, token, info, stream, onDone }) {
 
   const items = useMemo(() => view?.started ? [...view.quiz.map((q) => ({ kind: 'quiz', ...q })), ...view.coding.map((t) => ({ kind: 'coding', ...t }))] : [], [view])
   const left = view?.deadline ? (new Date(view.deadline).getTime() - (now + offset.current)) / 1000 : null
+  // The task the candidate has open, sent at every switch (#34): the risk brain places a paste on the task it was made in.
+  const openRef = view && !view.submitted ? items[cur]?.ref : null
+  useEffect(() => {
+    if (!openRef) return
+    const at = Date.now()
+    api.post(`/c/${sid}/oa/focus`, { task_id: openRef, at, client_now: at }).catch(() => {}) // best effort: never blocks the test
+  }, [api, sid, openRef])
 
   const fail = useCallback((e) => {
     if (e?.status === 409 && !finished.current) { finished.current = true; onDone() }

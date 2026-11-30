@@ -66,3 +66,20 @@ const NOT_CHECKED_LABEL = {
 // Tokens of `integrity.not_checked` as plain words; an unknown token loses its underscores.
 export const notCheckedLabel = (token) => NOT_CHECKED_LABEL[token] || String(token).replace(/_/g, ' ')
 export const notCheckedText = (tokens) => (tokens || []).map(notCheckedLabel).join(', ')
+
+// ── the risk brain (#33/#34): a level for HR to look at, never a verdict ──
+export const RISK_LABEL = { low: 'Low', medium: 'Medium', high: 'High', insufficient: 'Not enough data' }
+export const riskLabel = (level) => RISK_LABEL[level] || String(level || '').replace(/_/g, ' ')
+export const riskTone = (level) => ({ high: 'danger', medium: 'human', low: 'ok' })[level] || 'dim'
+
+const COVERAGE_LABEL = { face: 'face / gaze', focus: 'tab switching', recording: 'recording' }
+export const coverageLabel = (token) => COVERAGE_LABEL[token] || notCheckedLabel(token)
+
+// "Checked: face / gaze, tab switching · Not checked: recording" ('' when the brain sent no coverage).
+export function coverageText(cov) {
+  const part = (title, tokens) => (tokens?.length ? `${title}: ${tokens.map(coverageLabel).join(', ')}` : '')
+  return [part('Checked', cov?.checked), part('Not checked', cov?.not_checked)].filter(Boolean).join(' · ')
+}
+
+// A finding's pill tone follows its level.
+export const findingTone = (f) => (f?.level === 'high' ? 'danger' : 'human')
