@@ -19,7 +19,7 @@ POSTER = " (có thể là ảnh/poster phía sau, server chưa kiểm video)"
 
 
 def live(events, phase="oa", **kw):
-    base = dict(phase=phase, ended_at=T0 + NOW, server_checked=False, server_checking=True,
+    base = dict(phase=phase, ended_at=T0 + NOW, server_checked=False, server_checking=True, live=True,
                 recording_parts=[{"started_at": T0, "ended_at": T0 + NOW - 8}])  # the last 10 s chunk is not in yet
     base.update(kw)
     return run(events, **base)
@@ -83,8 +83,9 @@ def test_alert_in_english():
     assert live(tabs(2), language="en").alert == "Tab switches: 2, 6 seconds away in total."
 
 
-def test_after_the_phase_the_field_is_set_the_same_way():
-    assert run(tabs(1)).alert == TAB_1
+def test_after_the_phase_there_is_no_alert_only_the_report():
+    r = run(tabs(1))  # `live` false: the report call
+    assert r.level == "high" and r.reasons[0] == TAB_1 and r.alert == ""
     assert run([]).alert == ""
 
 
@@ -114,7 +115,8 @@ def test_faces_note_in_english():
 
 
 def test_the_poster_note_is_not_added_once_the_server_checked_the_video():
-    assert run([face()]).alert == FACE_1  # run(): server_checked=True
+    parts = [{"started_at": T0, "ended_at": T0 + NOW}]
+    assert live([face()], server_checked=True, server_checking=False, recording_parts=parts).alert == FACE_1
 
 
 def test_a_poster_the_server_marked_static_makes_no_alert():
@@ -139,7 +141,7 @@ def test_confirmed_suffix_reaches_the_alert():
 def raw(phase="oa", **kw):
     """A request as JSON-ish dicts, the way the bridge receives it (open frames have no end)."""
     base = dict(phase=phase, language="vi", started_at=T0, ended_at=T0 + NOW, server_checking=True, server_checked=False,
-                events=[marker()] + tabs(1), recording_parts=[{"started_at": T0, "ended_at": None}])
+                live=True, events=[marker()] + tabs(1), recording_parts=[{"started_at": T0, "ended_at": None}])
     base.update(kw)
     return RiskRequest(**base)
 
@@ -210,3 +212,29 @@ def test_only_the_latest_open_episode_is_going_on():
     events = [RiskEvent(id="lost", kind="tab_switch", started_at=T0 + 100, ended_at=None),
               RiskEvent(id="now", kind="tab_switch", started_at=T0 + NOW - 30, ended_at=None)]
     assert live(events).alert == "Chuyển tab 2 lần, tổng 30 giây ở ngoài bài. Đang ở tab khác (30 giây)."
+
+
+def test_an_open_tab_switch_from_before_a_page_reload_is_not_going_on():
+    # a new browser run (start-of-run marker at 200 s) after the open episode: the reload lost its end
+    events = [RiskEvent(id="lost", kind="tab_switch", started_at=T0 + 100, ended_at=None),
+              ev("device_change", 200, id="run2", counted=False, details={"inventory": True})]
+    assert live(events).alert == "Chuyển tab 1 lần, tổng 0 giây ở ngoài bài."
+
+
+def test_a_dismissed_later_switch_does_not_revive_an_older_open_one():
+    events = [RiskEvent(id="lost", kind="tab_switch", started_at=T0 + 100, ended_at=None),
+              ev("tab_switch", 300, 5, id="later", review_status="dismissed")]
+    assert live(events).alert == "Chuyển tab 1 lần, tổng 0 giây ở ngoài bài."
+
+
+def test_a_server_dropped_later_face_does_not_revive_an_older_open_one():
+    events = [RiskEvent(id="lost", kind="multiple_faces", started_at=T0 + 100, ended_at=None),
+              ev("multiple_faces", 300, 5, id="poster", details={"server_static": True})]
+    r = live(events)
+    assert "Đang có nhiều khuôn mặt" not in r.alert and r.alert.startswith("Có nhiều khuôn mặt trong khung hình 1 lần, tổng 0 giây.")
+
+
+def test_confirmed_faces_get_no_poster_note_but_keep_the_live_part():
+    events = [RiskEvent(id="mf", kind="multiple_faces", started_at=T0 + NOW - 20, ended_at=None, review_status="confirmed")]
+    assert live(events).alert == ("Có nhiều khuôn mặt trong khung hình 1 lần, tổng 20 giây. (HR đã xác nhận)"
+                                  " Đang có nhiều khuôn mặt (20 giây).")

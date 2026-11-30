@@ -231,6 +231,9 @@ class _Brain:
         self.t = _T[req.language]
         self.dur = max(req.ended_at - req.started_at, 0.0)
         self.evs = [_norm(e) for e in sorted(req.events, key=lambda x: (x.started_at, x.id)) if _usable(e)]
+        # every browser run starts with a marker (see `_browser_ran`): an event still open from before the latest one lost
+        # its end when the page reloaded
+        self.run_start = max((e.started_at for e in req.events if _is_run_marker(e)), default=None)
         self.findings: list[Finding] = []
         self.unverified: set[int] = set()  # id() of findings that only browser faces make (live: maybe a poster)
         self.live: dict[int, str] = {}  # id() of a finding -> "still going on" text, for the live alert only
@@ -242,21 +245,29 @@ class _Brain:
     def gaze_away(self) -> list[_Ev]:
         return self.of("gaze_away") if "gaze_away" in GAZE_KINDS[self.req.phase] else []
 
-    @staticmethod
-    def _running(evs: list[_Ev]) -> _Ev | None:
-        """The event of this kind still going on: the LATEST one, if it is open. An open event with a later one of the same
-        kind lost its end (the page reloaded while it was open): it is not going on and counts as zero seconds."""
-        last = max(evs, key=lambda e: (e.start, e.id), default=None)
-        return last if last is not None and last.open else None
+    def _running(self, kind: str) -> _Ev | None:
+        """The event of `kind` still going on, or None. Only during the phase (`live`): after it an open event lost its end.
+        It must be the LATEST event of its kind among ALL events (a later one, even one HR dismissed or the server dropped,
+        means the open one lost its end), usable, open, and started in the current browser run (not before the latest
+        start-of-run marker: the page reloaded while it was open)."""
+        if not self.req.live:
+            return None
+        raw = [e for e in self.req.events if e.kind == kind]
+        last = max(raw, key=lambda e: (e.started_at, e.id), default=None)
+        if last is None or last.ended_at is not None or not _usable(last):
+            return None
+        if self.run_start is not None and last.started_at < self.run_start:
+            return None
+        return next((e for e in self.evs if e.id == last.id), None)
 
-    def total_s(self, evs: list[_Ev]) -> float:
-        """Time covered by the events; the running one runs to the request's `ended_at` ("now" during the phase)."""
-        run = self._running(evs)
+    def total_s(self, evs: list[_Ev], kind: str) -> float:
+        """Time covered by the events of `kind`; the running one runs to `ended_at` ("now"), any other open one is 0 s."""
+        run = self._running(kind)
         return _union_s([(e.start, max(e.start, self.req.ended_at) if e is run else e.end) for e in evs])
 
-    def ongoing_s(self, evs: list[_Ev]) -> float:
-        """How long the running event has been going on (0 when none is)."""
-        run = self._running(evs)
+    def ongoing_s(self, kind: str) -> float:
+        """How long the running event of `kind` has been going on (0 when none is)."""
+        run = self._running(kind)
         return max(0.0, self.req.ended_at - run.start) if run is not None else 0.0
 
     def add(self, rule: str, level: str, text: str, events: list[_Ev], t: float | None = None) -> None:
@@ -270,11 +281,13 @@ class _Brain:
     def r1(self) -> None:
         faces = self.of("multiple_faces")
         if len(faces) >= MULTI_FACE_HIGH_COUNT:
-            self.add("R1", "high", self.t["r1_faces"].format(n=len(faces), s=round(self.total_s(faces))), faces)
-            if not any(e.seen for e in faces) and not _server_checked(self.req):
+            self.add("R1", "high", self.t["r1_faces"].format(n=len(faces), s=round(self.total_s(faces, "multiple_faces"))),
+                     faces)
+            # "maybe a poster": no face the server saw, the server has not checked, and HR has not confirmed any
+            if not any(e.seen or e.confirmed for e in faces) and not _server_checked(self.req):
                 self.unverified.add(id(self.findings[-1]))
-            if self.ongoing_s(faces) > 0:
-                self.live[id(self.findings[-1])] = self.t["live_faces"].format(s=round(self.ongoing_s(faces)))
+            if self.ongoing_s("multiple_faces") > 0:
+                self.live[id(self.findings[-1])] = self.t["live_faces"].format(s=round(self.ongoing_s("multiple_faces")))
         phones = self.of("phone_detected")
         burst = _best_window(phones)
         if len(burst) >= PHONE_HIGH_COUNT:
@@ -301,9 +314,9 @@ class _Brain:
         tabs = self.of("tab_switch")
         if self.req.phase in STRICT_TAB_PHASES:
             if tabs:
-                self.add("R2", "high", self.t["r2_tab"].format(n=len(tabs), s=round(self.total_s(tabs))), tabs)
-                if self.ongoing_s(tabs) > 0:
-                    self.live[id(self.findings[-1])] = self.t["live_tab"].format(s=round(self.ongoing_s(tabs)))
+                self.add("R2", "high", self.t["r2_tab"].format(n=len(tabs), s=round(self.total_s(tabs, "tab_switch"))), tabs)
+                if self.ongoing_s("tab_switch") > 0:
+                    self.live[id(self.findings[-1])] = self.t["live_tab"].format(s=round(self.ongoing_s("tab_switch")))
         else:
             self.burst(tabs, TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH, self.t["label_tab"])
         # one kind per burst: looking away and looking down are never added together
@@ -459,11 +472,16 @@ def _server_checked(req: RiskRequest) -> bool:
     return req.server_checked and not req.server_checking and SERVER_VIDEO not in req.not_checked and bool(req.recording_parts)
 
 
+def _is_run_marker(e: RiskEvent) -> bool:
+    """What the frontend sends (uncounted) at the start of every browser proctor run."""
+    d = e.details or {}
+    return (e.kind == "detection_unsupported" and d.get("detector") == "usb") or (e.kind == "device_change" and bool(d.get("inventory")))
+
+
 def _browser_ran(req: RiskRequest) -> bool:
     """The browser proctor ran: the frontend sends a device snapshot or an unsupported-USB marker (uncounted) at the start of
     every run. Without one, nothing proves the tab-switch or face detectors were ever on (proctoring off, the request lost)."""
-    return any((e.kind == "detection_unsupported" and (e.details or {}).get("detector") == "usb")
-               or (e.kind == "device_change" and (e.details or {}).get("inventory")) for e in req.events)
+    return any(_is_run_marker(e) for e in req.events)
 
 
 def _coverage(req: RiskRequest) -> Coverage:
@@ -516,7 +534,7 @@ def assess(req: RiskRequest) -> RiskResult:
     # phase 2 never alerts, whatever the caller does. Faces only the browser saw are marked: live, the server has not yet
     # dropped pictures / posters
     alert = ""
-    if level == "high" and req.phase in LIVE_ALERT_PHASES:
+    if req.live and level == "high" and req.phase in LIVE_ALERT_PHASES:
         alert = " ".join(f.text + (t["faces_unverified"] if id(f) in brain.unverified else "") + brain.live.get(id(f), "")
                          for f in findings if f.level == "high")
     return RiskResult(level=level, provisional=req.server_checking, reasons=reasons, findings=findings, coverage=coverage,

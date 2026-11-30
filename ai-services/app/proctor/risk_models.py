@@ -80,6 +80,9 @@ class RiskRequest(BaseModel):
     ai_assist: bool = True
     server_checking: bool = False  # the server is still checking the video: the result is provisional
     server_checked: bool = False  # the server finished and covered the video. Never inferred: the backend must say so
+    # A call made DURING the phase (live HR alert): `ended_at` is "now", an open event may still be going on, and `alert`
+    # is filled. After the phase (False, the report) an open event lost its end and counts as zero seconds.
+    live: bool = False
     not_checked: list[str] = Field(default_factory=list)
     events: list[RiskEvent] = Field(default_factory=list)
     recording_parts: list[RecordingPart] = Field(default_factory=list)
@@ -118,7 +121,7 @@ class RiskResult(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     coverage: Coverage = Field(default_factory=Coverage)
     note: str = ""
-    # One line for a live alert to HR (phases 1 and 3, called during the phase): the text of the earliest "high" finding
-    # (multiple faces only the browser saw get "maybe a poster" appended), "" unless the level is "high", and always ""
-    # in phase 2 (screening). The backend alerts once per phase when this turns non-empty.
+    # The live HR alert (phases 1 and 3, `live` requests only): every "high" finding in order, each with "maybe a poster"
+    # (faces only the browser saw, none confirmed) and what is still going on; "" unless the level is "high", "" in phase 2
+    # (screening) and "" after the phase (`live` false).
     alert: str = ""

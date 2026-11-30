@@ -139,11 +139,12 @@ def test_r2_strict_tab_switches_are_not_a_burst_scattered_ones_count_too():
     assert finding(r, "R2").level == "high" and len(finding(r, "R2").event_ids) == 3
 
 
-def test_r2_strict_open_tab_switch_runs_to_the_end_of_the_request():
-    open_tab = RiskEvent(id="open", kind="tab_switch", started_at=T0 + 3000)  # no end: still away
-    r = run([open_tab])
-    assert finding(r, "R2").level == "high"
+def test_r2_strict_open_tab_switch_runs_to_now_only_during_the_phase():
+    open_tab = RiskEvent(id="open", kind="tab_switch", started_at=T0 + 3000)  # no end
+    r = run([open_tab], live=True)  # during the phase: still away
     assert finding(r, "R2").text == "Chuyển tab 1 lần, tổng 600 giây ở ngoài bài."  # 3000 -> 3600
+    r = run([open_tab])  # the report after the phase: its end was lost, never "3300 s away" for a 3 s glance
+    assert finding(r, "R2").level == "high" and finding(r, "R2").text == "Chuyển tab 1 lần, tổng 0 giây ở ngoài bài."
 
 
 def test_r2_strict_dismissed_uncounted_or_stale_tab_switches_do_not_count():
