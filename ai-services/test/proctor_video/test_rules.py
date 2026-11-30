@@ -66,18 +66,26 @@ def only(events, kind):
 
 # ---------- multiple_faces ----------
 
-def test_two_faces_2s():
-    s = Stream().warm().add(2.0, faces=[MAIN, SECOND]).add(2.0)
+def test_two_faces_5s():
+    s = Stream().warm().add(5.0, faces=[MAIN, SECOND]).add(2.0)
     ev = only(detect(s.frames), "multiple_faces")
     assert ev.counted and ev.details["static"] is False
-    assert ev.start_ts == pytest.approx(60.0) and ev.end_ts == pytest.approx(61.75)
+    assert ev.start_ts == pytest.approx(60.0) and ev.end_ts == pytest.approx(64.75)
     assert ev.confidence == 1.0  # every frame hit: the confidence is certainty only
     assert ev.details["score"] == pytest.approx(0.90)  # the detector score is reported apart
 
 
-def test_two_faces_under_2s_is_nothing():
-    s = Stream().warm().add(1.75, faces=[MAIN, SECOND]).add(2.0)
+def test_two_faces_under_5s_is_nothing():
+    s = Stream().warm().add(4.75, faces=[MAIN, SECOND]).add(2.0)
     assert "multiple_faces" not in kinds(detect(s.frames))
+
+
+def test_multiple_faces_minimum_is_5s_under_the_shipped_defaults():
+    # OEP cross-validation 29/11: 19 frames at 4 fps (4.75 s of hit time; add(4.9) would round to 20) is nothing, 5.0 s is an event
+    shorter = Stream().warm().add(4.75, faces=[MAIN, SECOND]).add(2.0)
+    assert "multiple_faces" not in kinds(_detect(shorter.frames))
+    exact = Stream().warm().add(5.0, faces=[MAIN, SECOND]).add(2.0)
+    assert only(_detect(exact.frames), "multiple_faces").counted is True
 
 
 def test_small_second_face_ignored():
@@ -93,9 +101,9 @@ def test_low_score_second_face_ignored():
 
 
 def test_one_dropped_frame_does_not_split_multiple_faces():
-    s = Stream().warm().add(1.5, faces=[MAIN, SECOND]).add(0.25).add(1.5, faces=[MAIN, SECOND]).add(2.0)
+    s = Stream().warm().add(2.5, faces=[MAIN, SECOND]).add(0.25).add(2.5, faces=[MAIN, SECOND]).add(2.0)
     ev = only(detect(s.frames), "multiple_faces")
-    assert ev.start_ts == pytest.approx(60.0) and ev.end_ts == pytest.approx(63.0)
+    assert ev.start_ts == pytest.approx(60.0) and ev.end_ts == pytest.approx(65.0)
 
 
 def test_static_second_face():
@@ -371,7 +379,7 @@ def test_accepts_a_generator():
 def test_rules_are_tunable_and_frozen():
     r = VideoRules()
     assert (r.face_min_h, r.face_min_score, r.multi_face_min_s, r.static_face_s, r.static_face_move_rel) == (
-        0.08, 0.6, 2.0, 30.0, 0.05)
+        0.08, 0.6, 5.0, 30.0, 0.05)
     assert (r.track_link_rel, r.track_link_gap_rel, r.track_gap_s) == (0.5, 1.0, 2.0)
     assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.5, 3, 3)  # phone_k 2 -> 3 (OEP 27/11)
     assert (r.gaze_baseline_s, r.gaze_yaw_deg, r.gaze_pitch_deg, r.eye_h_thresh, r.eye_v_thresh) == (
@@ -430,7 +438,7 @@ def test_shipped_defaults_face_absent_and_frozen_listed_not_counted():
 
 
 def test_shipped_defaults_multiple_faces_and_sustained_down_still_counted():
-    s = Stream().warm().add(3.0, faces=[MAIN, SECOND]).add(2.0)
+    s = Stream().warm().add(5.0, faces=[MAIN, SECOND]).add(2.0)
     assert only(_detect(s.frames), "multiple_faces").counted is True
     s = Stream().warm().add(20.0, pitch=-35.0).add(2.0)
     assert only(_detect(s.frames), "gaze_down_sustained").counted is True
@@ -486,11 +494,11 @@ def test_real_person_next_to_a_poster_is_counted_for_their_part_only():
     s = Stream()
     for i in range(100):  # a poster from the first frame; the candidate sways slowly across the frame
         s.add(1.0, faces=[FaceBox(0.10 + 0.004 * i, 0.25, 0.30, 0.40, 0.95), POSTER])
-    for i in range(8):  # then a person walks in for 2 s at t = 100 (three faces)
-        s.add(DT, faces=[MAIN, POSTER, FaceBox(0.05 + 0.02 * i, 0.3, 0.15, 0.2, 0.9)])
+    for i in range(20):  # then a person walks in for 5 s at t = 100 (three faces)
+        s.add(DT, faces=[MAIN, POSTER, FaceBox(0.05 + 0.007 * i, 0.3, 0.15, 0.2, 0.9)])
     s.add(2.0)
     ev = counted(detect(s.frames), "multiple_faces")
-    assert len(ev) == 1 and ev[0].start_ts == pytest.approx(100.0) and ev[0].end_ts == pytest.approx(101.75)
+    assert len(ev) == 1 and ev[0].start_ts == pytest.approx(100.0) and ev[0].end_ts == pytest.approx(104.75)
     assert ev[0].details["static"] is False
 
 
@@ -642,8 +650,8 @@ def test_phone_at_055_with_misses_is_counted():
 def test_second_person_at_065_with_drops_is_counted():
     weak = FaceBox(0.75, 0.3, 0.15, 0.2, 0.65)
     s = Stream().warm(10)
-    for i in range(4):
-        s.add(0.75, faces=[MAIN, FaceBox(0.75 - 0.05 * i, 0.3, 0.15, 0.2, 0.65)]).add(DT)
+    for i in range(7):
+        s.add(0.75, faces=[MAIN, FaceBox(0.75 - 0.02 * i, 0.3, 0.15, 0.2, 0.65)]).add(DT)
     ev = only(detect(s.add(2.0).frames), "multiple_faces")
     assert ev.counted and ev.details["score"] == pytest.approx(0.65) and weak.score == 0.65
 
@@ -733,7 +741,7 @@ def test_phone_score_exactly_at_threshold_is_positive():
 
 def test_face_exactly_at_min_height_and_score_is_valid():
     edge = FaceBox(0.75, 0.3, 0.1, 0.08, 0.6)
-    assert kinds(detect(Stream().warm().add(3.0, faces=[MAIN, edge]).add(2.0).frames)) == ["multiple_faces"]
+    assert kinds(detect(Stream().warm().add(5.0, faces=[MAIN, edge]).add(2.0).frames)) == ["multiple_faces"]
     below = FaceBox(0.75, 0.3, 0.1, 0.0799, 0.6)
     assert detect(Stream().warm().add(3.0, faces=[MAIN, below]).add(2.0).frames) == []
     below = FaceBox(0.75, 0.3, 0.1, 0.08, 0.5999)

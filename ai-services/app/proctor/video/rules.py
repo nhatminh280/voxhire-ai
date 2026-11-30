@@ -38,7 +38,7 @@ class VideoRules:
     # faces
     face_min_h: float = 0.08  # (Claude chọn) a face counts only if at least this fraction of the frame height
     face_min_score: float = 0.6  # (Claude chọn) ... and with at least this detector score
-    multi_face_min_s: float = 2.0  # (Claude chọn) two or more faces for at least this long make an event
+    multi_face_min_s: float = 5.0  # (chỉnh theo kiểm chéo 24 người OEP, 29/11) two or more faces for at least this long make an event; 8/8 fold choices picked >= 5 s, false multiple_faces 47 -> 15 on 24 subjects
     static_face_s: float = 30.0  # (Claude chọn) a face segment present this long and hardly moving is a poster
     static_face_move_rel: float = 0.05  # (Claude chọn) the segment's 90th-percentile drift from its median centre,
     #                                     divided by its median face height, must stay below this to be static. Real

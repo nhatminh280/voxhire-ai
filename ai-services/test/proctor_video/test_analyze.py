@@ -129,8 +129,8 @@ def poster_models():
 def test_browser_multiple_faces_check_on_a_poster_is_seen_static(tmp_path):
     # I3: a poster all 60 s (a static track) + a live second face at 40-44 s. The browser saw "two faces" at 20-24 s
     # (candidate + poster) and at 40-44 s (the live second face). Only the second is a confirmed second person.
-    make_webm(tmp_path / "a.webm", times(60), size=(64, 48), color=scripted_color([(40, 44, "blue")]))
-    events = [("m_poster", "multiple_faces", T0 + 20, T0 + 24), ("m_live", "multiple_faces", T0 + 40, T0 + 44)]
+    make_webm(tmp_path / "a.webm", times(60), size=(64, 48), color=scripted_color([(40, 46, "blue")]))
+    events = [("m_poster", "multiple_faces", T0 + 20, T0 + 24), ("m_live", "multiple_faces", T0 + 40, T0 + 46)]
     res = analyze_session(req([("a.webm", T0, T0 + 60)], events=events), str(tmp_path), poster_models(), None)
     checks = {c.event_id: c for c in res.checks}
     assert checks["m_poster"].server_check == "seen"
@@ -187,7 +187,7 @@ def test_oa_does_not_count_sustained_down(tmp_path):
 
 
 def test_screening_lists_gaze_but_never_counts_it(tmp_path):
-    script = [(5, 13, "red"), (20, 45, "green"), (52, 56, "blue")]
+    script = [(5, 13, "red"), (20, 45, "green"), (52, 58, "blue")]
     make_webm(tmp_path / "a.webm", times(70), size=(64, 48), color=scripted_color(script))
     parts = [("a.webm", T0, T0 + 70)]
     scr = analyze_session(req(parts, phase="screening"), str(tmp_path), fake_models(), None)
