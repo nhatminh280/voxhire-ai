@@ -4,7 +4,9 @@ Live state as the backend has it mid-phase: the phase ends "now", the server has
 (`server_checking`), the last recording part is still growing. Only a "high" finding may alert; every medium-only rule
 (pastes, shares, recording gaps, browser-only looking away) must stay quiet. Design: docs/orchestrator/thiet-ke-canh-bao-hr.md.
 """
-from test.proctor.risk_helpers import T0, ev, run
+from app.proctor.risk import assess
+from app.proctor.risk_models import AnswerWindow, RiskEvent, RiskRequest
+from test.proctor.risk_helpers import T0, ev, marker, run
 
 NOW = 600.0  # 10 minutes into the phase
 
@@ -33,7 +35,8 @@ def test_five_tab_switches_do_not_alert():
 def test_three_multiple_faces_episodes_alert_in_phase_3():
     faces = [ev("multiple_faces", 60 + i * 100, 2, id=f"mf{i}") for i in range(3)]
     r = live(faces, phase="interview")
-    assert r.alert == "Nhiều khuôn mặt xuất hiện 3 lần trong buổi."
+    assert r.alert == ("Nhiều khuôn mặt xuất hiện 3 lần trong buổi."
+                       " (có thể là ảnh/poster phía sau, server chưa kiểm video)")  # only the browser saw them (user 30/11)
 
 
 def test_medium_only_rules_never_alert():
@@ -67,3 +70,69 @@ def test_alert_in_english():
 def test_after_the_phase_the_field_is_set_the_same_way():
     assert run(tabs(6)).alert == "Chuyển tab: 6 lần trong vòng 5 phút."
     assert run(tabs(2)).alert == ""
+
+
+def test_phase_2_never_alerts_even_at_high():
+    # R7: tab switches while answering two questions is "high" in screening, but phase 2 has no live alert
+    windows = [AnswerWindow(question_id=f"q{i}", asked_at=T0 + 100 + i * 100, start=T0 + 105 + i * 100,
+                            end=T0 + 150 + i * 100) for i in range(2)]
+    events = [ev("tab_switch", 110 + i * 100, 3, id=f"ts{i}") for i in range(2)]
+    r = live(events, phase="screening", answer_windows=windows)
+    assert r.level == "high" and r.alert == ""
+
+
+def test_faces_the_server_saw_alert_without_the_poster_note():
+    faces = [ev("multiple_faces", 60 + i * 100, 2, id=f"mf{i}", details={"server_check": "seen"}) for i in range(3)]
+    assert live(faces, phase="interview").alert == "Nhiều khuôn mặt xuất hiện 3 lần trong buổi."
+
+
+def test_faces_note_in_english():
+    faces = [ev("multiple_faces", 60 + i * 100, 2, id=f"mf{i}") for i in range(3)]
+    assert live(faces, language="en").alert.endswith("(may be a picture or poster behind the candidate; "
+                                                     "the server has not checked the video)")
+
+
+def test_r1_high_in_phase_2_does_not_alert():
+    faces = [ev("multiple_faces", 60 + i * 100, 2, id=f"mf{i}") for i in range(3)]
+    r = live(faces, phase="screening")
+    assert r.level == "high" and r.alert == ""
+
+
+def test_two_high_findings_alert_with_the_earliest():
+    faces = [ev("multiple_faces", 300 + i * 20, 2, id=f"mf{i}") for i in range(3)]  # high from t=300
+    r = live(tabs(6, start=50, gap=20) + faces)  # tab burst high from t=50
+    assert r.alert == "Chuyển tab: 6 lần trong vòng 5 phút."
+
+
+def test_confirmed_suffix_reaches_the_alert():
+    events = [ev("tab_switch", 100 + i * 30, 3, id=f"ts{i}", review_status="confirmed" if i == 0 else "unreviewed")
+              for i in range(6)]
+    assert live(events).alert == "Chuyển tab: 6 lần trong vòng 5 phút. (HR đã xác nhận)"
+
+
+# ---- what the backend has mid-phase: open parts, open stations, open episodes, clock skew
+
+def raw(phase="oa", **kw):
+    """A request as JSON-ish dicts, the way the bridge receives it (open frames have no end)."""
+    base = dict(phase=phase, language="vi", started_at=T0, ended_at=T0 + NOW, server_checking=True, server_checked=False,
+                events=[marker()] + tabs(6), recording_parts=[{"started_at": T0, "ended_at": None}])
+    base.update(kw)
+    return RiskRequest(**base)
+
+
+def test_open_recording_part_and_station_are_accepted_and_run_to_now():
+    req = raw("interview", stations=[{"t0": T0, "t1": T0 + 200, "kind": "qa"}, {"t0": T0 + 200, "t1": None, "kind": "coding"}])
+    assert req.recording_parts[0].ended_at == T0 + NOW and req.stations[1].t1 == T0 + NOW
+    r = assess(req)
+    assert r.alert == "Chuyển tab: 6 lần trong vòng 5 phút."
+    assert "R6" not in [f.rule for f in r.findings]  # the open part covers the phase: no "missing video" mid-phase
+
+
+def test_open_episodes_count_toward_the_alert():
+    events = [RiskEvent(id=f"ts{i}", kind="tab_switch", started_at=T0 + 100 + i * 30, ended_at=None) for i in range(6)]
+    assert assess(raw(events=[marker()] + events)).alert == "Chuyển tab: 6 lần trong vòng 5 phút."
+
+
+def test_an_event_a_little_after_now_from_clock_skew_still_counts():
+    events = tabs(5, start=400) + [ev("tab_switch", NOW + 2, 0, id="late")]
+    assert live(events).alert == "Chuyển tab: 6 lần trong vòng 5 phút."

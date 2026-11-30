@@ -56,11 +56,13 @@ UNKNOWN_DETECTOR = "?"  # the backend's name for an unsupported event with no de
 GAZE_KINDS = {"oa": ("gaze_away",), "screening": (), "interview": ("gaze_away", "gaze_down_sustained")}
 _COPY_KEYS = ("copy", "cut")
 _RANK = {"medium": 1, "high": 2}
+LIVE_ALERT_PHASES = ("oa", "interview")  # (user 30/11) phases 1 and 3 alert HR live; phase 2 never does
 MAX_REASONS = 5
 
 _T = {
     "vi": {
         "confirmed": " (HR đã xác nhận)",
+        "faces_unverified": " (có thể là ảnh/poster phía sau, server chưa kiểm video)",
         "r1_faces_long": "Có nhiều khuôn mặt trong khung hình kéo dài {s} giây.",
         "r1_faces_many": "Nhiều khuôn mặt xuất hiện {n} lần trong buổi.",
         "r1_phone": "Thấy điện thoại {n} lần.",
@@ -97,6 +99,7 @@ _T = {
     },
     "en": {
         "confirmed": " (confirmed by HR)",
+        "faces_unverified": " (may be a picture or poster behind the candidate; the server has not checked the video)",
         "r1_faces_long": "More than one face in view for {s} seconds.",
         "r1_faces_many": "More than one face appeared {n} times in the session.",
         "r1_phone": "A phone was seen {n} time(s).",
@@ -220,6 +223,7 @@ class _Brain:
         self.dur = max(req.ended_at - req.started_at, 0.0)
         self.evs = [_norm(e) for e in sorted(req.events, key=lambda x: (x.started_at, x.id)) if _usable(e)]
         self.findings: list[Finding] = []
+        self.unverified: set[int] = set()  # id() of findings that only browser faces make (live: maybe a poster)
 
     # -- helpers
     def of(self, *kinds: str) -> list[_Ev]:
@@ -244,6 +248,8 @@ class _Brain:
             text = (self.t["r1_faces_many"].format(n=len(faces)) if level == "high"
                     else self.t["r1_faces_long"].format(s=round(longest)))
             self.add("R1", level, text, faces)
+            if not any(e.seen for e in faces):
+                self.unverified.add(id(self.findings[-1]))
         phones = self.of("phone_detected")
         burst = _best_window(phones)
         if len(burst) >= PHONE_HIGH_COUNT:
@@ -474,6 +480,10 @@ def assess(req: RiskRequest) -> RiskResult:
         note.append(t["note_prov"])
     note.append(t["note_end"])
     logger.info("risk assess phase=%s events=%d level=%s findings=%d", req.phase, len(req.events), level, len(findings))
-    alert = findings[0].text if level == "high" else ""  # findings are sorted high first
+    # the earliest "high" finding (findings are sorted high first, then by time); phase 2 never alerts, whatever the
+    # caller does. Faces only the browser saw are marked: live, the server has not yet dropped pictures / posters
+    alert = ""
+    if level == "high" and req.phase in LIVE_ALERT_PHASES:
+        alert = findings[0].text + (t["faces_unverified"] if id(findings[0]) in brain.unverified else "")
     return RiskResult(level=level, provisional=req.server_checking, reasons=reasons, findings=findings, coverage=coverage,
                       note=" ".join(note), alert=alert)

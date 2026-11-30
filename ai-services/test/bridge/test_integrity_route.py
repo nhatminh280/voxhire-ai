@@ -51,6 +51,15 @@ def test_200_is_the_risk_result(http):
     RiskResult(**r.json())
 
 
+def test_live_call_with_open_part_returns_the_alert(http):
+    # mid-phase: the backend sends the open recording part with no end; the alert is in the JSON
+    payload = body([event(i, kind="tab_switch") for i in range(6)])
+    payload.update(server_checking=True, server_checked=False,
+                   recording_parts=[{"started_at": payload["started_at"], "ended_at": None}])
+    r = http.post(URL, json=payload, headers=HEAD)
+    assert r.status_code == 200 and r.json()["alert"] == "Chuyển tab: 6 lần trong vòng 5 phút."
+
+
 def test_extra_keys_are_ignored(http):
     r = http.post(URL, json=body(session_id="s1", candidate_name="x"), headers=HEAD)
     assert r.status_code == 200

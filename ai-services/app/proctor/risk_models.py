@@ -5,7 +5,7 @@ events the backend already stored, plus the time frames the rules need. Extra ke
 """
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Level = Literal["low", "medium", "high", "insufficient"]
 
@@ -45,14 +45,14 @@ class AnswerWindow(BaseModel):
 
 class RecordingPart(BaseModel):
     started_at: float
-    ended_at: float
+    ended_at: float | None = None  # None: still recording (a live call); read as the request's `ended_at`
 
 
 class Station(BaseModel):
     """Phase 3 time frame (a coding station, a Q&A block ...)."""
 
     t0: float
-    t1: float
+    t1: float | None = None  # None: still running (a live call); read as the request's `ended_at`
     kind: str = ""
 
 
@@ -86,6 +86,14 @@ class RiskRequest(BaseModel):
     answer_windows: list[AnswerWindow] = Field(default_factory=list)
     task_results: list[TaskResult] = Field(default_factory=list)  # OA only
 
+    @model_validator(mode="after")
+    def _close_open_frames(self) -> "RiskRequest":
+        """An open recording part or station (a call made during the phase) runs to `ended_at` ("now")."""
+        self.recording_parts = [p if p.ended_at is not None else p.model_copy(update={"ended_at": self.ended_at})
+                                for p in self.recording_parts]
+        self.stations = [s if s.t1 is not None else s.model_copy(update={"t1": self.ended_at}) for s in self.stations]
+        return self
+
 
 class Finding(BaseModel):
     rule: str  # R1 .. R7
@@ -107,6 +115,7 @@ class RiskResult(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     coverage: Coverage = Field(default_factory=Coverage)
     note: str = ""
-    # One line for a live alert to HR (phases 1 and 3, called during the phase): the text of the strongest "high" finding,
-    # "" unless the level is "high". The backend alerts once per phase when this turns non-empty.
+    # One line for a live alert to HR (phases 1 and 3, called during the phase): the text of the earliest "high" finding
+    # (multiple faces only the browser saw get "maybe a poster" appended), "" unless the level is "high", and always ""
+    # in phase 2 (screening). The backend alerts once per phase when this turns non-empty.
     alert: str = ""
