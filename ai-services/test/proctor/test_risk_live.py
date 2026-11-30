@@ -238,3 +238,10 @@ def test_confirmed_faces_get_no_poster_note_but_keep_the_live_part():
     events = [RiskEvent(id="mf", kind="multiple_faces", started_at=T0 + NOW - 20, ended_at=None, review_status="confirmed")]
     assert live(events).alert == ("Có nhiều khuôn mặt trong khung hình 1 lần, tổng 20 giây. (HR đã xác nhận)"
                                   " Đang có nhiều khuôn mặt (20 giây).")
+
+
+def test_a_tab_switch_just_before_its_own_run_marker_is_still_going_on():
+    # the device snapshot is posted after enumerateDevices() resolves: an episode can start a moment before it
+    events = [ev("device_change", NOW - 58, id="run2", counted=False, details={"inventory": True}),
+              RiskEvent(id="now", kind="tab_switch", started_at=T0 + NOW - 60, ended_at=None)]
+    assert live(events).alert == "Chuyển tab 1 lần, tổng 60 giây ở ngoài bài. Đang ở tab khác (60 giây)."
