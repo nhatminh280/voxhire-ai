@@ -197,7 +197,8 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
 def integrity(req: RiskRequest) -> RiskResult:
     """Risk level, reasons, findings and coverage of one phase from the backend's stored integrity events. Body:
     `RiskRequest` (times are epoch seconds; extra keys are ignored; no candidate name or media). Pure and fast: no model,
-    no file, no LLM.
+    no file, no LLM. Also called DURING phases 1 and 3 (ended_at = now, server_checking) to alert HR once: `alert` is
+    non-empty only at level "high" (docs/orchestrator/thiet-ke-canh-bao-hr.md).
 
     200 `RiskResult`; 422 for a malformed body; 413 (`too_many_events`) above `MAX_INTEGRITY_EVENTS` events. Logs carry
     the phase, counts and the level only, never an event's `details`."""

@@ -474,5 +474,6 @@ def assess(req: RiskRequest) -> RiskResult:
         note.append(t["note_prov"])
     note.append(t["note_end"])
     logger.info("risk assess phase=%s events=%d level=%s findings=%d", req.phase, len(req.events), level, len(findings))
+    alert = findings[0].text if level == "high" else ""  # findings are sorted high first
     return RiskResult(level=level, provisional=req.server_checking, reasons=reasons, findings=findings, coverage=coverage,
-                      note=" ".join(note))
+                      note=" ".join(note), alert=alert)

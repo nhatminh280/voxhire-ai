@@ -107,3 +107,6 @@ class RiskResult(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     coverage: Coverage = Field(default_factory=Coverage)
     note: str = ""
+    # One line for a live alert to HR (phases 1 and 3, called during the phase): the text of the strongest "high" finding,
+    # "" unless the level is "high". The backend alerts once per phase when this turns non-empty.
+    alert: str = ""
