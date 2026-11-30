@@ -10,6 +10,73 @@ commit `8921b3c`, mục "Vòng 1b"). Vòng 1b thêm mức "ngẫu nhiên" cho m�
 các kết luận. **Đọc kết luận dưới đây, không đọc kết luận của vòng 1** (số của vòng 1 vẫn còn nguyên ở cuối, không xoá). Mục đầu tiên,
 **"Mặc định đang dùng (vòng 2)"**, là bộ giá trị code chạy hiện nay và số đo của nó; các bảng "mặc định" của vòng 1b là bộ cũ.
 
+## Đổi model điện thoại (30/11): EfficientDet-Lite2 -> D-FINE-S, `phone_min_score` 0,6
+
+**Vì sao.** Buổi thử thật 29/11: người dùng chỉ để lộ **một góc** điện thoại, hoặc cầm điện thoại thấp dưới mép camera, và server
+không bắt được. Người dùng chọn thử model mạnh hơn thay vì hạ ngưỡng. Điều kiện: giấy phép thương mại được (YOLO của
+Ultralytics bị loại vì AGPL, xem thiết kế), chạy CPU, vừa ngân sách thời gian của bước kiểm.
+
+**Hai bộ đo.** Mọi số đều đo một lần, chưa có tập kiểm riêng.
+
+- **Clip tự quay**, 2 buổi OA thật trên VoxHire của cùng một người, cùng một phòng.
+  - Có 3 lần giơ hẳn điện thoại và 6 lần chỉ lộ góc; 2 trong 6 lần này nằm ở buổi camera bị xiên.
+  - Có 2 lần cầm điện thoại ngoài khung.
+  - Nhãn gán bằng cách xem từng khung hình. Thời gian sạch khoảng 9,2 phút, trong đó người dùng **cố ý** đưa bút, bàn tay và cốc
+    lên làm mồi.
+  - Một lần "trúng" là có ≥ 2 khung (2 fps) đạt ngưỡng trong khoảng. Báo nhầm là số cụm khung đạt ngưỡng ngoài mọi khoảng ±2 s.
+- **OEP**, 24 người.
+  - Luật giống sản phẩm: 1 khung/giây, có đợt khi đạt ngưỡng 3 khung liền.
+  - Thời gian trung thực là ngoài mọi khoảng gt ±2 s: 275 phút, trong đó 117 phút là sinh viên thật.
+  - Có 15 khoảng type 5 ở các subject 1, 6, 9, 24. Type 5 "có vẻ là điện thoại" là suy đoán, xem "Cách đo".
+- **Không so trực tiếp được với các bảng OEP bên dưới.** Đây là công cụ đo riêng của đợt thử (script ngoài repo, chỉ ra số), không
+  phải `replay.py`. Nó chỉ nhìn điểm điện thoại, không chạy toàn bộ luật.
+
+| Model (giấy phép) | Ngưỡng | Clip: giơ hẳn | Clip: lộ góc | Clip: nhầm/10 phút | OEP: nhầm/10 phút (SV thật) | OEP: type 5 |
+|---|---|---|---|---|---|---|
+| EfficientDet-Lite2 (Apache 2.0, model cũ) | 0,5 | 3/3 | 1/6 | 4,3 | 1,45 (0,68) | 5/15 |
+| YOLOX-s (Apache 2.0) | 0,5 | 3/3 | 4/6 | 1,1 | **6,87** (7,79) | 9/15 |
+| YOLOX-s | 0,7 | | | | 1,49 (1,80) | 5/15 |
+| YOLOX-tiny | 0,6 | | | | 1,24 (1,11) | 4/15 |
+| D-FINE-N (Apache 2.0) | 0,6 | 3/3 | 5/6 | 6,5 | 4,14 (4,02) | 13/15 |
+| D-FINE-N | 0,7 | | | | 1,64 (0,86) | 7/15 |
+| **D-FINE-S (Apache 2.0)** | **0,6** | **3/3** | **4/6** | 3,3 | **1,24** (1,37) | **11/15** |
+
+Model loại sớm trên clip:
+- RF-DETR nano/small: báo nhầm 11–25 lần/10 phút.
+- Faster R-CNN MobileNetV3: báo nhầm 15 lần/10 phút.
+- RT-DETRv2-r18 và SSDLite: chỉ bắt được 0–1/6 lần lộ góc.
+- OWLv2: 8,9 s/khung, quá chậm.
+
+**Không model nào thấy điện thoại nằm ngoài khung.** Trường hợp này cần cách khác (chưa làm).
+
+**Đọc trước khi tin.**
+- 19 trong 40 đợt báo nhầm của EfficientDet nằm ở subject24 (có thể là điện thoại thiếu nhãn). Bỏ subject24 thì EfficientDet còn
+  khoảng 0,8 lần/10 phút, D-FINE-S khoảng 1,2. Vậy D-FINE-S báo nhầm có thể **nhỉnh hơn một chút**, đổi lại bắt gấp đôi.
+- Báo nhầm trên clip tự quay của D-FINE-S đều rơi vào bút, bàn tay và cốc mà người dùng cố ý đưa lên.
+- YOLOX-s đứng đầu trên clip tự quay nhưng báo nhầm gấp khoảng 5 lần trên OEP. Một người, một phòng là không đủ để chọn model.
+- Chỉ có 4 người có khoảng type 5, và 8 trong 15 khoảng là của subject1.
+
+**Chạy trong sản phẩm.**
+- File: bản ONNX của `onnx-community/dfine_s_coco-ONNX`, ghim theo commit và sha256 trong `scripts/fetch_vision_models.py`.
+- Tiền xử lý: resize 640×640, chia 255. Công cụ đo và sản phẩm đều giải mã khung về rộng 640 px trước khi đưa vào
+  model, nên số đo dùng được cho sản phẩm.
+- Điểm: sigmoid của logit lớp 67 ("cell phone"), lấy cao nhất trên 300 query.
+- So với bản PyTorch trên clip tự quay: lệch tối đa 0,04; cùng kết luận ở ngưỡng 0,6 cho 229/229 khung.
+- Thử nhỏ ảnh vào 512/448 và lượng tử INT8: ảnh nhỏ bắt ít góc hơn (3/6 ở 0,6); INT8 chậm gấp đôi. Không dùng.
+
+**Tốc độ** (container ai-services, i5-13500HX, buổi 572 s, toàn bộ `analyze_session`):
+
+| | Một khung điện thoại | Giây kiểm / phút video |
+|---|---|---|
+| EfficientDet, CPU 0+1 (2 luồng của **cùng một nhân**, cách chọn cũ) | 99 ms | 11,8 |
+| D-FINE-S, CPU 0+1 | 331 ms | 27,7 (quá ngân sách ~21 = 0,35 s mỗi giây video) |
+| **D-FINE-S, CPU 0+2 (`pick_cpus` mới: mỗi nhân thật một CPU)** | **196 ms** | **16,2** |
+
+- Vì vậy `pool.pin_cpus` nay chọn mỗi nhân thật một CPU (đọc topology trong `/sys`). Không đọc được thì vẫn lấy 2 CPU đầu như cũ.
+- **Rủi ro:** server chỉ có 2 CPU là 2 luồng của cùng một nhân thì một buổi dài có thể vượt ngân sách và thành "too_slow". Kiểm
+  bằng `lscpu -e=CPU,CORE`.
+- Trên buổi tự quay 572 s, sản phẩm với model mới bắt 5 đợt điện thoại (3 giơ hẳn + 2 lộ góc). Model cũ bắt 2.
+
 ## Mặc định đang dùng (vòng 2, 27/11, sau review cuối; người dùng chọn phương án A)
 
 Đây là đúng những gì code đang chạy (`app/proctor/video/rules.py`, `VideoRules`; mỗi giá trị đổi ghi "(chỉnh theo OEP 27/11,
@@ -21,7 +88,7 @@ in-sample)"). **Mọi số dưới đây đo trên chính 5 người dùng để
 | `multiple_faces` (không tĩnh) | có | như cũ; tối thiểu 5 s (trước 2 s, 29/11) | 2 đợt, 0 báo nhầm, trúng 6 khoảng; loại sạch duy nhất. 5 s: kiểm chéo 24 người OEP, 8/8 lần chọn >= 5 s, báo nhầm 47 -> 15 (số đo `runs/2026-11-29-multiface5.json` và mục CV nằm trên nhánh feat/bo-nao-do = PR #36) |
 | `recording_gap` | có | như cũ | sự thật lấy từ giờ của các khúc ghi |
 | `gaze_down_sustained` | chỉ pha phỏng vấn | như cũ | OA không tính (gõ phím nhìn xuống) |
-| `phone_detected` | có | `phone_k` 2 -> **3** (3 trên 3) | báo nhầm điện thoại 10 -> 3; **mất 7 khoảng chỉ do điện thoại bắt** |
+| `phone_detected` | có | `phone_k` 2 -> **3** (3 trên 3); từ 30/11 model **D-FINE-S**, `phone_min_score` 0,5 -> **0,6** | báo nhầm điện thoại 10 -> 3; **mất 7 khoảng chỉ do điện thoại bắt**. Đổi model: mục "Đổi model điện thoại" (số của mục này đo bằng EfficientDet-Lite2) |
 | `gaze_away` | có | `gaze_enter_s` 3 -> **5**, `eye_h_thresh`/`eye_v_thresh` 0,35 -> **0,4** | báo nhầm `gaze_away` 3 -> 1, không mất khoảng nào |
 | `face_absent` | **không** (`details.provisional`) | `count_face_absent=False` | ở sinh viên thật 17/25 đợt là báo nhầm, trúng ở mức ngẫu nhiên; cúi nhìn bàn phím/giấy cũng mất mặt |
 | `speech_during_oa` | **không** (`details.provisional`) | `count_speech_during_oa=False` | chưa đo; nghĩ to khi code là chuyện thường |

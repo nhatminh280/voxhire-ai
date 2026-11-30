@@ -50,9 +50,9 @@ RUN for i in 1 2 3; do python scripts/fetch_voice_model.py --out /app/voice_mode
 ENV PROCTOR_VOICE_MODEL=/app/voice_model/voice_embed.onnx
 
 # Vision models for the server-side video review of proctored phases (MediaPipe FaceLandmarker, BlazeFace short range,
-# EfficientDet-Lite2; all Apache 2.0, LICENSE-vision_models.txt is written next to them; never committed). Pinned sha256 in
-# the script. A failed fetch never fails the build: the server video check is then off ("not checked"). Docker caches a
-# failed step too: if the build log shows "vision models: not fetched", rebuild this stage with --no-cache.
+# D-FINE-S ONNX for the phone; all Apache 2.0, LICENSE-vision_models.txt is written next to them; never committed).
+# Pinned sha256 in the script. A failed fetch never fails the build: the server video check is then off ("not checked").
+# Docker caches a failed step too: if the build log shows "vision models: not fetched", rebuild this stage with --no-cache.
 COPY ai-services/scripts/fetch_vision_models.py ./scripts/fetch_vision_models.py
 RUN for i in 1 2 3; do python scripts/fetch_vision_models.py --dest /app/vision_model && exit 0; sleep 10; done; \
     echo "vision models: not fetched, server video check off"
@@ -61,8 +61,8 @@ ENV PROCTOR_VISION_MODEL_DIR=/app/vision_model
 COPY ai-services/app ./app
 COPY ai-services/mock ./mock
 
-# Smoke check: when the vision models were fetched, load them once (MediaPipe + its system libraries). A failure prints
-# one line and never fails the build: the server video check is then off ("not checked").
+# Smoke check: when the vision models were fetched, load them once (MediaPipe + its system libraries, onnxruntime).
+# A failure prints one line and never fails the build: the server video check is then off ("not checked").
 RUN if [ -d /app/vision_model ]; then \
       python -c "from app.proctor.video.features import VisionModels as V; import sys; sys.exit(0 if V.load('/app/vision_model') is not None else 1)" \
         && echo "vision models: load check ok" \

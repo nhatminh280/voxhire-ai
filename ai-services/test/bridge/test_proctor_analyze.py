@@ -188,12 +188,24 @@ def test_child_is_pinned_to_two_cpus(http):
     assert d["affinity"] == want
 
 
+def test_pick_cpus_one_per_physical_core():
+    smt = {0: (0, 0), 1: (0, 0), 2: (0, 1), 3: (0, 1), 4: (0, 2)}.get  # (package, core): CPUs 0 and 1 share core 0
+    assert pool_mod.pick_cpus({0, 1, 2, 3, 4}, 2, smt) == {0, 2}
+    assert pool_mod.pick_cpus({0, 1, 3}, 2, smt) == {0, 3}
+    assert pool_mod.pick_cpus({0, 1}, 2, smt) == {0, 1}  # only one core: its two threads, as before
+    assert pool_mod.pick_cpus({2, 3, 4}, 3, smt) == {2, 3, 4}  # fill up with siblings when cores run out
+    two_sockets = {0: (0, 0), 1: (1, 0)}.get  # the same core_id on two packages is two cores
+    assert pool_mod.pick_cpus({0, 1}, 1, two_sockets) == {0}
+    assert pool_mod.pick_cpus({0, 1, 2}, 2, {0: (0, 0), 2: (0, 0)}.get) == {0, 1}  # any CPU unknown: the first two
+
+
 def test_pin_cpus_unit(monkeypatch):
     calls = []
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {5, 3, 9, 1})
     monkeypatch.setattr(os, "sched_setaffinity", lambda pid, cpus: calls.append((pid, set(cpus))))
     real_listdir = os.listdir
     monkeypatch.setattr(os, "listdir", lambda p: ["11", "12", "13"] if p == "/proc/self/task" else real_listdir(p))
+    monkeypatch.setattr(pool_mod, "_core_of", lambda cpu: None)  # topology unknown
     pool_mod.pin_cpus(2)
     assert calls == [(11, {1, 3}), (12, {1, 3}), (13, {1, 3})]  # the first two allowed, on every thread
     monkeypatch.delattr(os, "sched_setaffinity")

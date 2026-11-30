@@ -1,5 +1,6 @@
-"""Per-frame features: injected fake detectors (always) and the real MediaPipe models (when present)."""
+"""Per-frame features: injected fake detectors (always) and the real models (when present)."""
 import logging
+import math
 import os
 
 import numpy as np
@@ -10,6 +11,9 @@ from app.proctor.video.features import (
     IRIS_H_FULL,
     IRIS_V_FULL,
     IRIS_WEIGHT,
+    OBJECT_FILE,
+    PHONE_CLASS,
+    PHONE_INPUT,
     FaceBox,
     FrameFeatures,
     Landmarks,
@@ -19,7 +23,8 @@ from app.proctor.video.features import (
     eye_gaze,
     faces_from_result,
     landmarks_from_result,
-    phone_score_from_result,
+    phone_input,
+    phone_score_from_logits,
     yaw_pitch,
 )
 from app.proctor.video.frames import Frame
@@ -64,14 +69,14 @@ def test_missing_models_none(tmp_path, caplog):
 def test_missing_system_library_is_named_in_the_log(tmp_path, caplog, monkeypatch):
     # C1: in a slim image libmediapipe.so cannot find libEGL; the one log line names the library (not candidate data)
     from app.proctor.video import features as feat_mod
-    for name in ("face_landmarker.task", "blaze_face_short_range.tflite", "efficientdet_lite2.tflite"):
+    for name in ("face_landmarker.task", "blaze_face_short_range.tflite", "dfine_s_coco.onnx"):
         (tmp_path / name).write_bytes(b"x")
 
     def boom(model_dir, face_min_score):
         raise OSError("/usr/local/lib/python3.12/site-packages/mediapipe/tasks/c/libmediapipe.so: "
                       "libEGL.so.1: cannot open shared object file: No such file or directory")
 
-    monkeypatch.setattr(feat_mod, "_load_mediapipe", boom)
+    monkeypatch.setattr(feat_mod, "_load_models", boom)
     with caplog.at_level(logging.INFO):
         assert VisionModels.load(str(tmp_path)) is None
     line = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING][-1]
@@ -81,7 +86,7 @@ def test_missing_system_library_is_named_in_the_log(tmp_path, caplog, monkeypatc
     def other(model_dir, face_min_score):
         raise RuntimeError("corrupt /some/path/model.task")
 
-    monkeypatch.setattr(feat_mod, "_load_mediapipe", other)
+    monkeypatch.setattr(feat_mod, "_load_models", other)
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert VisionModels.load(str(tmp_path)) is None
@@ -282,14 +287,24 @@ def test_landmarks_from_result_parts_missing():
     assert lm.eye_h == pytest.approx(0.5, abs=1e-6)  # iris alone
 
 
-def test_phone_score_from_result():
-    res = vision.ObjectDetectorResult(
-        [_det(0, 0, 10, 10, 0.4, "cell phone"), _det(0, 0, 10, 10, 0.8, "cell phone"), _det(0, 0, 10, 10, 0.95, "laptop")]
-    )
-    assert phone_score_from_result(res) == pytest.approx(0.8)
-    assert phone_score_from_result(vision.ObjectDetectorResult([])) == 0.0
-    assert phone_score_from_result(vision.ObjectDetectorResult([_det(0, 0, 1, 1, 0.9, "laptop")])) == 0.0
+def test_phone_score_from_logits():
+    logits = np.full((300, 80), -9.0, dtype=np.float32)
+    logits[12, PHONE_CLASS] = 0.0  # sigmoid 0.5
+    logits[40, PHONE_CLASS] = 2.0  # sigmoid 0.881: the best phone query wins
+    logits[7, PHONE_CLASS - 1] = 9.0  # another class (any score) never counts
+    assert phone_score_from_logits(logits) == pytest.approx(1 / (1 + math.exp(-2.0)))
+    logits[40, PHONE_CLASS] = logits[12, PHONE_CLASS] = -9.0
+    assert phone_score_from_logits(logits) == 0.0  # below PHONE_SCORE_FLOOR: reported as 0.0, like "no phone"
+    logits[3, PHONE_CLASS] = -1.0  # sigmoid 0.269 >= floor 0.2
+    assert phone_score_from_logits(logits) == pytest.approx(1 / (1 + math.exp(1.0)))
 
+
+def test_phone_input_resizes_to_the_model_square():
+    rgb = np.zeros((480, 640, 3), dtype=np.uint8)
+    rgb[:, :, 0] = 255  # pure red, RGB order kept
+    x = phone_input(rgb)
+    assert x.shape == (1, 3, PHONE_INPUT, PHONE_INPUT) and x.dtype == np.float32
+    assert x[0, 0].min() == pytest.approx(1.0) and x[0, 1].max() == 0.0 and x[0, 2].max() == 0.0  # 0..1, no mean/std
 
 def test_diff_prev_none_on_size_change():
     calls = {"faces": 0, "phone": 0}
@@ -332,3 +347,17 @@ def test_real_models_load_and_run_on_blank_image():
         assert out[1].phone_score is None
     finally:
         models.close()
+
+
+@needs_models
+def test_real_phone_model_io_matches_the_code():
+    # a wrong file, export or output name would otherwise only show as "no phone ever"
+    import onnxruntime
+
+    s = onnxruntime.InferenceSession(os.path.join(MODEL_DIR, OBJECT_FILE), providers=["CPUExecutionProvider"])
+    assert [i.name for i in s.get_inputs()] == ["pixel_values"]
+    out = {o.name: o.shape for o in s.get_outputs()}
+    assert out["logits"][1:] == [300, 80] and PHONE_CLASS < 80
+    logits = s.run(["logits"], {"pixel_values": phone_input(np.full((480, 640, 3), 128, dtype=np.uint8))})[0][0]
+    assert logits.shape == (300, 80)
+    assert phone_score_from_logits(logits) < 0.5  # a flat grey frame is not a phone

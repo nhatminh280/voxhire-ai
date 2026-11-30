@@ -47,8 +47,10 @@ SUGGEST_TIMEOUT_S = 35.0
 _SUGGEST_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bridge-suggest")
 # One server check of a proctored phase. Its time budget (queue time included) scales with the video:
 # clamp(120 + 0.35 x video seconds, 300, 2700) s; ~0.15 s per video second was measured on 2 pinned CPUs (8.8 s per
-# minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. The backend computes the same budget from
-# the parts, sends it as `budget_s` and waits 60 s longer, so the route answers 503 before the backend gives up.
+# minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. Since the D-FINE-S phone model (30/11) it is
+# ~0.27 s on two physical cores (16.2 s per minute, i5-13500HX) and ~0.46 s on two hyper-threads of one core: the
+# headroom is small; measure on the real server (README "Đổi model điện thoại"). The backend computes the same budget
+# from the parts, sends it as `budget_s` and waits 60 s longer, so the route answers 503 before the backend gives up.
 BUDGET_BASE_S = 120.0
 BUDGET_PER_VIDEO_S = 0.35
 BUDGET_MIN_S = 300.0

@@ -6,7 +6,7 @@ answers 503, the pool is rebuilt, and the API keeps serving.
 
 - `max_workers=1` and a thread lock: two analyses never run at once in one ai-services instance. Later requests wait on the
   lock in their own waiter threads (a waiter that gives up never touches the running child).
-- The child pins every one of its threads to at most `cpus` (2) CPUs BEFORE it creates the MediaPipe models (threads
+- The child pins every one of its threads to at most `cpus` (2) CPUs BEFORE it creates the vision models (threads
   inherit the affinity), and is spawned with OPENBLAS/OMP/MKL_NUM_THREADS = `cpus` (numpy's BLAS threads start at import). The models and the voice embedder are loaded once per child and reused.
 - Timeout: one deadline per request covers the wait for the lock too (a waiter that runs out of time answers 503 and never
   touches the running child); the stuck running child is killed and the pool rebuilt. A run that got the lock with at
@@ -43,15 +43,42 @@ class PoolFailure(Exception):
         self.reason = reason
 
 
+def _core_of(cpu: int) -> tuple[str, str] | None:
+    """(package, core) of a CPU from sysfs, or None when the topology cannot be read (not Linux, a restricted /sys)."""
+    base = f"/sys/devices/system/cpu/cpu{cpu}/topology/"
+    try:
+        with open(base + "physical_package_id") as pkg, open(base + "core_id") as core:
+            return pkg.read().strip(), core.read().strip()
+    except OSError:
+        return None
+
+
+def pick_cpus(allowed, cpus: int, core_of=_core_of) -> set[int]:
+    """`cpus` of the `allowed` CPUs, one per physical core first, then their hyper-threads when cores run out.
+
+    Two hyper-threads of one core share its execution units: on an i5-13500HX CPUs 0 and 1 are one core, and the phone
+    model alone took 290 ms a frame there against 180 ms on two cores (30/11). Topology unknown for any CPU: the first
+    `cpus`."""
+    order = sorted(allowed)
+    cores = [core_of(c) for c in order]
+    if any(k is None for k in cores):
+        return set(order[:cpus])
+    seen, first, rest = set(), [], []
+    for c, k in zip(order, cores):
+        (rest if k in seen else first).append(c)
+        seen.add(k)
+    return set((first + rest)[:cpus])
+
+
 def pin_cpus(cpus: int = MAX_CPUS) -> None:
-    """Limit this process to the first `cpus` CPUs it is allowed to use, on EVERY thread that exists now.
+    """Limit this process to `cpus` of the CPUs it is allowed to use (`pick_cpus`), on EVERY thread that exists now.
 
     On Linux `sched_setaffinity(0, ...)` changes only the calling thread; threads started later inherit it, but the BLAS
     threads numpy starts at import time already exist. So the mask is applied to each tid in /proc/self/task."""
     if not hasattr(os, "sched_setaffinity") or not hasattr(os, "sched_getaffinity"):
         return
     try:
-        mask = set(sorted(os.sched_getaffinity(0))[:cpus])
+        mask = pick_cpus(os.sched_getaffinity(0), cpus, _core_of)  # looked up at call time (tests replace it)
         try:
             tids = [int(t) for t in os.listdir("/proc/self/task")]
         except (OSError, ValueError):

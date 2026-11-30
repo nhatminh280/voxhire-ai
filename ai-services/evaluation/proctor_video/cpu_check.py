@@ -1,17 +1,18 @@
-"""CPU cost of the extraction (decode + the three MediaPipe models) on the first seconds of one video. Numbers only.
+"""CPU cost of the extraction (decode + the three vision models) on the first seconds of one video. Numbers only.
 
-Run from ai-services/ (real models need `ulimit -v 8000000`). `--cpus 0,1` runs the measurement under `taskset -c 0,1`
+Run from ai-services/ (real models need `ulimit -v 8000000`). `--cpus 0,2` runs the measurement under `taskset -c 0,2`
 (the tool re-runs itself under it): the whole process is pinned from its first instruction, which is how the "at most 2 cores
 per session" limit can be kept; without it MediaPipe spreads over every core. `--in-process` pins from inside Python instead
 (`pin_process`, every existing thread). That is equivalent ONLY when the BLAS thread pools are capped to the same number of cores
 BEFORE numpy is imported: numpy's OpenBLAS pool is sized for every core at import time, and squeezed onto 2 cores it spins
 (measured without the caps: 67 CPU s per video minute against 17.6 with taskset). `--in-process` therefore sets
 OPENBLAS_NUM_THREADS, OMP_NUM_THREADS and MKL_NUM_THREADS to the number of pinned cores before the imports below (a value
-already set from outside is kept) and records the values in the JSON (`blas_threads`). Docker's `cpuset: "0,1"` pins like
-`taskset`; a CPU quota (`cpus: 2`) does not pin anything.
+already set from outside is kept) and records the values in the JSON (`blas_threads`). Docker's `cpuset: "0,2"` pins like
+`taskset`; a CPU quota (`cpus: 2`) does not pin anything. Pick two CPUs on different physical cores (`lscpu -e=CPU,CORE`),
+as the product does (`pool.pick_cpus`); 0,1 is often two hyper-threads of one core and measures much slower.
 
   (ulimit -v 8000000; .venv/bin/python -m evaluation.proctor_video.cpu_check --video <avi> --models <vision_model dir> \
-      --seconds 120 --cpus 0,1 --label subject1 --out cpu.json)
+      --seconds 120 --cpus 0,2 --label subject1 --out cpu.json)
 
 The JSON holds the settings and the numbers (no file names, no frames).
 """

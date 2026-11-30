@@ -46,7 +46,7 @@ is **unknown**; do not read a meaning into the numbers in the tables below.
 
 ```bash
 cd ai-services
-python scripts/fetch_vision_models.py --dest <model dir>      # MediaPipe models, Apache 2.0, never committed
+python scripts/fetch_vision_models.py --dest <model dir>      # vision models (MediaPipe + D-FINE-S), Apache 2.0, never committed
 (ulimit -v 8000000; .venv/bin/python -m evaluation.proctor_video.replay --oep ~/datasets/oep --subjects 1,2,3,10,11 \
     --models <model dir> --cache <cache dir> --scratch <scratch dir> --out <results.json> \
     --sweep eye_h_thresh+eye_v_thresh=0.25,0.35,0.5,9 --sweep gaze_yaw_deg=20,28,35)
@@ -54,4 +54,4 @@ python scripts/fetch_vision_models.py --dest <model dir>      # MediaPipe models
 
 The cache holds per-frame numbers only (no frames). Results are numbers and names only. Every recall is printed with its
 chance level (events shifted at random); read a recall only against that. The CPU cost under a core limit is measured with
-`python -m evaluation.proctor_video.cpu_check --cpus 0,1 ...` (see its docstring).
+`python -m evaluation.proctor_video.cpu_check --cpus 0,2 ...` (two different physical cores; see its docstring).

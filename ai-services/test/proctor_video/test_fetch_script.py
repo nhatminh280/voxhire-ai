@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import io
+import re
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "fetch_vision_models.py"
@@ -11,10 +12,15 @@ spec.loader.exec_module(fetch)
 
 
 def test_three_models_with_pins():
-    assert sorted(fetch.MODEL_FILES) == ["blaze_face_short_range.tflite", "efficientdet_lite2.tflite", "face_landmarker.task"]
+    assert sorted(fetch.MODEL_FILES) == ["blaze_face_short_range.tflite", "dfine_s_coco.onnx", "face_landmarker.task"]
     assert set(fetch.MODEL_SHA256) == set(fetch.MODEL_FILES)
     assert all(len(h) == 64 for h in fetch.MODEL_SHA256.values())
-    assert all(u.startswith("https://storage.googleapis.com/mediapipe-models/") for u in fetch.MODEL_FILES.values())
+    for name in ("blaze_face_short_range.tflite", "face_landmarker.task"):
+        assert fetch.MODEL_FILES[name].startswith("https://storage.googleapis.com/mediapipe-models/")
+    # D-FINE-S: pinned to one revision of the ONNX repo (a commit hash, never "main"): the bytes cannot change under us
+    repo = r"https://huggingface\.co/onnx-community/dfine_s_coco-ONNX/resolve/"
+    assert re.fullmatch(repo + r"[0-9a-f]{40}/onnx/model\.onnx", fetch.MODEL_FILES["dfine_s_coco.onnx"])
+    assert fetch.MODEL_MAX_BYTES > 41_535_197  # the pinned D-FINE-S file
 
 
 def test_sha_mismatch_writes_nothing(tmp_path, monkeypatch):
