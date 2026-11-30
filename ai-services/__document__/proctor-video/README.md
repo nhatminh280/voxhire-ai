@@ -74,7 +74,8 @@ Model loại sớm trên clip:
 
 - Vì vậy `pool.pin_cpus` nay chọn mỗi nhân thật một CPU (đọc topology trong `/sys`). Không đọc được thì vẫn lấy 2 CPU đầu như cũ.
 - **Rủi ro:** server chỉ có 2 CPU là 2 luồng của cùng một nhân thì một buổi dài có thể vượt ngân sách và thành "too_slow". Kiểm
-  bằng `lscpu -e=CPU,CORE`.
+  bằng `lscpu -e=CPU,CORE`, hoặc chạy `evaluation/proctor_video/phone_speed_check.py` trong container (cách chạy ở đầu file;
+  chỉ in loại CPU, CPU nào thuộc nhân nào, ms mỗi khung).
 - Trên buổi tự quay 572 s, sản phẩm với model mới bắt 5 đợt điện thoại (3 giơ hẳn + 2 lộ góc). Model cũ bắt 2.
 
 ## Mặc định đang dùng (vòng 2, 27/11, sau review cuối; người dùng chọn phương án A)
