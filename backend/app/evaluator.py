@@ -67,7 +67,8 @@ FOLLOWUP_SLOW_AFTER = 1.5      # seconds: a failed bridge call slower than this 
 EVALUATE_BRIDGE_TIMEOUT = 180  # seconds: a background job
 # The server video check's time budget scales with the video; ai-services clamps and uses the same formula
 # (bridge_router.analyze_budget_s). The backend sends its budget along and waits PROCTOR_TIMEOUT_EXTRA_S longer, so the
-# route answers 503 before the backend gives up. ~0.15 s per video second was measured on 2 pinned CPUs.
+# route answers 503 before the backend gives up. ~0.15 s per video second was measured on 2 pinned CPUs; since the
+# D-FINE-S phone model (30/11) ~0.27 s (see ai-services bridge_router).
 PROCTOR_BUDGET_BASE_S = 120.0
 PROCTOR_BUDGET_PER_VIDEO_S = 0.35
 PROCTOR_BUDGET_MIN_S = 300.0
