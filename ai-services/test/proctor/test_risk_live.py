@@ -120,12 +120,24 @@ def raw(phase="oa", **kw):
     return RiskRequest(**base)
 
 
-def test_open_recording_part_and_station_are_accepted_and_run_to_now():
+def test_open_station_runs_to_now_and_a_part_with_no_end_counts_as_empty():
     req = raw("interview", stations=[{"t0": T0, "t1": T0 + 200, "kind": "qa"}, {"t0": T0 + 200, "t1": None, "kind": "coding"}])
-    assert req.recording_parts[0].ended_at == T0 + NOW and req.stations[1].t1 == T0 + NOW
+    assert req.stations[1].t1 == T0 + NOW
+    assert req.recording_parts[0].ended_at == T0  # nothing proves any video: never hide a gap (accepted, not a 422)
     r = assess(req)
-    assert r.alert == "Chuyển tab: 6 lần trong vòng 5 phút."
-    assert "R6" not in [f.rule for f in r.findings]  # the open part covers the phase: no "missing video" mid-phase
+    assert r.alert == "Chuyển tab: 6 lần trong vòng 5 phút."  # R6 is medium-only: the alert is the same
+
+
+def test_a_part_left_open_after_the_phase_does_not_hide_the_gap():
+    # the browser died at minute 10 of 60 and the part was never closed: report the missing video, do not hide it
+    req = RiskRequest(phase="oa", started_at=T0, ended_at=T0 + 3600, events=[marker()],
+                      recording_parts=[{"started_at": T0, "ended_at": T0 + 600}, {"started_at": T0 + 600, "ended_at": None}])
+    assert "R6" in [f.rule for f in assess(req).findings]
+
+
+def test_the_poster_note_is_not_added_once_the_server_checked_the_video():
+    faces = [ev("multiple_faces", 60 + i * 100, 2, id=f"mf{i}") for i in range(3)]
+    assert run(faces).alert == "Nhiều khuôn mặt xuất hiện 3 lần trong buổi."  # run(): server_checked=True
 
 
 def test_open_episodes_count_toward_the_alert():

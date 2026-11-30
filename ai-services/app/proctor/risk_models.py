@@ -45,7 +45,9 @@ class AnswerWindow(BaseModel):
 
 class RecordingPart(BaseModel):
     started_at: float
-    ended_at: float | None = None  # None: still recording (a live call); read as the request's `ended_at`
+    # None (the backend should send `ended_at or last_chunk_at`, as `_part_view` does): nothing proves this part has any
+    # video, so it counts as empty; a gap is then reported rather than hidden (R6 is medium-only, never a live alert)
+    ended_at: float | None = None
 
 
 class Station(BaseModel):
@@ -88,8 +90,9 @@ class RiskRequest(BaseModel):
 
     @model_validator(mode="after")
     def _close_open_frames(self) -> "RiskRequest":
-        """An open recording part or station (a call made during the phase) runs to `ended_at` ("now")."""
-        self.recording_parts = [p if p.ended_at is not None else p.model_copy(update={"ended_at": self.ended_at})
+        """An open station (a call made during the phase) runs to `ended_at` ("now"); a recording part with no end counts
+        as empty (see `RecordingPart.ended_at`)."""
+        self.recording_parts = [p if p.ended_at is not None else p.model_copy(update={"ended_at": p.started_at})
                                 for p in self.recording_parts]
         self.stations = [s if s.t1 is not None else s.model_copy(update={"t1": self.ended_at}) for s in self.stations]
         return self

@@ -248,7 +248,7 @@ class _Brain:
             text = (self.t["r1_faces_many"].format(n=len(faces)) if level == "high"
                     else self.t["r1_faces_long"].format(s=round(longest)))
             self.add("R1", level, text, faces)
-            if not any(e.seen for e in faces):
+            if not any(e.seen for e in faces) and not _server_checked(self.req):
                 self.unverified.add(id(self.findings[-1]))
         phones = self.of("phone_detected")
         burst = _best_window(phones)
