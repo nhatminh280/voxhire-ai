@@ -1,0 +1,84 @@
+{
+  "id": "data_vi",
+  "lang": "vi",
+  "position": "Data Engineer",
+  "level": "mid",
+  "jd": "# Data Engineer - Công ty Dữ liệu Lúa Vàng (giả định)\n\n## Về vị trí\nĐội dữ liệu cần một kỹ sư xây dựng và vận hành các luồng dữ liệu phục vụ báo cáo kinh doanh và đội phân tích.\n\n## Trách nhiệm\n- Viết và tối ưu truy vấn SQL phức tạp trên kho dữ liệu.\n- Xây dựng luồng ETL bằng Python, điều phối bằng Apache Airflow.\n- Thiết kế mô hình dữ liệu (star schema) cho kho dữ liệu.\n- Biến đổi dữ liệu theo kiểu có kiểm thử bằng dbt.\n- Xử lý dữ liệu lớn bằng Apache Spark khi cần.\n- Làm việc với BigQuery trên Google Cloud.\n\n## Yêu cầu\n- Từ 3 năm làm dữ liệu, SQL và Python vững.\n- Đã dùng một công cụ điều phối như Airflow.\n- Hiểu mô hình hóa dữ liệu.\n- Biết Spark, dbt hoặc BigQuery là một lợi thế.\n",
+  "cv": "Lê Thị Thu Hà\nData Engineer | ha.le@example.com\n\nGIỚI THIỆU\nKỹ sư dữ liệu 3 năm kinh nghiệm tại một chuỗi bán lẻ, chuyên xây luồng dữ liệu hằng ngày cho đội báo cáo.\n\nKINH NGHIỆM\nChuỗi Siêu thị Mặt Trời Mới (giả định) — Data Engineer (2022 - nay)\n- Viết hơn 80 truy vấn SQL cho báo cáo doanh thu; tối ưu một truy vấn từ 12 phút xuống còn 90 giây bằng cách thêm chỉ mục và viết lại phép join.\n- Xây 14 luồng ETL bằng Python, chạy theo lịch trên Apache Airflow, nạp dữ liệu từ hệ thống POS vào PostgreSQL mỗi đêm.\n- Thiết kế mô hình dữ liệu dạng star schema gồm 3 bảng sự kiện và 9 bảng chiều cho mảng bán hàng.\n- Thiết lập cảnh báo khi luồng dữ liệu trễ quá 30 phút.\n\nPhòng Phân tích Dữ liệu, Công ty Bảo hiểm Hồng Ngọc (giả định) — Thực tập sinh phân tích (2021 - 2022)\n- Làm sạch dữ liệu bằng pandas và dựng báo cáo bằng Excel.\n\nHỌC VẤN\nCử nhân Thống kê, Đại học Kinh tế Miền Trung (giả định), 2017 - 2021\n\nKỸ NĂNG\nSQL, Python, Apache Airflow, PostgreSQL, pandas, mô hình hóa dữ liệu, Git\n",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Bạn đã tối ưu truy vấn SQL từ 12 phút xuống 90 giây như thế nào?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "Khi một luồng Airflow chạy lỗi giữa đêm, bạn xử lý và ngăn lỗi lặp lại ra sao?",
+      "competency": "problem_solving"
+    },
+    {
+      "id": "q3",
+      "text": "Bạn chọn bảng sự kiện và bảng chiều cho mảng bán hàng dựa trên tiêu chí nào?",
+      "competency": "domain_knowledge"
+    },
+    {
+      "id": "q4",
+      "text": "Bạn giải thích một con số bất thường trong báo cáo cho người không rành kỹ thuật như thế nào?",
+      "competency": "communication"
+    }
+  ],
+  "key": {
+    "evidenced": [
+      {
+        "skill": "SQL",
+        "aliases": []
+      },
+      {
+        "skill": "Python",
+        "aliases": []
+      },
+      {
+        "skill": "Apache Airflow",
+        "aliases": [
+          "Airflow"
+        ]
+      },
+      {
+        "skill": "data modeling",
+        "aliases": [
+          "mô hình hóa dữ liệu",
+          "star schema",
+          "mô hình dữ liệu"
+        ]
+      },
+      {
+        "skill": "PostgreSQL",
+        "aliases": [
+          "Postgres"
+        ]
+      }
+    ],
+    "gaps": [
+      {
+        "skill": "Apache Spark",
+        "aliases": [
+          "Spark",
+          "PySpark"
+        ]
+      },
+      {
+        "skill": "dbt",
+        "aliases": [
+          "data build tool"
+        ]
+      },
+      {
+        "skill": "BigQuery",
+        "aliases": [
+          "Google Cloud",
+          "GCP"
+        ]
+      }
+    ]
+  }
+}

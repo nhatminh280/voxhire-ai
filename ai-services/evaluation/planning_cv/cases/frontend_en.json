@@ -1,0 +1,83 @@
+{
+  "id": "frontend_en",
+  "lang": "en",
+  "position": "Frontend Engineer (React)",
+  "level": "junior",
+  "jd": "# Frontend Engineer (React) - Northwind Retail Labs (fictional)\n\n## About the role\nYou will join the storefront team and build customer-facing pages used by several hundred thousand shoppers a month.\n\n## What you will do\n- Build and maintain React components in TypeScript.\n- Manage client state with Redux Toolkit and keep the data flow predictable.\n- Server-render marketing and product pages with Next.js for speed and SEO.\n- Fetch data through a GraphQL API.\n- Write component tests with Jest and React Testing Library.\n- Make every page accessible (WCAG 2.1 AA) and responsive.\n\n## Requirements\n- 1-3 years of professional frontend work; solid React and TypeScript.\n- Experience with state management and automated testing.\n- Care for accessibility and performance.\n- Familiarity with Next.js and GraphQL is a plus.\n",
+  "cv": "# Priya Nandakumar\nFrontend Developer - priya.n@example.com - Portland, OR\n\n## Summary\nFrontend developer with two years of experience building dashboards and internal tools for a logistics start-up.\n\n## Experience\n**Brightfield Freight Tech (fictional)** - Frontend Developer, 2023 - present\n- Built a shipment tracking dashboard in React and TypeScript used daily by 150 dispatchers.\n- Moved the dashboard state from scattered component state to Redux Toolkit, which removed a class of stale-data bugs.\n- Wrote 120 Jest tests for the dashboard components; coverage went from 30% to 78%.\n- Styled new screens with Tailwind CSS and cut the average bundle size by 22% through code splitting.\n\n**Hollis Digital Agency (fictional)** - Junior Developer (intern to full-time), 2022 - 2023\n- Delivered four marketing sites in HTML, CSS and vanilla JavaScript.\n\n## Education\nB.A. Information Systems, Cascade State University (fictional), 2022\n\n## Skills\nReact, TypeScript, Redux Toolkit, Jest, Tailwind CSS, Git, Figma handoff\n",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Why did you move the dashboard state to Redux Toolkit, and what would you do differently now?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "How do you decide what to cover with Jest tests and what to leave out?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q3",
+      "text": "Tell me about a bug that was hard to reproduce and how you tracked it down.",
+      "competency": "problem_solving"
+    },
+    {
+      "id": "q4",
+      "text": "How do you handle design feedback you disagree with?",
+      "competency": "communication"
+    }
+  ],
+  "key": {
+    "evidenced": [
+      {
+        "skill": "React",
+        "aliases": []
+      },
+      {
+        "skill": "TypeScript",
+        "aliases": []
+      },
+      {
+        "skill": "Redux Toolkit",
+        "aliases": [
+          "Redux",
+          "state management"
+        ]
+      },
+      {
+        "skill": "Jest",
+        "aliases": [
+          "unit testing",
+          "component tests"
+        ]
+      },
+      {
+        "skill": "Tailwind CSS",
+        "aliases": [
+          "Tailwind"
+        ]
+      }
+    ],
+    "gaps": [
+      {
+        "skill": "Next.js",
+        "aliases": [
+          "NextJS",
+          "server-side rendering",
+          "SSR"
+        ]
+      },
+      {
+        "skill": "GraphQL",
+        "aliases": []
+      },
+      {
+        "skill": "accessibility",
+        "aliases": [
+          "WCAG",
+          "a11y"
+        ]
+      }
+    ]
+  }
+}

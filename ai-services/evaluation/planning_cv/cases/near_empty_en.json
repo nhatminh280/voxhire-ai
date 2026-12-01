@@ -1,0 +1,48 @@
+{
+  "id": "near_empty_en",
+  "lang": "en",
+  "position": "Backend Developer (Python)",
+  "level": "junior",
+  "jd": "# Junior Backend Developer (Python) - Greenfield Apps (fictional)\n\n## About the role\nA small product team is looking for a junior developer to help build and maintain web APIs.\n\n## What you will do\n- Build REST endpoints in Python with Django.\n- Model data and write queries on PostgreSQL.\n- Package services with Docker.\n- Write tests and fix bugs reported by users.\n\n## Requirements\n- Basic Python; willingness to learn Django and PostgreSQL.\n- Some exposure to Docker is welcome.\n- Good communication and curiosity.\n",
+  "cv": "Elena Varga\nelena.varga@example.com\n\nEducation\nBachelor of Information Technology, Lakeside Institute of Technology (fictional), 2024\n",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Which Python projects have you built, even small ones for study?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "How would you design the tables for a simple to-do application in PostgreSQL?",
+      "competency": "domain_knowledge"
+    },
+    {
+      "id": "q3",
+      "text": "Tell me about a problem you got stuck on and how you got unstuck.",
+      "competency": "problem_solving"
+    }
+  ],
+  "key": {
+    "evidenced": [],
+    "gaps": [
+      {
+        "skill": "Python",
+        "aliases": []
+      },
+      {
+        "skill": "Django",
+        "aliases": []
+      },
+      {
+        "skill": "PostgreSQL",
+        "aliases": [
+          "Postgres"
+        ]
+      },
+      {
+        "skill": "Docker",
+        "aliases": []
+      }
+    ]
+  }
+}

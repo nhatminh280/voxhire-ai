@@ -1,0 +1,85 @@
+{
+  "id": "ai_engineer_fixture",
+  "lang": "en",
+  "position": "AI Engineer",
+  "level": "mid",
+  "jd": "# AI Engineer — Job Description (sample, tracked fixture)\n\nShared sample JD for integration tests (`tests/conftest.py`) and the demo\ndatabase seed (`scripts/seed_db.py`). Keep it short but realistic.\n\n## About the role\n\nWe are building an AI-powered product platform and are hiring an AI Engineer\nto design and ship LLM-powered features end to end — from prompt and tool-call\ndesign to evaluation and production monitoring.\n\n## Responsibilities\n\n- Build LLM application features: prompting, tool/function calling, structured\n  outputs, and evaluation harnesses.\n- Design and improve RAG pipelines: chunking, embeddings, retrieval quality,\n  and grounding checks.\n- Ship to production with pragmatic trade-offs on latency, cost, and\n  monitoring.\n- Work closely with backend and product engineers in Python/FastAPI services.\n\n## Requirements\n\n- 3+ years of software engineering; solid Python.\n- Hands-on experience with LLM APIs and at least one production RAG system.\n- Comfortable with containerized deployment (Docker) and basic MLOps.\n- Clear written and spoken communication.\n\n## Nice to have\n\n- Experience with vLLM or other self-hosted model serving.\n- Evaluation frameworks for LLM systems.",
+  "cv": "Nguyen Minh Tuan\ntuan.nguyen@example.com\n+84 912 345 678\nSkills\nPython, FastAPI, LLM APIs, RAG, Docker, PostgreSQL\nExperience\nAI Engineer at TechVision Vietnam (2022 - present)\nBuilt LLM features end to end: prompts, tool calling,\nstructured outputs, and a RAG pipeline over internal docs.\nEducation\nB.Sc. Computer Science, Bach Khoa University",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Tell me how you checked the retrieval quality of the RAG pipeline you built.",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "How do you package and deploy a Python FastAPI service with Docker?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q3",
+      "text": "Describe a time you had to trade latency against cost in a production feature.",
+      "competency": "problem_solving"
+    },
+    {
+      "id": "q4",
+      "text": "How do you explain the limits of an LLM feature to a non-technical product manager?",
+      "competency": "communication"
+    }
+  ],
+  "key": {
+    "evidenced": [
+      {
+        "skill": "Python",
+        "aliases": []
+      },
+      {
+        "skill": "FastAPI",
+        "aliases": []
+      },
+      {
+        "skill": "LLM APIs",
+        "aliases": [
+          "LLM",
+          "tool calling",
+          "structured outputs"
+        ]
+      },
+      {
+        "skill": "RAG",
+        "aliases": [
+          "RAG pipeline",
+          "retrieval-augmented generation"
+        ]
+      },
+      {
+        "skill": "Docker",
+        "aliases": []
+      }
+    ],
+    "gaps": [
+      {
+        "skill": "vLLM",
+        "aliases": [
+          "self-hosted model serving",
+          "model serving"
+        ]
+      },
+      {
+        "skill": "LLM evaluation frameworks",
+        "aliases": [
+          "evaluation frameworks",
+          "evaluation harnesses",
+          "LLM evaluation"
+        ]
+      },
+      {
+        "skill": "MLOps",
+        "aliases": [
+          "monitoring",
+          "production monitoring"
+        ]
+      }
+    ]
+  }
+}
