@@ -481,3 +481,68 @@ def test_table_is_sorted_by_accuracy_all_and_shows_both_accuracies():
     table = runner._table(summarize(rows)).splitlines()
     assert "acc_all" in table[0] and "acc" in table[0] and "err" in table[0]
     assert [line.split()[0] for line in table[1:]] == ["best", "slow-but-ok", "flaky"]
+
+
+def test_show_context_renders_before_and_after_with_a_fake_plan(tmp_path):
+    from app.contracts import (
+        Competency,
+        JdSkill,
+        PlanContract,
+        SkillEvidence,
+        SkillKind,
+    )
+    from evaluation.planning_cv.show_context import main, render_case
+
+    case = {
+        "id": "demo",
+        "position": "Backend Developer",
+        "level": "mid",
+        "jd": "Python, Kafka",
+        "cv": "Hai năm viết dịch vụ Python. Dựng pipeline Kafka 5k msg/s.",
+        "questions": [
+            {"id": "q1", "text": "Bạn dùng Kafka thế nào?", "competency": "technical_depth"},
+            {"id": "q2", "text": "Bạn xử lý lỗi ra sao?", "competency": "problem_solving"},
+        ],
+    }
+    plan = PlanContract(
+        seniority_level="mid",
+        domain="backend",
+        competencies=[
+            Competency(name="technical_depth", weight=40),
+            Competency(name="problem_solving", weight=40),
+            Competency(name="communication", weight=20),
+        ],
+        jd_skills=[JdSkill(name="Kafka", column="technical_depth", kind=SkillKind.verify_cv)],
+        skill_evidence=[SkillEvidence(name="Kafka", years=2, evidence="Dựng pipeline Kafka 5k msg/s")],
+        source="planning-cv",
+    )
+
+    before = render_case(case, None)
+    after = render_case(case, plan)
+
+    assert [r["id"] for r in before] == ["q1", "q2"] == [r["id"] for r in after]
+    assert before[0]["jd"] == "- **Vị trí:** Backend Developer. JD: ."
+    assert before[0]["cv"].startswith("- **CV:** Hai năm viết dịch vụ Python")
+    assert after[0]["jd"] == "- **Vị trí:** Backend Developer. JD: Kafka."
+    assert after[0]["cv"] == "- **CV:** Dựng pipeline Kafka 5k msg/s"
+    assert after[0]["matched"] is True
+    assert after[1]["matched"] is False  # the question names no evidenced skill
+    assert before[0]["matched"] is False
+
+    out = tmp_path / "out.md"
+    seen = []
+
+    def analyze(case_id, request):
+        seen.append(case_id)
+        return plan, 3
+
+    case_dir = tmp_path / "cases"
+    case_dir.mkdir()
+    (case_dir / "demo.json").write_text(json.dumps(case), encoding="utf-8")
+    code = main(["--out", str(out), "--cases-dir", str(case_dir)], analyze=analyze)
+
+    text = out.read_text(encoding="utf-8")
+    assert code == 0 and seen == ["demo"]
+    assert "Dựng pipeline Kafka 5k msg/s" in text and "Hai năm viết dịch vụ Python" in text
+    assert "quotes dropped: 3" in text and "plan attached: yes" in text
+    assert "matched questions: 1/2" in text
