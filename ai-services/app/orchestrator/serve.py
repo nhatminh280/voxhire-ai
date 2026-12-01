@@ -31,7 +31,7 @@ from app.orchestrator.background.grading import GraderLoop, GradingQueue, Memory
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry, Registry
 from app.orchestrator.store.saver import ShardedSaver
-from app.orchestrator.store.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
+from app.orchestrator.store.sessions import V1_VIEW_FIELDS, CvAnalyzer, SessionStore, SessionView, SessionVocabulary
 from app.orchestrator.background.sweeper import log_failure_count
 from app.orchestrator.background.webhook_sender import WebhookConfig, WebhookSender
 
@@ -330,12 +330,21 @@ def _webhook_config(env: Mapping[str, str]) -> WebhookConfig | None:
     return WebhookConfig(url=url, key=key)
 
 
+def _cv_analyzer_for(env: Mapping[str, str], contract: str) -> CvAnalyzer | None:
+    """The CV analyzer the store gets: the live one for a v2 server with ``ORCH_CV_ANALYSIS`` on (the default), else
+    ``None`` (v1, or the flag off). A bad flag value is a ``ValueError`` (``main`` calls this before it opens any
+    connection, so the server refuses to start)."""
+    from app.orchestrator.adapters.live.cv_analysis import make_cv_analyzer
+
+    enabled = cv_analysis_enabled(env)  # validated for every contract, v1 too
+    return make_cv_analyzer() if contract == "v2" and enabled else None
+
+
 def main() -> None:
     """Run the server; settings come from ORCHESTRATOR_* env vars (the DSN is never logged)."""
     import uvicorn
     from dotenv import load_dotenv
 
-    from app.orchestrator.adapters.live.cv_analysis import make_cv_analyzer
     from app.orchestrator.adapters.live.inspector import inspector_for_grading
     from app.orchestrator.adapters.live.session_ports import live_session_ports
 
@@ -346,7 +355,7 @@ def main() -> None:
     host, port, dsn, glue, rules = _server_config(os.environ)
     contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
     jobs = job_settings(os.environ)  # ORCH_LLM_WORKERS / ORCH_REPLY_WAIT_S; a bad value: refuse to start
-    cv_flag = cv_analysis_enabled(os.environ)  # ORCH_CV_ANALYSIS; a bad value: refuse too
+    cv_analyzer = _cv_analyzer_for(os.environ, contract)  # ORCH_CV_ANALYSIS; a bad value: refuse too
     rules = evaluation_waits(os.environ, rules)  # ORCH_EVIDENCE_WAIT_S / ORCH_JUDGE_WAIT_S; a bad value: refuse too
     grading = grader_settings(os.environ)  # GRADER_*; a bad value: refuse too
     retention = retention_days(os.environ)  # ORCH_RETENTION_DAYS; a bad value: refuse too
@@ -383,7 +392,7 @@ def main() -> None:
             sender = WebhookSender(outbox, webhook_config)
     store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox, jobs=jobs,
                          grading=queue, retention_days=retention,
-                         cv_analyzer=make_cv_analyzer() if contract == "v2" and cv_flag else None)
+                         cv_analyzer=cv_analyzer)
     # v2 only (v1 grades inside the step): the Inspector is made per job, so each grading has its own budget
     grader = (GraderLoop(queue, store, inspector_for_grading(lambda: store.ports_factory()), grading)
               if contract == "v2" else None)

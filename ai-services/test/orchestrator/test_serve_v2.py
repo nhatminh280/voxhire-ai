@@ -14,7 +14,7 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.api.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
 from app.orchestrator.store.graph import Session
-from app.orchestrator.serve import FAILED_AFTER_APPLY, _contract_config, _webhook_config, build_app
+from app.orchestrator.serve import FAILED_AFTER_APPLY, _contract_config, _cv_analyzer_for, _webhook_config, build_app
 from app.orchestrator.store.sessions import SessionStore
 from app.orchestrator.background.webhook_sender import DeliveryResult, WebhookConfig
 from test.orchestrator.factories import V2_T0, FakeClock, make_spec
@@ -384,6 +384,36 @@ def test_shutdown_still_closes_the_cv_analyses_when_the_job_runner_close_raises(
         with TestClient(build_app(store, contract="v2", keys=KEYS, sweep=False)):
             pass
     assert closed == ["cv"]
+
+
+@pytest.fixture
+def live_analyzer(monkeypatch):
+    """``make_cv_analyzer`` replaced by one that returns a marker: no LLM client is built, nothing goes out."""
+    from app.orchestrator.adapters.live import cv_analysis
+
+    marker = object()
+    monkeypatch.setattr(cv_analysis, "make_cv_analyzer", lambda: marker)
+    return marker
+
+
+@pytest.mark.parametrize("env", [{}, {"ORCH_CV_ANALYSIS": ""}, {"ORCH_CV_ANALYSIS": "1"}, {"ORCH_CV_ANALYSIS": "On"}])
+def test_v2_server_wires_the_cv_analyzer_when_the_flag_is_on(env, live_analyzer):
+    assert _cv_analyzer_for(env, "v2") is live_analyzer
+
+
+@pytest.mark.parametrize("value", ["0", "false", "OFF"])
+def test_cv_analysis_flag_off_wires_none(value, live_analyzer):
+    assert _cv_analyzer_for({"ORCH_CV_ANALYSIS": value}, "v2") is None
+
+
+def test_v1_server_never_wires_a_cv_analyzer(live_analyzer):
+    assert _cv_analyzer_for({}, "v1") is None
+
+
+@pytest.mark.parametrize("contract", ["v1", "v2"])
+def test_bad_cv_analysis_flag_refuses_to_start_and_names_the_variable(contract, live_analyzer):
+    with pytest.raises(ValueError, match="ORCH_CV_ANALYSIS"):
+        _cv_analyzer_for({"ORCH_CV_ANALYSIS": "maybe"}, contract)
 
 
 def test_worker_get_over_http_is_a_keepalive_and_backend_get_is_not():
