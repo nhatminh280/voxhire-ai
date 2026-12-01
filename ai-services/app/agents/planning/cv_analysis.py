@@ -99,18 +99,39 @@ def analysis_messages(request: InterviewRequest) -> list[dict[str, str]]:
 
 _MARKDOWN = re.compile(r"[*_`#>]")
 _SPACES = re.compile(r"\s+")
+_ELLIPSIS = re.compile(r"\.\.\.|\u2026")
 
 
 def _normalize(text: str) -> str:
-    """NFC, casefold, markdown marks removed, runs of whitespace merged."""
-    text = unicodedata.normalize("NFC", text).casefold()
-    return _SPACES.sub(" ", _MARKDOWN.sub("", text)).strip()
+    """NFC, casefold, markdown marks removed, punctuation turned into spaces,
+    runs of whitespace merged."""
+    text = _MARKDOWN.sub("", unicodedata.normalize("NFC", text).casefold())
+    text = "".join(
+        " " if unicodedata.category(ch).startswith("P") else ch for ch in text
+    )
+    return _SPACES.sub(" ", text).strip()
 
 
 def quote_in_cv(quote: str, cv: str) -> bool:
-    """True when ``quote`` appears in ``cv`` after normalization (empty: False)."""
-    q = _normalize(quote)
-    return bool(q) and q in _normalize(cv)
+    """True when every part of ``quote`` appears in ``cv``, in order.
+
+    Both sides are normalized first (NFC, casefold, markdown marks, all Unicode
+    punctuation, whitespace), so an added heading colon or comma does not matter.
+    The quote is split on ``...`` and ``\u2026``; each part that is not empty after
+    normalization must be found after the end of the previous part. A quote with
+    no non-empty part (including the empty quote) is False.
+    """
+    parts = [p for p in map(_normalize, _ELLIPSIS.split(quote)) if p]
+    if not parts:
+        return False
+    haystack = _normalize(cv)
+    pos = 0
+    for part in parts:
+        found = haystack.find(part, pos)
+        if found < 0:
+            return False
+        pos = found + len(part)
+    return True
 
 
 def _skill_names(g: CvGrounding, kept: list[CvEvidence]) -> list[str]:

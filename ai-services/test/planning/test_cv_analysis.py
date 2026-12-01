@@ -60,6 +60,51 @@ def test_quote_in_cv_ignores_case_spacing_markdown_and_unicode_form():
     assert not quote_in_cv("", _CV)
 
 
+def test_quote_with_added_heading_colon_is_kept():
+    cv = "Skills\nPython, FastAPI, LLM APIs, RAG, Docker, PostgreSQL"
+    assert quote_in_cv("Skills: Python, FastAPI", cv)
+    assert quote_in_cv("Skills: Python, FastAPI, LLM APIs, RAG, Docker, PostgreSQL", cv)
+
+
+@pytest.mark.parametrize("dots", ["...", "\u2026"])
+def test_quote_joined_with_ellipsis_is_kept_when_every_part_is_in_the_cv(dots):
+    cv_en = (
+        "Moved the dashboard state from scattered component state to Redux Toolkit, "
+        "which removed prop drilling."
+    )
+    assert quote_in_cv(f"Moved the dashboard state{dots} to Redux Toolkit", cv_en)
+    assert quote_in_cv(f"Moved the dashboard state {dots} to Redux Toolkit", cv_en)
+    cv_vi = (
+        "Kinh nghiệm\n- Xây pipeline xử lý sự kiện thời gian thực cho 2 triệu user,\n"
+        "dùng Kafka và Redis. Tối ưu độ trễ xuống 80ms. "
+        "Dữ liệu được đẩy qua một hàng đợi tin nhắn phân tán để mở rộng."
+    )
+    quote_vi = (
+        f"Xây pipeline xử lý sự kiện thời gian thực{dots} "
+        "qua một hàng đợi tin nhắn phân tán"
+    )
+    assert quote_in_cv(quote_vi, cv_vi)
+
+
+def test_ellipsis_parts_out_of_order_or_invented_are_dropped():
+    cv = (
+        "Moved the dashboard state from scattered component state to Redux Toolkit, "
+        "which removed prop drilling."
+    )
+    assert quote_in_cv("Moved the dashboard state... to Redux Toolkit", cv)
+    assert not quote_in_cv("to Redux Toolkit... Moved the dashboard state", cv)
+    assert not quote_in_cv("Moved the dashboard state... to Zustand", cv)
+    assert not quote_in_cv("...", cv)
+    assert not quote_in_cv("\u2026", cv)
+    assert not quote_in_cv(" ... \u2026 ", cv)
+
+
+def test_punctuation_only_difference_still_needs_the_same_words():
+    cv = "Backend work with Python Docker and Postgres"
+    assert quote_in_cv("Python, Docker", cv)
+    assert not quote_in_cv("Python, Kubernetes", cv)
+
+
 def test_invented_quotes_are_dropped_and_counted():
     g = _grounding(
         required_skills=["Python", "Kafka"],
