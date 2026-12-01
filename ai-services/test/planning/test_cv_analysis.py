@@ -130,6 +130,21 @@ def test_empty_evidence_is_dropped():
     assert dropped == 1
 
 
+def test_blank_named_evidence_is_dropped_but_not_counted():
+    g = _grounding(
+        required_skills=["Python"],
+        skills_evidence=[
+            CvEvidence(name="", evidence="Viết Python 3 năm"),
+            CvEvidence(name="  ", evidence="Viết Python 3 năm"),
+            CvEvidence(name="Python", evidence="Viết Python 3 năm"),
+            CvEvidence(name="Kafka", evidence="Led a team of 40 Kafka engineers"),
+        ],
+    )
+    plan, dropped = plan_from_grounding(g, _req())
+    assert [e.name for e in plan.skill_evidence] == ["Python"]
+    assert dropped == 1  # only the invented quote
+
+
 def test_evidence_is_cut_and_nonpositive_years_become_none():
     cv = "Python " + "x" * 300
     g = _grounding(

@@ -154,8 +154,9 @@ def plan_from_grounding(
     g: CvGrounding, request: InterviewRequest
 ) -> tuple[PlanContract | None, int]:
     """Turn a grounding into a plan; also return how many quotes were dropped."""
-    kept = [e for e in g.skills_evidence if quote_in_cv(e.evidence, request.cv)]
-    dropped = len(g.skills_evidence) - len(kept)
+    named = [e for e in g.skills_evidence if e.name.strip()]  # a blank name is not a skill; not a lost quote
+    kept = [e for e in named if quote_in_cv(e.evidence, request.cv)]
+    dropped = len(named) - len(kept)
     names = _skill_names(g, kept)
     if not names:
         return None, dropped

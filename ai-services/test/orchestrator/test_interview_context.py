@@ -429,8 +429,38 @@ def test_no_match_shows_the_evidence_summary_capped():
 
 def test_without_plan_the_line_is_the_first_300_cv_chars():
     cv = "SV  năm 3\n" + "abc " * 200
-    line = _cv_line(_cv_ctx(_v2_question("Kể về lần bạn tối ưu Kafka"), None, cv=cv))
+    ctx = _cv_ctx(_v2_question("Kể về lần bạn tối ưu Kafka"), None, cv=cv).model_copy(update={"plan": None})
+    assert ctx.plan is None
+    line = _cv_line(ctx)
     assert line == " ".join(cv.split())[:300] and len(line) == 300
+
+
+def test_plan_without_evidence_shows_the_first_300_cv_chars():
+    cv = "SV  năm 3\n" + "abc " * 200
+    ctx = _cv_ctx(_v2_question("Kể về lần bạn tối ưu Kafka"), None, cv=cv)
+    assert ctx.plan is not None and ctx.plan.skill_evidence == []
+    assert _cv_line(ctx) == " ".join(cv.split())[:300]
+
+
+def test_blank_skill_names_never_match_or_show():
+    ev = [SkillEvidence(name="", evidence="ev-empty"), SkillEvidence(name="  ", evidence="ev-space"),
+          SkillEvidence(name="Python", evidence="ev-py")]
+    assert _cv_line(_cv_ctx(_v2_question("Bạn làm gì?"), ev)) == "Python: ev-py"  # no match: summary, no blanks
+    assert _cv_line(_cv_ctx(_v2_question("Bạn dùng Python ra sao?"), ev)) == "ev-py"
+    only_blank = [SkillEvidence(name=" ", evidence="ev-space")]
+    cv = "SV năm 3 đồ án nhóm Flask"
+    assert _cv_line(_cv_ctx(_v2_question("Bạn làm gì?"), only_blank, cv=cv)) == cv  # nothing usable: the CV text
+
+
+def test_skill_names_match_across_unicode_forms():
+    import unicodedata
+
+    ev = [SkillEvidence(name="Go", evidence="ev-go")]
+    nfd = unicodedata.normalize("NFD", "Bạn gõ phím thế nào?")  # "gõ" is not the skill Go
+    assert _cv_line(_cv_ctx(_v2_question(nfd), ev)) == "Go: ev-go"
+    assert _cv_line(_cv_ctx(_v2_question(unicodedata.normalize("NFD", "Bạn viết Go thế nào?")), ev)) == "ev-go"
+    vi = [SkillEvidence(name=unicodedata.normalize("NFD", "Cơ sở dữ liệu"), evidence="ev-db")]
+    assert _cv_line(_cv_ctx(_v2_question("Bạn thiết kế cơ sở dữ liệu thế nào?"), vi)) == "ev-db"
 
 
 def test_jd_line_lists_plan_skills():

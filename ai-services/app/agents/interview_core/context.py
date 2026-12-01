@@ -8,6 +8,7 @@ Pure: no I/O, no clock ("now" is ``ctx.turn_requested_at``), the context is neve
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewState, QaQuestion, QuestionLog, SessionPhase, TranscriptTurn
 from app.agents.interview_core.detect import detect
@@ -93,12 +94,15 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
 def _names(text: str, name: str) -> bool:
     """``name`` appears in ``text`` as a whole word: no letter or digit right before or after (so "Java" is not in
     "JavaScript", while "C++", ".NET", "CI/CD" and "Node.js" still match; ``\\b`` fails on a name edged by a symbol)."""
+    text, name = unicodedata.normalize("NFC", text), unicodedata.normalize("NFC", name.strip())
+    if not name:  # a blank name would match every question
+        return False
     return re.search(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", text, re.IGNORECASE) is not None
 
 
 def _cv(ctx: InterviewContext, question: QaQuestion | None) -> str:
     """The CV line: evidence of the skill the current question names, else of its competency, else a summary."""
-    evidence = ctx.plan.skill_evidence if ctx.plan else []
+    evidence = [e for e in ctx.plan.skill_evidence if e.name.strip()] if ctx.plan else []
     if question and evidence:
         named = [e.evidence for e in evidence if _names(question.text, e.name)]
         if named:
