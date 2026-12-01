@@ -95,4 +95,6 @@ nhóm model tốt khỏi nhóm kém, không đủ để phân định hai model 
    vấn.
 3. Gemma rẻ hơn khoảng 50 lần, đã được dùng cho agent phỏng vấn, và không cần bật chế độ suy nghĩ.
 
-Người dùng chốt.
+**Người dùng chốt gemma-4-31b-it (02/12).** Cấu hình `[agents.cv_analysis]` trong `configs/llm.toml`: tắt suy nghĩ,
+`max_tokens = 1200`, `timeout_s = 12` (p90 6.2 s cộng 5 s). Sonnet 5.5 (suy nghĩ low) là phương án dự phòng nếu sau này
+cần chính xác hơn.
