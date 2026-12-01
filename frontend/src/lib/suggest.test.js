@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appendSuggested, existingTexts } from './suggest.js'
+import { appendSuggested, applySuggestion, existingTexts } from './suggest.js'
 
 const OLD = [
   { id: 'q1', text: 'Tell me about yourself', tag: 'behavioral', must_ask: true },
@@ -49,4 +49,30 @@ test('empty reply changes nothing', () => {
   assert.deepEqual(appendSuggested(OLD, []), OLD)
   assert.deepEqual(appendSuggested(OLD, undefined), OLD)
   assert.deepEqual(appendSuggested([], []), [])
+})
+
+test('applySuggestion: edits made during the wait are kept, new questions go after them', () => {
+  const now = { name: 'x', screening: { followups_max: 5, questions: [{ id: 'q1', text: 'edited while waiting' }, { id: 'q9', text: 'typed meanwhile' }] } }
+  const { structure, openIndex } = applySuggestion(now, NEW)
+  assert.equal(structure.screening.followups_max, 5)
+  assert.equal(structure.name, 'x')
+  assert.deepEqual(structure.screening.questions.slice(0, 2), now.screening.questions)
+  assert.equal(structure.screening.questions.length, 4)
+  assert.equal(openIndex, 2)
+  assert.equal(now.screening.questions.length, 2)
+})
+
+test('applySuggestion: deleting a question during the wait moves the open index', () => {
+  const now = { screening: { questions: [{ id: 'q2', text: 'only one left' }] } }
+  assert.equal(applySuggestion(now, NEW).openIndex, 1)
+})
+
+test('applySuggestion: no screening yet, and empty reply', () => {
+  const r = applySuggestion({ name: 'x' }, NEW)
+  assert.equal(r.structure.screening.questions.length, 2)
+  assert.equal(r.openIndex, 0)
+  const same = { screening: { questions: OLD } }
+  const e = applySuggestion(same, [])
+  assert.equal(e.structure, same)
+  assert.equal(e.openIndex, null)
 })

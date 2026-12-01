@@ -1,9 +1,9 @@
 // Per-phase content editors: OA picker (SOW-03 §8), screening designer (SOW-05 §2), interview note (SOW-06).
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../../lib/api.js'
-import { appendSuggested, existingTexts } from '../../lib/suggest.js'
+import { applySuggestion, existingTexts } from '../../lib/suggest.js'
 import { LANG_LABEL } from '../../lib/format.js'
 import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch, useToast } from '../../components/ui.jsx'
 
@@ -114,21 +114,32 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
   const [open, setOpen] = useState(null)
   const [suggesting, setSuggesting] = useState(false)
   const toast = useToast()
+  // The reply can take ~40 s: read the CURRENT props when it lands, not the ones captured at click time.
+  const latest = useRef({})
+  latest.current = { structure, onChange, disabled, sid }
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => { hr.get('/bank/sets').then(setSets).catch(() => {}) }, [])
   const set = (patch) => onChange({ ...structure, screening: { ...sc, ...patch } })
   const setQ = (i, patch) => set({ questions: sc.questions.map((q, j) => (j === i ? { ...q, ...patch } : q)) })
   const move = (i, d) => { const qs = [...sc.questions]; const [x] = qs.splice(i, 1); qs.splice(i + d, 0, x); set({ questions: qs }) }
   // "AI suggest": the server sees every question in the editor (saved or not) so it does not repeat them.
   const suggest = async () => {
+    const askedFor = sid
     setSuggesting(true)
     try {
-      const r = await hr.post(`/sessions/${sid}/suggest-questions`, { existing: existingTexts(sc.questions) })
+      const r = await hr.post(`/sessions/${askedFor}/suggest-questions`, { existing: existingTexts(sc.questions) })
+      const now = latest.current
+      if (!alive.current || now.sid !== askedFor) return  // panel closed or another phase opened meanwhile
       const added = r?.questions || []
-      if (added.length) { set({ questions: appendSuggested(sc.questions, added) }); setOpen(sc.questions.length) }
-      else toast('AI had no new questions to suggest', true)
+      if (!added.length) { toast('AI had no new questions to suggest', true); return }
+      if (now.disabled) { toast('The questions are locked now, so the AI suggestions were not added'); return }
+      const { structure: next, openIndex } = applySuggestion(now.structure, added)
+      now.onChange(next)
+      setOpen(openIndex)
     } catch (e) {
-      toast(e?.status === 409 || e?.status === 422 ? errText(e) : 'AI could not suggest questions — please write them by hand.', true)
-    } finally { setSuggesting(false) }
+      if (alive.current) toast(e?.status === 409 || e?.status === 422 ? errText(e) : 'AI could not suggest questions — please write them by hand.', true)
+    } finally { if (alive.current) setSuggesting(false) }
   }
   const total = sc.questions.reduce((n, q) => n + (+q.est_minutes || 0), 0)
   return (

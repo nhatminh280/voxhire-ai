@@ -18,3 +18,15 @@ export function appendSuggested(questions, suggested, idFactory = () => `q${Date
   }
   return list
 }
+
+// Merge a reply into the structure as it is NOW (the reply can take ~40 s; HR may have edited meanwhile).
+// Returns the new structure and the index of the first added question, or null when nothing was added.
+export function applySuggestion(latestStructure, suggested, idFactory) {
+  const sc = latestStructure?.screening || { questions: [], followups_max: 3 }
+  const old = sc.questions || []
+  if (!suggested?.length) return { structure: latestStructure, openIndex: null }
+  return {
+    structure: { ...latestStructure, screening: { ...sc, questions: appendSuggested(old, suggested, idFactory) } },
+    openIndex: old.length,
+  }
+}
