@@ -273,20 +273,23 @@ SUGGEST_MAX_QUESTIONS = 5    # 3 technical + 2 behavioral; the AI never sends mo
 SUGGEST_LIMITS = {"position": 200, "jd": 100000, "cv": 100000, "session_id": 100, "existing": 40, "existing_text": 1000}
 
 
-def _suggest_payload(s: PhaseSession) -> dict:
-    """The AI route's body, cut to its limits (a longer value would make it answer 422). `level` is omitted: the backend
-    has no seniority for a case or a session."""
+def _suggest_payload(s: PhaseSession, existing: list[str] | None = None) -> dict:
+    """The AI route's body, cut to its limits (a longer value would make it answer 422). `existing` is the editor's current
+    list when it sent one (also when empty), else the saved questions. `level` is omitted: the backend has no seniority
+    for a case or a session."""
     case, lim = s.case, SUGGEST_LIMITS
-    existing = []
-    for q in ((s.structure or {}).get("screening") or {}).get("questions") or []:
-        text = q.get("text") if isinstance(q, dict) else None
+    if existing is None:
+        existing = [q.get("text") for q in ((s.structure or {}).get("screening") or {}).get("questions") or []
+                    if isinstance(q, dict)]
+    texts = []
+    for text in existing:
         if isinstance(text, str) and text.strip():
-            existing.append(text.strip()[:lim["existing_text"]])
-            if len(existing) == lim["existing"]:
+            texts.append(text.strip()[:lim["existing_text"]])
+            if len(texts) == lim["existing"]:
                 break
     return {"session_id": s.id[:lim["session_id"]], "position": (case.position or "")[:lim["position"]],
             "jd": (case.jd_text or "")[:lim["jd"]], "cv": (case.cv_text or "")[:lim["cv"]],
-            "language": "en" if case.language == "en" else "vi", "existing": existing}
+            "language": "en" if case.language == "en" else "vi", "existing": texts}
 
 
 def _suggested(data: dict | None) -> list[dict]:
@@ -312,17 +315,22 @@ def _suggested(data: dict | None) -> list[dict]:
     return out
 
 
+class SuggestIn(BaseModel):
+    existing: list[str] | None = None  # the editor's current question texts (saved or not); none: the saved questions
+
+
 @router.post("/sessions/{sid}/suggest-questions")
-def suggest_questions(sid: str, db=Depends(get_db)):
+def suggest_questions(sid: str, body: SuggestIn | None = None, db=Depends(get_db)):
     """The "AI suggest" button of the Phase 2 editor: up to 3 technical + 2 behavioral questions from the case's JD / CV.
-    Same lock rule as `put_structure`. Nothing is written: the editor appends the questions and HR saves them."""
+    Same lock rule as `put_structure`. Optional body `{existing: [text]}`: the editor's current list, which may hold
+    unsaved questions (default: the saved ones). Nothing is written: the editor appends the questions and HR saves them."""
     s = get_session(db, sid)
     if s.type != "screening":
         raise HTTPException(422, "not_screening")
     sv.ensure_case_open(s.case)
     if s.status not in ("draft", "canceled") and sv.phase_state(db, s) != "expired":
         raise HTTPException(409, "content_locked")
-    payload = _suggest_payload(s)
+    payload = _suggest_payload(s, body.existing if body else None)
     db.rollback()  # a read only: hand the connection back before the wait (up to 40 s)
     data, _ = evaluator._bridge("/suggest-questions", payload, SUGGEST_BRIDGE_TIMEOUT)
     questions = _suggested(data)
