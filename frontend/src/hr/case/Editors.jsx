@@ -2,9 +2,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { hr } from '../../lib/api.js'
+import { errText, hr } from '../../lib/api.js'
+import { appendSuggested, existingTexts } from '../../lib/suggest.js'
 import { LANG_LABEL } from '../../lib/format.js'
-import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch } from '../../components/ui.jsx'
+import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch, useToast } from '../../components/ui.jsx'
 
 const ALL_LANGS = ['python', 'javascript', 'java', 'cpp']
 
@@ -107,14 +108,28 @@ export function ProctoringField({ structure, onChange, disabled }) {
 
 const blankQ = () => ({ id: `q${Date.now().toString(36)}`, text: '', tag: 'qa', expected: '', must_ask: true, followup: 'auto', est_minutes: 3 })
 
-export function ScreeningEditor({ structure, onChange, disabled, mode, language, proctoring = false }) {
+export function ScreeningEditor({ structure, onChange, disabled, mode, language, proctoring = false, sid }) {
   const sc = structure.screening || { questions: [], followups_max: 3 }
   const [sets, setSets] = useState([])
   const [open, setOpen] = useState(null)
+  const [suggesting, setSuggesting] = useState(false)
+  const toast = useToast()
   useEffect(() => { hr.get('/bank/sets').then(setSets).catch(() => {}) }, [])
   const set = (patch) => onChange({ ...structure, screening: { ...sc, ...patch } })
   const setQ = (i, patch) => set({ questions: sc.questions.map((q, j) => (j === i ? { ...q, ...patch } : q)) })
   const move = (i, d) => { const qs = [...sc.questions]; const [x] = qs.splice(i, 1); qs.splice(i + d, 0, x); set({ questions: qs }) }
+  // "AI suggest": the server sees every question in the editor (saved or not) so it does not repeat them.
+  const suggest = async () => {
+    setSuggesting(true)
+    try {
+      const r = await hr.post(`/sessions/${sid}/suggest-questions`, { existing: existingTexts(sc.questions) })
+      const added = r?.questions || []
+      if (added.length) { set({ questions: appendSuggested(sc.questions, added) }); setOpen(sc.questions.length) }
+      else toast('AI had no new questions to suggest', true)
+    } catch (e) {
+      toast(e?.status === 409 || e?.status === 422 ? errText(e) : 'AI could not suggest questions — please write them by hand.', true)
+    } finally { setSuggesting(false) }
+  }
   const total = sc.questions.reduce((n, q) => n + (+q.est_minutes || 0), 0)
   return (
     <div className="col gap-16">
@@ -131,6 +146,7 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
           <option value="">Load a bank set…</option>
           {sets.filter((s) => s.language === language).concat(sets.filter((s) => s.language !== language)).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.language})</option>)}
         </select>
+        <Button size="sm" disabled={disabled || suggesting || !sid} onClick={suggest}>{suggesting ? 'Suggesting…' : 'AI suggest'}</Button>
         <Button size="sm" disabled={disabled} onClick={() => { set({ questions: [...sc.questions, blankQ()] }); setOpen(sc.questions.length) }}>+ Add</Button>
       </div>
       <div className="col gap-8">
