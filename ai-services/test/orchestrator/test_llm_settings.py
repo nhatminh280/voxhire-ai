@@ -69,7 +69,7 @@ def test_shipped_config_is_valid():
     s = load_settings(REPO_ROOT / "configs" / "llm.toml")
     assert set(s.agents) == {
         "planning", "assignment", "interview", "inspector",
-        "coding_assistant", "interview_fallback", "guard",
+        "coding_assistant", "interview_fallback", "guard", "cv_analysis",
     }
     assert s.budget_usd == 5.0
     assert s.for_agent("interview").timeout_s == 10

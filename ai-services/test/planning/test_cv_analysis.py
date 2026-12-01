@@ -1,0 +1,241 @@
+"""analyze_cv: CV + JD -> PlanContract, with every CV quote verified against the CV."""
+
+import logging
+import unicodedata
+
+import pytest
+
+from app.agents.planning import cv_analysis as cva
+from app.agents.planning.cv_analysis import (
+    MAX_INPUT_CHARS,
+    MAX_SKILLS,
+    CvEvidence,
+    CvGrounding,
+    analysis_messages,
+    analyze_cv,
+    plan_from_grounding,
+    quote_in_cv,
+)
+from app.contracts import InterviewRequest, ScoreColumn, SeniorityLevel, SkillKind
+from app.llm.errors import LlmTimeout
+from app.llm.settings import load_settings
+
+_CV = "Xây dựng **hệ thống** Kafka\n  cho 2 triệu user. Viết Python 3 năm."
+
+
+def _req(cv: str = _CV, jd: str = "Backend engineer: Python, Kafka, Docker") -> InterviewRequest:
+    return InterviewRequest(
+        position="Backend Engineer",
+        jd=jd,
+        cv=cv,
+        level=SeniorityLevel.mid,
+        scheduled_at=0,
+    )
+
+
+class _FakeClient:
+    """Stands in for LlmClient: returns a canned grounding and records the calls."""
+
+    def __init__(self, result=None, error: Exception | None = None):
+        self.result = result
+        self.error = error
+        self.calls: list[list[dict[str, str]]] = []
+
+    def call(self, agent, messages, result_type, *, interview_id=None):
+        self.calls.append(messages)
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def _grounding(**kw) -> CvGrounding:
+    return CvGrounding(**kw)
+
+
+def test_quote_in_cv_ignores_case_spacing_markdown_and_unicode_form():
+    quote = "xây dựng hệ thống kafka cho 2 triệu user"
+    assert quote_in_cv(quote, _CV)
+    assert quote_in_cv(unicodedata.normalize("NFD", quote), _CV)
+    assert not quote_in_cv("dùng Kafka 5 năm", _CV)
+    assert not quote_in_cv("", _CV)
+
+
+def test_invented_quotes_are_dropped_and_counted():
+    g = _grounding(
+        required_skills=["Python", "Kafka"],
+        skills_evidence=[
+            CvEvidence(name="Kafka", years=2, evidence="hệ thống Kafka cho 2 triệu user"),
+            CvEvidence(name="Python", years=9, evidence="Led a team of 40 Python engineers"),
+        ],
+    )
+    plan, dropped = plan_from_grounding(g, _req())
+    assert plan is not None
+    assert len(plan.skill_evidence) == 1
+    assert plan.skill_evidence[0].name == "Kafka"
+    assert dropped == 1
+
+
+def test_empty_evidence_is_dropped():
+    g = _grounding(
+        required_skills=["Python"],
+        skills_evidence=[CvEvidence(name="Python", evidence="")],
+    )
+    plan, dropped = plan_from_grounding(g, _req())
+    assert plan.skill_evidence == []
+    assert dropped == 1
+
+
+def test_evidence_is_cut_and_nonpositive_years_become_none():
+    cv = "Python " + "x" * 300
+    g = _grounding(
+        required_skills=["Python"],
+        skills_evidence=[CvEvidence(name="Python", years=0, evidence=cv)],
+    )
+    plan, _ = plan_from_grounding(g, _req(cv=cv))
+    assert len(plan.skill_evidence[0].evidence) == 160
+    assert plan.skill_evidence[0].years is None
+
+
+def test_skill_kinds_from_evidence_and_gaps():
+    g = _grounding(
+        required_skills=["Python", "Kafka", "Docker"],
+        skills_evidence=[CvEvidence(name="python", years=3, evidence="Viết Python 3 năm")],
+        skill_gaps=["Kafka"],
+    )
+    plan, dropped = plan_from_grounding(g, _req())
+    assert dropped == 0
+    assert [s.kind for s in plan.jd_skills] == [
+        SkillKind.verify_cv,
+        SkillKind.jd_gap,
+        SkillKind.core,
+    ]
+    assert all(s.column == ScoreColumn.technical_depth for s in plan.jd_skills)
+
+
+def test_skills_deduped_cut_and_capped():
+    names = ["Python", "python", "A" * 60] + [f"Skill{i}" for i in range(12)]
+    assert len(names) == 15
+    plan, _ = plan_from_grounding(_grounding(required_skills=names), _req())
+    out = [s.name for s in plan.jd_skills]
+    assert len(out) == MAX_SKILLS == 12
+    assert len({n.casefold() for n in out}) == 12
+    assert max(len(n) for n in out) == 48
+
+
+def test_empty_skill_names_are_skipped():
+    plan, _ = plan_from_grounding(_grounding(required_skills=["", "  ", "Go"]), _req())
+    assert [s.name for s in plan.jd_skills] == ["Go"]
+
+
+def test_no_required_skills_falls_back_to_evidence_names():
+    g = _grounding(
+        skills_evidence=[CvEvidence(name="Kafka", years=2, evidence="hệ thống Kafka cho 2 triệu user")],
+    )
+    plan, _ = plan_from_grounding(g, _req())
+    assert [(s.name, s.kind) for s in plan.jd_skills] == [("Kafka", SkillKind.verify_cv)]
+
+
+def test_no_skill_at_all_returns_none():
+    plan, dropped = plan_from_grounding(_grounding(), _req())
+    assert plan is None
+    assert dropped == 0
+    plan, dropped = plan_from_grounding(
+        _grounding(skills_evidence=[CvEvidence(name="X", evidence="invented text")]), _req()
+    )
+    assert plan is None
+    assert dropped == 1
+
+
+def test_plan_keeps_backend_level_and_fixed_competencies():
+    plan, _ = plan_from_grounding(
+        _grounding(required_skills=["Python"], seniority_reason="r" * 300, domain="backend"),
+        _req(),
+    )
+    assert plan.seniority_level == SeniorityLevel.mid
+    assert len(plan.seniority_reason) == 160
+    assert plan.domain == "backend"
+    assert [(c.name, c.weight) for c in plan.competencies] == [
+        (ScoreColumn.technical_depth, 35),
+        (ScoreColumn.problem_solving, 25),
+        (ScoreColumn.domain_knowledge, 20),
+        (ScoreColumn.communication, 20),
+    ]
+    assert plan.source == "planning-cv"
+
+
+def test_long_cv_and_jd_are_cut_before_sending():
+    cv = "A" * 50000
+    jd = "J" * 30000
+    client = _FakeClient(_grounding(required_skills=["Python"]))
+    analyze_cv(_req(cv=cv, jd=jd), client, interview_id="i1")
+    user = client.calls[0][1]["content"]
+    cv_part = user.split("=== CANDIDATE CV ===\n", 1)[1]
+    jd_part = user.split("=== JOB DESCRIPTION ===\n", 1)[1].split("\n\n=== CANDIDATE CV", 1)[0]
+    assert len(cv_part) <= MAX_INPUT_CHARS
+    assert len(jd_part) <= MAX_INPUT_CHARS
+
+
+def test_messages_have_system_then_user_in_the_documented_layout():
+    msgs = analysis_messages(_req())
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert msgs[0]["content"] == cva.CV_ANALYSIS_SYS
+    assert msgs[1]["content"].startswith("POSITION: Backend Engineer\n\n=== JOB DESCRIPTION ===\n")
+    assert "\n\n=== CANDIDATE CV ===\n" in msgs[1]["content"]
+
+
+def test_empty_cv_returns_none_without_calling_the_model():
+    client = _FakeClient(_grounding(required_skills=["Python"]))
+    assert analyze_cv(_req(cv="   \n"), client, interview_id="i1") is None
+    assert client.calls == []
+
+
+def test_analyze_cv_happy_path_and_log(caplog):
+    client = _FakeClient(
+        _grounding(
+            required_skills=["Python", "Kafka"],
+            skills_evidence=[
+                CvEvidence(name="Kafka", evidence="hệ thống Kafka cho 2 triệu user"),
+                CvEvidence(name="Go", evidence="made up"),
+            ],
+        )
+    )
+    with caplog.at_level(logging.INFO, logger=cva.__name__):
+        plan = analyze_cv(_req(), client, interview_id="iv-7")
+    assert plan is not None and plan.source == "planning-cv"
+    line = next(r.getMessage() for r in caplog.records if "cv_analysis:" in r.getMessage())
+    assert "interview=iv-7" in line and "outcome=ok" in line
+    assert "skills=2" in line and "evidence=1" in line and "dropped=1" in line
+
+
+@pytest.mark.parametrize("error", [RuntimeError("boom"), LlmTimeout("slow")])
+def test_any_client_error_returns_none(error, caplog):
+    with caplog.at_level(logging.INFO, logger=cva.__name__):
+        assert analyze_cv(_req(), _FakeClient(error=error), interview_id="i1") is None
+    assert f"outcome=failed:{type(error).__name__}" in caplog.text
+
+
+def test_no_skills_outcome_is_logged(caplog):
+    with caplog.at_level(logging.INFO, logger=cva.__name__):
+        assert analyze_cv(_req(), _FakeClient(_grounding()), interview_id="i1") is None
+    assert "outcome=no_skills" in caplog.text
+
+
+def test_log_line_has_no_cv_text(caplog):
+    cv = "SECRET-CV-LINE built Kafka pipelines"
+    client = _FakeClient(
+        _grounding(
+            required_skills=["Kafka"],
+            skills_evidence=[CvEvidence(name="Kafka", evidence="SECRET-CV-LINE built Kafka")],
+        )
+    )
+    with caplog.at_level(logging.DEBUG):
+        analyze_cv(_req(cv=cv), client, interview_id="i1")
+        analyze_cv(_req(cv=cv), _FakeClient(error=RuntimeError("SECRET-CV-LINE")), interview_id="i2")
+    assert "SECRET-CV-LINE" not in caplog.text
+
+
+def test_llm_toml_has_cv_analysis_agent():
+    settings = load_settings()
+    agent = settings.for_agent("cv_analysis")
+    assert agent.temperature == 0
+    assert agent.model in settings.prices

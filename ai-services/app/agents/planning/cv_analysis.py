@@ -1,0 +1,212 @@
+"""Planning's CV analysis: read the CV against the JD, return a ``PlanContract``.
+
+One model call (``cv_analysis`` in ``configs/llm.toml``) yields a compact
+grounding; every proof quote it gives is checked against the CV text and dropped
+when it is not really there. Any failure returns ``None`` so the caller keeps
+the mock plan: a session must never break because of this step.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+import unicodedata
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from app.contracts import (
+    Competency,
+    InterviewRequest,
+    JdSkill,
+    PlanContract,
+    ScoreColumn,
+    SkillEvidence,
+    SkillKind,
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_INPUT_CHARS = 12000  # CV and JD are each cut to this before they go to the model
+MAX_SKILLS = 12
+_SKILL_NAME_CHARS = 48
+_EVIDENCE_CHARS = 160
+_REASON_CHARS = 160
+_SOURCE = "planning-cv"
+_AGENT = "cv_analysis"
+
+# Same fixed columns and weights as the mock planning (kept in step by hand).
+_WEIGHTS = [
+    (ScoreColumn.technical_depth, 35),
+    (ScoreColumn.problem_solving, 25),
+    (ScoreColumn.domain_knowledge, 20),
+    (ScoreColumn.communication, 20),
+]
+
+CV_ANALYSIS_SYS = """You are a senior technical recruiter doing pre-interview analysis.
+Read the JOB DESCRIPTION and CANDIDATE CV and extract a COMPACT grounding object.
+Reason about MEANING, not keywords: infer the candidate's TRUE seniority from the depth,
+scope and years actually described (do NOT just trust the JD's label), and judge skills
+from evidence even when phrased differently (e.g. "built event-driven pipelines" is
+streaming/messaging experience; "owned the on-call rotation" is real ops maturity).
+
+Fields:
+- seniority_reason: <=12 words on why, from the depth of the CV.
+- domain: one of backend|frontend|data|devops|ai.
+- required_skills: what the role needs.
+- evidenced_skills: what the CV truly demonstrates.
+- skills_evidence: [{"name":"skill","years":2,"evidence":"<=12 words quoted from the CV"}].
+- skill_gaps: role needs but CV is weak/absent - these get probed.
+Rules:
+skills_evidence: ONLY skills the CV truly backs, each with the years shown (omit/0 if
+unstated) and a SHORT proof quoted NEAR-VERBATIM from the CV (a real phrase / number /
+project name) - never invented or paraphrased into something generic.
+Keep every array short and specific."""
+
+
+class CvEvidence(BaseModel):
+    """One skill the CV backs, with the quote the model says proves it."""
+
+    name: str
+    years: float | None = None
+    evidence: str
+
+
+class CvGrounding(BaseModel):
+    """What the model returns for one CV + JD (the ``result_type`` of the call)."""
+
+    seniority_reason: str = ""
+    domain: str = ""
+    required_skills: list[str] = Field(default_factory=list)
+    evidenced_skills: list[str] = Field(default_factory=list)
+    skills_evidence: list[CvEvidence] = Field(default_factory=list)
+    skill_gaps: list[str] = Field(default_factory=list)
+
+
+def analysis_messages(request: InterviewRequest) -> list[dict[str, str]]:
+    """The system + user messages for one analysis (JD and CV each cut)."""
+    user = (
+        f"POSITION: {request.position}\n\n"
+        f"=== JOB DESCRIPTION ===\n{request.jd[:MAX_INPUT_CHARS]}\n\n"
+        f"=== CANDIDATE CV ===\n{request.cv[:MAX_INPUT_CHARS]}"
+    )
+    return [
+        {"role": "system", "content": CV_ANALYSIS_SYS},
+        {"role": "user", "content": user},
+    ]
+
+
+_MARKDOWN = re.compile(r"[*_`#>]")
+_SPACES = re.compile(r"\s+")
+
+
+def _normalize(text: str) -> str:
+    """NFC, casefold, markdown marks removed, runs of whitespace merged."""
+    text = unicodedata.normalize("NFC", text).casefold()
+    return _SPACES.sub(" ", _MARKDOWN.sub("", text)).strip()
+
+
+def quote_in_cv(quote: str, cv: str) -> bool:
+    """True when ``quote`` appears in ``cv`` after normalization (empty: False)."""
+    q = _normalize(quote)
+    return bool(q) and q in _normalize(cv)
+
+
+def _skill_names(g: CvGrounding, kept: list[CvEvidence]) -> list[str]:
+    """Required skills (else the kept evidence names): trimmed, deduped, capped."""
+    raw = g.required_skills or [e.name for e in kept]
+    names: list[str] = []
+    seen: set[str] = set()
+    for name in raw:
+        name = name.strip()[:_SKILL_NAME_CHARS].strip()
+        if not name or name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        names.append(name)
+        if len(names) == MAX_SKILLS:
+            break
+    return names
+
+
+def plan_from_grounding(
+    g: CvGrounding, request: InterviewRequest
+) -> tuple[PlanContract | None, int]:
+    """Turn a grounding into a plan; also return how many quotes were dropped."""
+    kept = [e for e in g.skills_evidence if quote_in_cv(e.evidence, request.cv)]
+    dropped = len(g.skills_evidence) - len(kept)
+    names = _skill_names(g, kept)
+    if not names:
+        return None, dropped
+    proven = {e.name.strip().casefold() for e in kept}
+    gaps = {s.strip().casefold() for s in g.skill_gaps}
+    skills = [
+        JdSkill(
+            name=n,
+            column=ScoreColumn.technical_depth,
+            kind=(
+                SkillKind.verify_cv
+                if n.casefold() in proven
+                else SkillKind.jd_gap
+                if n.casefold() in gaps
+                else SkillKind.core
+            ),
+        )
+        for n in names
+    ]
+    evidence = [
+        SkillEvidence(
+            name=e.name.strip(),
+            years=e.years if e.years is not None and e.years > 0 else None,
+            evidence=e.evidence.strip()[:_EVIDENCE_CHARS],
+        )
+        for e in kept
+    ]
+    plan = PlanContract(
+        seniority_level=request.level,
+        seniority_reason=g.seniority_reason.strip()[:_REASON_CHARS],
+        domain=g.domain,
+        competencies=[Competency(name=c, weight=w) for c, w in _WEIGHTS],
+        jd_skills=skills,
+        skill_evidence=evidence,
+        source=_SOURCE,
+    )
+    return plan, dropped
+
+
+def analyze_cv(
+    request: InterviewRequest, client: Any, *, interview_id: str
+) -> PlanContract | None:
+    """Analyze the CV against the JD; ``None`` on an empty CV or any failure.
+
+    ``client`` is anything with ``call(agent, messages, result_type, *, interview_id)``
+    (``LlmClient``). The log line carries ids, counts and the error type only.
+    """
+    start = time.monotonic()
+    plan: PlanContract | None = None
+    outcome, dropped = "ok", 0
+    if not request.cv.strip():
+        outcome = "empty_cv"
+    else:
+        try:
+            g = client.call(
+                _AGENT,
+                analysis_messages(request),
+                CvGrounding,
+                interview_id=interview_id,
+            )
+            plan, dropped = plan_from_grounding(g, request)
+            if plan is None:
+                outcome = "no_skills"
+        except Exception as exc:  # noqa: BLE001 - a session must never break here
+            plan, outcome = None, f"failed:{type(exc).__name__}"
+    logger.info(
+        "cv_analysis: interview=%s outcome=%s seconds=%.1f skills=%d evidence=%d dropped=%d",
+        interview_id,
+        outcome,
+        time.monotonic() - start,
+        len(plan.jd_skills) if plan else 0,
+        len(plan.skill_evidence) if plan else 0,
+        dropped,
+    )
+    return plan
