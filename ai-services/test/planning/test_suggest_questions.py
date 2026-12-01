@@ -294,3 +294,90 @@ def test_every_untrusted_block_is_marked_as_data():
         assert user.count(header) == 1
     assert "=== JD SKILLS === bẫy?" not in user
     assert "marked (data)" in system
+
+
+# --- shapes the real model returned in the 2026-12-02 run (tag as the key, "question", stray keys) ---
+
+_QA3 = ["Bạn đo recall của RAG thế nào?", "Khi recall giảm bạn làm gì?", "Bạn triển khai Kubernetes ra sao?"]
+_BE2 = ["Kể về một lần bất đồng ý kiến.", "Bạn xử lý trễ hạn thế nào?"]
+
+
+def _batch_of(raw_items):
+    return sg._Batch.model_validate({"questions": raw_items})
+
+
+def test_tag_used_as_the_key_of_the_text_is_read_as_tag_and_text():
+    items = [{"qa": t, "expected": ["a", "b"], "competency": "problem_solving"} for t in _QA3] + [
+        {"behavioral": t, "expected": ["a"], "competency": "collaboration"} for t in _BE2
+    ]
+    got, dropped = sg._clean(_batch_of(items), [])
+    assert [q.tag for q in got] == ["qa"] * 3 + ["behavioral"] * 2 and dropped == 0
+    assert got[0].text == _QA3[0] and got[0].competency == ScoreColumn.problem_solving and got[0].expected == "a; b"
+
+
+def test_question_key_and_stray_underscore_keys_are_read():
+    items = [
+        {"tag": "qa", "question": t, "expected__": ["x", "y"], "competency__": "domain_knowledge"} for t in _QA3
+    ] + [{"tag": "behavioral", "question": t, "expected__": ["z"], "competency__": "collaboration"} for t in _BE2]
+    got, _ = sg._clean(_batch_of(items), [])
+    assert len(got) == 5 and got[0].text == _QA3[0]
+    assert got[0].competency == ScoreColumn.domain_knowledge and got[0].expected == "x; y"
+
+
+def test_competency_under_an_odd_key_is_found_by_its_value():
+    items = [{"qa": _QA3[0], "expected]: [garbled, points], ": "technical_depth"}]
+    got, _ = sg._clean(_batch_of(items), [])
+    assert got[0].competency == ScoreColumn.technical_depth and got[0].expected == ""
+
+
+def test_a_correct_item_is_not_changed_by_the_shape_fix():
+    got, _ = sg._clean(_batch_of(_five()), [])
+    assert len(got) == 5 and got[2].competency == ScoreColumn.problem_solving
+
+
+def test_schema_sent_to_the_model_is_strict_and_prompt_has_an_example():
+    schema = sg._Batch.model_json_schema()
+    item = schema["$defs"]["_WireItem"]
+    assert set(item["required"]) == {"tag", "text", "expected", "competency"}
+    assert item["properties"]["tag"]["enum"] == ["qa", "behavioral"]
+    assert schema["properties"]["questions"]["minItems"] == 5
+    assert '"tag": "qa", "text":' in sg.SUGGEST_SYS
+
+
+class _Seq(_Fake):
+    """The suggestion call answers with the given raw answers in turn."""
+
+    def __init__(self, answers, **kw):
+        super().__init__(**kw)
+        self.answers = list(answers)
+
+    def call(self, agent, messages, result_type, *, interview_id=None):
+        if agent != "suggest_questions":
+            return super().call(agent, messages, result_type, interview_id=interview_id)
+        self.calls.append((agent, messages, interview_id))
+        a = self.answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return result_type.model_validate({"questions": a})
+
+
+def test_one_retry_when_the_first_answer_has_no_usable_question():
+    fake = _Seq([[{"junk": "x"}] * 5, _five()])
+    got = _run(fake)[1]
+    assert got is not None and len(got) == 5
+    assert fake.agents().count("suggest_questions") == 2
+
+
+def test_no_retry_when_the_first_answer_is_usable():
+    fake = _Seq([_five()])
+    assert len(_run(fake)[1]) == 5 and fake.agents().count("suggest_questions") == 1
+
+
+def test_only_one_retry_then_none():
+    fake = _Seq([[{"junk": "x"}], [{"junk": "y"}], _five()])
+    assert _run(fake)[1] is None and fake.agents().count("suggest_questions") == 2
+
+
+def test_retry_that_fails_still_returns_none_without_raising():
+    fake = _Seq([[{"junk": "x"}], RuntimeError("timeout")])
+    assert _run(fake)[1] is None

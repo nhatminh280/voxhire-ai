@@ -145,7 +145,7 @@ def test_main_writes_report_and_prints_counts(tmp_path, capsys):
     assert "fake-model" in text and "## c1" in text and "3+2 ok 1/1" in text
     assert "How did you size the Kafka consumers?" in text and "expected: x; y" in text
     printed = capsys.readouterr().out
-    assert str(out) in printed and "1 cases" in printed and "5 questions" in printed
+    assert str(out) in printed and "1 runs" in printed and "5 questions" in printed
     assert "Kafka" not in printed and "Backend" not in printed  # no CV/JD/question text on the terminal
 
 
@@ -168,3 +168,15 @@ def test_real_cases_load():
     from evaluation.planning_cv.score import load_cases
 
     assert len(load_cases()) == 8
+
+
+def test_repeats_run_every_case_each_time(tmp_path, capsys):
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    (cases / "c1.json").write_text(json.dumps(case()), encoding="utf-8")
+    client = FakeClient(batch())
+    out = tmp_path / "r.md"
+    assert main(["--out", str(out), "--cases-dir", str(cases), "--repeats", "2"], client=client, model="m") == 0
+    text = out.read_text(encoding="utf-8")
+    assert "## c1 (run 1)" in text and "## c1 (run 2)" in text and "runs 2; 3+2 ok 2/2" in text
+    assert "2 runs" in capsys.readouterr().out

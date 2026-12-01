@@ -155,7 +155,7 @@ class Recorder:
         return result
 
 
-def run_case(case: dict[str, Any], client: Any, spent: Callable[[], float]) -> dict[str, Any]:
+def run_case(case: dict[str, Any], client: Any, spent: Callable[[], float], repeat: int = 1) -> dict[str, Any]:
     """One suggestion for ``case``; the row has the questions, plan counts, checks, seconds and cost."""
     req = SuggestRequest(
         position=case["position"],
@@ -167,7 +167,7 @@ def run_case(case: dict[str, Any], client: Any, spent: Callable[[], float]) -> d
     )
     rec = Recorder(client)
     before, start = spent(), time.monotonic()
-    questions = suggest_questions(req, rec, interview_id=f"suggest-eval-{case['id']}")
+    questions = suggest_questions(req, rec, interview_id=f"suggest-eval-{case['id']}-{repeat}")
     seconds = time.monotonic() - start
     plan = None
     if rec.grounding is not None:
@@ -183,6 +183,7 @@ def run_case(case: dict[str, Any], client: Any, spent: Callable[[], float]) -> d
         )
     return {
         "id": case["id"],
+        "repeat": repeat,
         "position": case["position"],
         "lang": case.get("lang", "vi"),
         "level": case["level"],
@@ -212,7 +213,7 @@ def summary_line(results: list[dict[str, Any]]) -> str:
     cs = [r["checks"] for r in results]
     g = [c["grounded"] for c in cs if c["grounded"] is not None]
     return (
-        f"cases {len(results)}; 3+2 ok {sum(c['count_ok'] for c in cs)}/{len(cs)}; "
+        f"runs {len(results)}; 3+2 ok {sum(c['count_ok'] for c in cs)}/{len(cs)}; "
         f"language ok {sum(c['language_ok'] for c in cs)}/{len(cs)}; "
         f"grounded qa {sum(x['k'] for x in g)}/{sum(x['n'] for x in g)} ({len(g)} cases with an analysis); "
         f"personal-data hits {sum(len(c['personal']) for c in cs)}; "
@@ -225,7 +226,7 @@ def write_report(path: Path, results: list[dict[str, Any]], *, model: str, commi
     """The markdown file: header, summary table, then every case with its questions."""
     total_cost = sum(r["cost"] for r in results)
     lines = [
-        "# AI suggest questions: run on the 8 benchmark cases",
+        "# AI suggest questions: run on the benchmark cases",
         "",
         f"Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC. Cases are fictional or a repo fixture; "
         "each case's own HR questions are the `existing` list.",
@@ -240,14 +241,14 @@ def write_report(path: Path, results: list[dict[str, Any]], *, model: str, commi
         "",
         summary_line(results),
         "",
-        "| case | lang | level | skills / quotes | 3+2 | language | grounded qa | personal data | duplicates | seconds | cost |",
+        "| case / run | lang | level | skills / quotes | 3+2 | language | grounded qa | personal data | duplicates | seconds | cost |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results:
         c = r["checks"]
         sq = "-" if r["skills"] is None else f"{r['skills']} / {r['evidence']}"
         lines.append(
-            f"| {r['id']} | {r['lang']} | {r['level']} | {sq} | {c['qa']}+{c['behavioral']} {_ok(c['count_ok'])} "
+            f"| {r['id']} #{r['repeat']} | {r['lang']} | {r['level']} | {sq} | {c['qa']}+{c['behavioral']} {_ok(c['count_ok'])} "
             f"| {_ok(c['language_ok'])} | {_g(c)} | {len(c['personal'])} | {c['duplicates']} | {r['seconds']:.1f} "
             f"| ${r['cost']:.4f} |"
         )
@@ -258,7 +259,7 @@ def write_report(path: Path, results: list[dict[str, Any]], *, model: str, commi
         )
         lines += [
             "",
-            f"## {r['id']}",
+            f"## {r['id']} (run {r['repeat']})",
             "",
             f"- position: {r['position']}; language: {r['lang']}; level: {r['level']}",
             f"- analysis: {sq}; HR questions already present: {r['existing']}",
@@ -315,6 +316,7 @@ def main(
     ap = argparse.ArgumentParser(prog="python -m evaluation.suggest_questions.run", description=__doc__.split("\n")[0])
     ap.add_argument("--case", help="run only this case id")
     ap.add_argument("--out", required=True, type=Path, help="markdown file to write")
+    ap.add_argument("--repeats", type=int, default=1, help="runs per case")
     ap.add_argument("--budget", type=float, default=DEFAULT_BUDGET_USD, help="spending cap in USD")
     ap.add_argument("--cases-dir", type=Path, default=CASES_DIR, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
@@ -327,9 +329,9 @@ def main(
     if client is None:
         client, spent, model = _live_client(args.budget)
     spent = spent or (lambda: 0.0)
-    results = [run_case(case, client, spent) for case in cases]
+    results = [run_case(case, client, spent, n) for n in range(1, args.repeats + 1) for case in cases]
     write_report(args.out, results, model=model or "unknown", commit=_git_commit())
-    print(f"wrote {args.out}: {len(results)} cases, {sum(not r['failed'] for r in results)} with questions, "
+    print(f"wrote {args.out}: {len(results)} runs, {sum(not r['failed'] for r in results)} with questions, "
           f"{sum(len(r['questions']) for r in results)} questions, cost ${sum(r['cost'] for r in results):.4f}")
     return 0
 
