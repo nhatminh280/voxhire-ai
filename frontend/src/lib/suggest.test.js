@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appendSuggested, applySuggestion, existingTexts } from './suggest.js'
+import { appendSuggested, applySuggestion, changeTag, existingTexts } from './suggest.js'
 
 const OLD = [
   { id: 'q1', text: 'Tell me about yourself', tag: 'behavioral', must_ask: true },
@@ -75,4 +75,15 @@ test('applySuggestion: no screening yet, and empty reply', () => {
   const e = applySuggestion(same, [])
   assert.equal(e.structure, same)
   assert.equal(e.openIndex, null)
+})
+
+test('changing the tag clears the hidden competency; other fields stay', () => {
+  const q = { id: 'q1', text: 'Explain a race condition', tag: 'qa', competency: 'technical_depth', expected: 'x', must_ask: true }
+  const out = changeTag(q, 'behavioral')
+  assert.equal(out.tag, 'behavioral')
+  assert.equal('competency' in out, false)
+  assert.deepEqual({ ...out, tag: 'qa' }, { id: 'q1', text: q.text, tag: 'qa', expected: 'x', must_ask: true })
+  assert.equal(q.competency, 'technical_depth') // the input is not mutated
+  assert.equal(JSON.stringify(changeTag({ id: 'q2', text: 't', tag: 'qa' }, 'behavioral')).includes('competency'), false)
+  assert.equal(changeTag(q, 'qa'), q) // same tag: nothing changes, the competency stays
 })

@@ -30,3 +30,11 @@ export function applySuggestion(latestStructure, suggested, idFactory) {
     openIndex: old.length,
   }
 }
+
+// A new tag drops the hidden `competency` (the AI sets one the editor never shows), so the grader falls back to the
+// column of the tag HR can see. The same tag returns the very same question.
+export function changeTag(question, tag) {
+  if (question.tag === tag) return question
+  const { competency, ...rest } = question // eslint-disable-line no-unused-vars
+  return { ...rest, tag }
+}

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../../lib/api.js'
-import { applySuggestion, existingTexts } from '../../lib/suggest.js'
+import { applySuggestion, changeTag, existingTexts } from '../../lib/suggest.js'
 import { LANG_LABEL } from '../../lib/format.js'
 import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch, useToast } from '../../components/ui.jsx'
 
@@ -166,7 +166,7 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
             <div className="row">
               <span className="label-mono muted" style={{ width: 24 }}>{i + 1}.</span>
               <input className="input grow" value={q.text} disabled={disabled} placeholder="Question as spoken / shown" onChange={(e) => setQ(i, { text: e.target.value })} />
-              <Segmented value={q.tag} disabled={disabled} onChange={(v) => setQ(i, { tag: v })} options={[['qa', 'QA'], ['behavioral', 'Behavioural']]} />
+              <Segmented value={q.tag} disabled={disabled} onChange={(v) => set({ questions: sc.questions.map((q, j) => (j === i ? changeTag(q, v) : q)) })} options={[['qa', 'QA'], ['behavioral', 'Behavioural']]} />
               <button className="btn ghost icon" onClick={() => setOpen(open === i ? null : i)} title="Details">{open === i ? '▾' : '▸'}</button>
               {!disabled && <>
                 <button className="btn ghost icon" disabled={i === 0} onClick={() => move(i, -1)} title="Up">↑</button>
