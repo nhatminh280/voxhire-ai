@@ -79,6 +79,18 @@ class JobLost(_Event):
     job_id: str
 
 
+class CvPlanReady(_Event):
+    """v2, internal: the Planning Agent finished reading the CV against the JD (a background task of the store, spec
+    4.3). Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it.
+
+    The FSM keeps ``plan`` on the context while the session is v2, not ended and has no plan yet; any other case is
+    ignored. No state change, no effect, no clock.
+    """
+
+    type: Literal["cv_plan_ready"] = "cv_plan_ready"
+    plan: PlanContract
+
+
 class CandidateRejoinStarted(_Event):
     """BE: the candidate asked for a join token again (v2, spec 3.5); holds the rejoin window, no field of its own."""
 
@@ -466,7 +478,7 @@ Event = Annotated[
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, EvaluationFailed, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded, WorkerDegraded, WorkerLost, JobLost, CandidateRejoinStarted, JudgeResult,
+        HrQuestionAdded, WorkerDegraded, WorkerLost, JobLost, CvPlanReady, CandidateRejoinStarted, JudgeResult,
         EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
         ProctorCheckpoints, WorkerClosed, RecordingReady, TranscriptRevised,
     ],
@@ -485,7 +497,7 @@ EXTERNAL_EVENTS = frozenset({
     "proctor_checkpoints", "worker_closed", "recording_ready", "transcript_revised",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
-STORE_EVENTS = frozenset({"worker_lost", "job_lost"})
+STORE_EVENTS = frozenset({"worker_lost", "job_lost", "cv_plan_ready"})
 # v2: results of a slow job (they carry its ``job_id``). Only the store's JobRunner sends them, in process
 # (``SessionStore.send(caller="job")``); never HTTP. The grading results: ``evaluation_done`` / ``evaluation_failed``.
 JOB_EVENTS = frozenset({"agent_turn", "agent_failed", "evaluation_done", "evaluation_failed"})
