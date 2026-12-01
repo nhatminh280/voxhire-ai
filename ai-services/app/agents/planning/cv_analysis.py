@@ -100,12 +100,18 @@ def analysis_messages(request: InterviewRequest) -> list[dict[str, str]]:
 _MARKDOWN = re.compile(r"[*_`#>]")
 _SPACES = re.compile(r"\s+")
 _ELLIPSIS = re.compile(r"\.\.\.|\u2026")
+# A one-letter language name edged by its symbol (c++, c#, f#, j#): the symbol would become a space and "C" could
+# match a CV that has only "C#" or "C++", so it is spelled out first. Not after a letter/digit ("go#" stays).
+_LETTER_PLUSPLUS = re.compile(r"(?<![^\W_])([^\W\d_])\+\+")
+_LETTER_SHARP = re.compile(r"(?<![^\W_])([^\W\d_])#")
 
 
 def _normalize(text: str) -> str:
-    """NFC, casefold, markdown marks removed, punctuation turned into spaces,
-    runs of whitespace merged."""
-    text = _MARKDOWN.sub("", unicodedata.normalize("NFC", text).casefold())
+    """NFC, casefold, ``c++``/``c#`` spelled out (``cplusplus``/``csharp``), markdown marks removed, punctuation
+    turned into spaces, runs of whitespace merged."""
+    text = unicodedata.normalize("NFC", text).casefold()
+    text = _LETTER_SHARP.sub(r"\1sharp", _LETTER_PLUSPLUS.sub(r"\1plusplus", text))  # before "#" is a markdown mark
+    text = _MARKDOWN.sub("", text)
     text = "".join(
         " " if unicodedata.category(ch).startswith("P") else ch for ch in text
     )

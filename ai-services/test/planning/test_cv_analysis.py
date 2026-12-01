@@ -140,6 +140,33 @@ def test_punctuation_only_difference_still_needs_the_same_words():
     assert not quote_in_cv("Python, Kubernetes", cv)
 
 
+@pytest.mark.parametrize(
+    "quote, cv, found",
+    [
+        ("C", "Languages: C#, SQL", False),
+        ("C", "Languages: C++, SQL", False),
+        ("C", "Languages: C, SQL", True),
+        ("C", "Languages: **C**, SQL", True),
+        ("C++", "Languages: C++, SQL", True),
+        ("C++", "Languages: **C++**, SQL", True),
+        ("C#", "Languages: C++, SQL", False),
+        ("C#", "Languages: C#, SQL", True),
+        ("C++", "Languages: C#, SQL", False),
+        ("F#", "Languages: F#, SQL", True),
+        ("F", "Languages: F#, SQL", False),
+        ("Used C++ and C# daily", "Used C++ and C# daily at work", True),
+        ("Used C daily", "Used C++ and C# daily at work", False),
+    ],
+)
+def test_short_language_names_keep_their_symbols(quote, cv, found):
+    assert quote_in_cv(quote, cv) is found
+
+
+def test_symbol_rewrite_does_not_touch_longer_words():
+    assert quote_in_cv("Go# tests", "We ran Go# tests") is True  # a word of two letters is not rewritten
+    assert quote_in_cv("Python", "Python# of tests") is True
+
+
 def test_invented_quotes_are_dropped_and_counted():
     g = _grounding(
         required_skills=["Python", "Kafka"],
@@ -379,3 +406,5 @@ def test_llm_toml_has_cv_analysis_agent():
     agent = settings.for_agent("cv_analysis")
     assert agent.temperature == 0
     assert agent.model in settings.prices
+    assert agent.model == "google/gemma-4-31b-it"  # the model the benchmark rounds chose
+    assert agent.timeout_s == 12  # round-3 p90

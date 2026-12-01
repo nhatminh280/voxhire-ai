@@ -421,6 +421,19 @@ def test_skill_names_with_symbols_match_whole_words():
     assert shown("Bạn dùng C++ và Node.js thế nào?") == "ev-cpp; ev-node"  # plan order
 
 
+def test_skill_c_does_not_match_c_plus_plus_or_c_sharp():
+    c_only = [SkillEvidence(name="C", evidence="ev-c")]
+    for text in ("Bạn dùng C++ thế nào?", "Bạn dùng C# thế nào?", "Bạn dùng c#, c++ thế nào?"):
+        assert _cv_line(_cv_ctx(_v2_question(text), c_only)) == "C: ev-c"  # no match: the summary
+    assert _cv_line(_cv_ctx(_v2_question("Bạn viết C ra sao?"), c_only)) == "ev-c"
+    assert _cv_line(_cv_ctx(_v2_question("Bạn viết C, Rust ra sao?"), c_only)) == "ev-c"
+    both = [SkillEvidence(name="C", evidence="ev-c"), SkillEvidence(name="C++", evidence="ev-cpp"),
+            SkillEvidence(name="C#", evidence="ev-cs")]
+    assert _cv_line(_cv_ctx(_v2_question("Bạn dùng C++ thế nào?"), both)) == "ev-cpp"
+    assert _cv_line(_cv_ctx(_v2_question("Bạn dùng C# thế nào?"), both)) == "ev-cs"
+    assert _cv_line(_cv_ctx(_v2_question("Bạn dùng C thế nào?"), both)) == "ev-c"
+
+
 def test_no_match_shows_the_evidence_summary_capped():
     ev = [SkillEvidence(name="Python", evidence="x" * 160), SkillEvidence(name="Kafka", evidence="y" * 160)]
     line = _cv_line(_cv_ctx(_v2_question("Kể về một lần bạn xử lý sự cố"), ev))
