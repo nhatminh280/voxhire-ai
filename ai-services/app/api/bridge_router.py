@@ -10,11 +10,12 @@ import asyncio
 import hmac
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
@@ -34,10 +35,15 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
-# HR waits for the suggestion: the CV analysis (12 s) and the questions (20 s) fit under this; the backend waits 40 s
+# HR waits for the suggestion. Every model call is bounded by SUGGEST_DEADLINE_S counted from the request's arrival
+# (queue time included, see agents/bridge/suggest.py): a request that queued runs shorter, never past it, and a thread
+# left after a 503 ends by itself within seconds. SUGGEST_TIMEOUT_S (the route's own cap) sits 5 s above for the parse
+# and the hand-off; the backend waits 40 s.
+SUGGEST_DEADLINE_S = 30.0
 SUGGEST_TIMEOUT_S = 35.0
-# Its own small pool too: a 30 s suggestion must not hold the default executor that the 4.5 s follow-up runs on
-_SUGGEST_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-suggest")
+# Its own pool: a 30 s suggestion must not hold the default executor that the 4.5 s follow-up runs on. 4 workers: a few
+# HRs (or one HR double-clicking) at once never queue; under heavier load the deadline above keeps the wait bounded.
+_SUGGEST_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bridge-suggest")
 # One server check of a proctored phase. Its time budget (queue time included) scales with the video:
 # clamp(120 + 0.35 x video seconds, 300, 2700) s; ~0.15 s per video second was measured on 2 pinned CPUs (8.8 s per
 # minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. The backend computes the same budget from
@@ -150,7 +156,7 @@ async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
 class SuggestQuestionsIn(SuggestRequest):
     """`SuggestRequest` plus the session id (it only names the call in the log)."""
 
-    session_id: str
+    session_id: str = Field(max_length=100)
 
 
 class SuggestQuestionsOut(BaseModel):
@@ -164,11 +170,13 @@ async def suggest_questions_route(body: SuggestQuestionsIn) -> SuggestQuestionsO
     Body: `{session_id, position, jd, cv, language ("vi"|"en"), level?, existing: [text]}`; `existing` questions are not
     repeated. Fewer than five questions can come back (checks drop duplicates and empty ones).
 
-    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, or after `SUGGEST_TIMEOUT_S`.
+    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, or after `SUGGEST_TIMEOUT_S`. Limits (422 above): `existing` 40 items of 1000 chars, `jd`/`cv` 100000 chars, `position` 200.
     Logs carry ids, counts and the error type only, never CV, JD or question text."""
+    deadline = time.monotonic() + SUGGEST_DEADLINE_S
     try:
         questions = await asyncio.wait_for(
-            asyncio.get_running_loop().run_in_executor(_SUGGEST_POOL, suggest_for_session, body.session_id, body),
+            asyncio.get_running_loop().run_in_executor(
+                _SUGGEST_POOL, suggest_for_session, body.session_id, body, deadline),
             SUGGEST_TIMEOUT_S)
     except asyncio.TimeoutError:
         logger.warning("bridge suggest: timeout session=%s", body.session_id[:MAX_ID_CHARS])

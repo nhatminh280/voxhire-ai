@@ -75,6 +75,7 @@ def test_shipped_config_is_valid():
     suggest = s.for_agent("suggest_questions")  # the HR "AI suggest questions" button (gemma, thinking off)
     assert (suggest.model, suggest.temperature, suggest.max_tokens, suggest.timeout_s) == (
         "google/gemma-4-31b-it", 0.4, 1500, 20)
+    assert suggest.first_token_timeout_s == 10
     assert suggest.extra_body == {"reasoning": {"enabled": False}}
     assert s.for_agent("interview").timeout_s == 10
     for name in ("planning", "assignment", "coding_assistant"):
