@@ -338,7 +338,8 @@ class SessionStore(SweepMixin):
             return await self._view(session, created=True, trace=trace, index=True)
 
     async def create_v2(self, spec: SessionCreate) -> SessionView:
-        """Start a v2 session at ``scheduled``: no port is called (no plan, no link, no LLM).
+        """Start a v2 session at ``scheduled``: no port is called (no link, no Planning, no Assignment). The only LLM
+        work is the CV analysis, started in the background when it is enabled (below).
 
         Under the session's lock. One that exists with the same body hash is returned as it is now
         (``created=False``); a different body, or a v1 session, is a ``Conflict``.

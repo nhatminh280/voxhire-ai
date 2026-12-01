@@ -113,25 +113,37 @@ def _normalize(text: str) -> str:
 
 
 def quote_in_cv(quote: str, cv: str) -> bool:
-    """True when every part of ``quote`` appears in ``cv``, in order.
+    """True when every part of ``quote`` appears in ``cv`` as whole words, in order.
 
     Both sides are normalized first (NFC, casefold, markdown marks, all Unicode
     punctuation, whitespace), so an added heading colon or comma does not matter.
-    The quote is split on ``...`` and ``\u2026``; each part that is not empty after
-    normalization must be found after the end of the previous part. A quote with
-    no non-empty part (including the empty quote) is False.
+    Matching is on word boundaries ("Java" is not in "JavaScript"). The quote is
+    split on ``...`` and ``\u2026``; each part that is not empty after normalization
+    must be found after the end of the previous part. A quote with no non-empty
+    part (including the empty quote) is False. When the quote has an ellipsis,
+    every part needs at least two words, so a lone word cannot be stitched in from
+    anywhere in the CV.
     """
     parts = [p for p in map(_normalize, _ELLIPSIS.split(quote)) if p]
     if not parts:
         return False
-    haystack = _normalize(cv)
+    if _ELLIPSIS.search(quote) and any(len(p.split()) < 2 for p in parts):
+        return False
+    haystack = f" {_normalize(cv)} "
     pos = 0
     for part in parts:
-        found = haystack.find(part, pos)
+        padded = f" {part} "
+        found = haystack.find(padded, pos)
         if found < 0:
             return False
-        pos = found + len(part)
+        pos = found + len(padded) - 1  # the closing space may open the next part
     return True
+
+
+def _one_line(text: str, limit: int | None = None) -> str:
+    """Whitespace (newlines too) collapsed to single spaces, then cut at ``limit`` and trimmed."""
+    text = " ".join(text.split())
+    return text[:limit].strip() if limit is not None else text
 
 
 def _skill_names(g: CvGrounding, kept: list[CvEvidence]) -> list[str]:
@@ -140,7 +152,7 @@ def _skill_names(g: CvGrounding, kept: list[CvEvidence]) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
     for name in raw:
-        name = name.strip()[:_SKILL_NAME_CHARS].strip()
+        name = _one_line(name, _SKILL_NAME_CHARS)
         if not name or name.casefold() in seen:
             continue
         seen.add(name.casefold())
@@ -160,8 +172,8 @@ def plan_from_grounding(
     names = _skill_names(g, kept)
     if not names:
         return None, dropped
-    proven = {e.name.strip()[:_SKILL_NAME_CHARS].strip().casefold() for e in kept}
-    gaps = {s.strip()[:_SKILL_NAME_CHARS].strip().casefold() for s in g.skill_gaps}
+    proven = {_one_line(e.name, _SKILL_NAME_CHARS).casefold() for e in kept}
+    gaps = {_one_line(s, _SKILL_NAME_CHARS).casefold() for s in g.skill_gaps}
     skills = [
         JdSkill(
             name=n,
@@ -178,9 +190,9 @@ def plan_from_grounding(
     ]
     evidence = [
         SkillEvidence(
-            name=e.name.strip(),
+            name=_one_line(e.name),
             years=e.years if e.years is not None and e.years > 0 else None,
-            evidence=e.evidence.strip()[:_EVIDENCE_CHARS],
+            evidence=_one_line(e.evidence, _EVIDENCE_CHARS),
         )
         for e in kept
     ]
@@ -222,7 +234,9 @@ def analyze_cv(
                 outcome = "no_skills"
         except Exception as exc:  # noqa: BLE001 - a session must never break here
             plan, outcome = None, f"failed:{type(exc).__name__}"
-    logger.info(
+    level = logging.WARNING if outcome.startswith("failed:") else logging.INFO
+    logger.log(
+        level,
         "cv_analysis: interview=%s outcome=%s seconds=%.1f skills=%d evidence=%d dropped=%d",
         interview_id,
         outcome,

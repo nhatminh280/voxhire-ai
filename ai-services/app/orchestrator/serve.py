@@ -153,8 +153,10 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
             await asyncio.gather(*tasks, return_exceptions=True)
             if grader is not None:
                 await grader.close()  # its running jobs go back to the queue, for the next process
-            await store.jobs.close()  # a job still out stays pending in its ctx
-            await store.close_cv()  # a CV analysis still out is dropped; its session just has no plan
+            try:
+                await store.jobs.close()  # a job still out stays pending in its ctx
+            finally:
+                await store.close_cv()  # a CV analysis still out is dropped; its session just has no plan
         if on_shutdown is not None:
             await asyncio.to_thread(on_shutdown)
 

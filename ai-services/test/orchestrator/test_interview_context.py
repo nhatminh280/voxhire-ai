@@ -468,6 +468,13 @@ def test_jd_line_lists_plan_skills():
     assert "JD: sql, docker." in out
 
 
+def test_competency_lookup_is_capped_like_the_other_steps():
+    ev = [SkillEvidence(name="Docker", evidence=c * 150) for c in "xyz"]
+    q = QaQuestion(skill="HR", text="Bạn đóng gói ứng dụng thế nào?", required=True, competency="docker")
+    line = _cv_line(_cv_ctx(q, ev))
+    assert line.startswith("x" * 150 + "; y") and len(line) == 300
+
+
 def test_v1_competency_lookup_still_works():
     ev = [SkillEvidence(name="Docker", evidence="có dùng Docker Compose"), SkillEvidence(name="Python", evidence="Flask")]
     q = QaQuestion(skill="HR", text="Bạn đóng gói ứng dụng thế nào?", required=True, competency="docker")

@@ -111,7 +111,7 @@ def _cv(ctx: InterviewContext, question: QaQuestion | None) -> str:
         key = (question.competency or question.skill or "").casefold()
         found = [e.evidence for e in evidence if e.name.casefold() == key]
         if found:
-            return "; ".join(found)
+            return "; ".join(found)[:_CV_FALLBACK_CHARS]
     if evidence:
         return "; ".join(f"{e.name}: {e.evidence}" for e in evidence)[:_CV_FALLBACK_CHARS]
     return " ".join(ctx.request.cv.split())[:_CV_FALLBACK_CHARS]

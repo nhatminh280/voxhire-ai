@@ -368,6 +368,24 @@ def test_internal_sweep_runs_one_round():
         assert c.post("/internal/sweep", headers=HB).json() == {"ticked": 0, "worker_lost": 0}
 
 
+def test_shutdown_still_closes_the_cv_analyses_when_the_job_runner_close_raises():
+    store = make_store()
+    closed = []
+
+    async def bad_jobs_close() -> None:
+        raise RuntimeError("jobs close failed")
+
+    async def cv_close() -> None:
+        closed.append("cv")
+
+    store.jobs.close = bad_jobs_close  # type: ignore[method-assign]
+    store.close_cv = cv_close  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="jobs close failed"):
+        with TestClient(build_app(store, contract="v2", keys=KEYS, sweep=False)):
+            pass
+    assert closed == ["cv"]
+
+
 def test_worker_get_over_http_is_a_keepalive_and_backend_get_is_not():
     """F1: GET /sessions/{id} with the worker key counts as seeing the worker (3.6); with the backend key it does not."""
     rules = TimingRules()

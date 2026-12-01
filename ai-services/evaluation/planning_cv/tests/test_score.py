@@ -416,14 +416,14 @@ def test_run_benchmark_rows_carry_numbers_only_and_split_failures(tmp_path):
     assert "SECRET" not in log
 
 
-def test_run_benchmark_stops_on_a_config_error():
+def test_run_benchmark_stops_on_a_config_error(tmp_path):
     def script(model, case_id, n):
         return LlmConfigError("API key variable is not set")
 
     with pytest.raises(LlmConfigError):
         runner.run_benchmark(
             ["m"], 2, load_cases(CASES_DIR), settings=runner.load_settings(),
-            budget_usd=2.0, log_path=Path("unused.jsonl"),
+            budget_usd=2.0, log_path=tmp_path / "unused.jsonl",
             client_factory=fake_factory(script),
         )
 
