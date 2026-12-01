@@ -361,6 +361,36 @@ def test_analyze_cv_happy_path_and_log(caplog):
     assert "skills=2" in line and "evidence=1" in line and "dropped=1" in line
 
 
+def _line(caplog) -> str:
+    return next(r.getMessage() for r in caplog.records if "cv_analysis:" in r.getMessage())
+
+
+def test_skill_not_in_the_jd_and_not_proven_is_counted_not_dropped(caplog):
+    client = _FakeClient(
+        _grounding(
+            required_skills=["Python", "Kafka", "Rust", "Quantum Welding"],  # Rust, Quantum Welding: not in the JD
+            skills_evidence=[CvEvidence(name="Rust", evidence="hệ thống Kafka cho 2 triệu user")],  # proven: not counted
+        )
+    )
+    req = _req(cv=_CV + " Rust.")
+    with caplog.at_level(logging.INFO, logger=cva.__name__):
+        plan = analyze_cv(req, client, interview_id="i1")
+    assert [s.name for s in plan.jd_skills] == ["Python", "Kafka", "Rust", "Quantum Welding"]  # nothing dropped
+    assert "jd_unseen=1" in _line(caplog) and "skills=4" in _line(caplog)
+    assert "Quantum" not in caplog.text and "Backend engineer" not in caplog.text  # no CV or JD text in the log
+
+
+def test_jd_unseen_is_whole_word_and_zero_without_a_plan(caplog):
+    req = _req(jd="We use JavaScript and C++ daily")
+    plan, _ = plan_from_grounding(_grounding(required_skills=["Java", "C", "C++", "javascript"]), req)
+    assert cva.jd_unseen(plan, req) == 2  # Java is inside JavaScript only; C is not C++
+    assert cva.jd_unseen(None, req) == 0
+    with caplog.at_level(logging.INFO, logger=cva.__name__):
+        analyze_cv(_req(cv=" "), _FakeClient(), interview_id="i2")
+        analyze_cv(_req(), _FakeClient(_grounding()), interview_id="i3")
+    assert all("jd_unseen=0" in r.getMessage() for r in caplog.records if "cv_analysis:" in r.getMessage())
+
+
 @pytest.mark.parametrize("error", [RuntimeError("boom"), LlmTimeout("slow")])
 def test_any_client_error_returns_none(error, caplog):
     with caplog.at_level(logging.INFO, logger=cva.__name__):

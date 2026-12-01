@@ -214,6 +214,23 @@ def plan_from_grounding(
     return plan, dropped
 
 
+def jd_unseen(plan: PlanContract | None, request: InterviewRequest) -> int:
+    """How many skills of the plan are neither in the JD nor backed by a kept CV quote (``verify_cv``).
+
+    Only observed, never dropped: the model may paraphrase a JD skill ("Postgres" for "PostgreSQL"), and the
+    benchmark did not measure this, so the count goes to the log line. Whole-word match on the normalized JD,
+    cut like the one the model read.
+    """
+    if plan is None:
+        return 0
+    haystack = f" {_normalize(request.jd[:MAX_INPUT_CHARS])} "
+    return sum(
+        1
+        for s in plan.jd_skills
+        if s.kind != SkillKind.verify_cv and f" {_normalize(s.name)} " not in haystack
+    )
+
+
 def analyze_cv(
     request: InterviewRequest, client: Any, *, interview_id: str
 ) -> PlanContract | None:
@@ -224,7 +241,7 @@ def analyze_cv(
     """
     start = time.monotonic()
     plan: PlanContract | None = None
-    outcome, dropped = "ok", 0
+    outcome, dropped, unseen = "ok", 0, 0
     if not request.cv.strip():
         outcome = "empty_cv"
     else:
@@ -236,6 +253,7 @@ def analyze_cv(
                 interview_id=interview_id,
             )
             plan, dropped = plan_from_grounding(g, request)
+            unseen = jd_unseen(plan, request)
             if plan is None:
                 outcome = "no_skills"
         except Exception as exc:  # noqa: BLE001 - a session must never break here
@@ -243,12 +261,13 @@ def analyze_cv(
     level = logging.WARNING if outcome.startswith("failed:") else logging.INFO
     logger.log(
         level,
-        "cv_analysis: interview=%s outcome=%s seconds=%.1f skills=%d evidence=%d dropped=%d",
+        "cv_analysis: interview=%s outcome=%s seconds=%.1f skills=%d evidence=%d dropped=%d jd_unseen=%d",
         interview_id,
         outcome,
         time.monotonic() - start,
         len(plan.jd_skills) if plan else 0,
         len(plan.skill_evidence) if plan else 0,
         dropped,
+        unseen,
     )
     return plan
