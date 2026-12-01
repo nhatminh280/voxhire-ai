@@ -25,7 +25,7 @@ Phát hiện hai vấn đề:
 Cách sửa (commit 30d0638): `quote_in_cv` bỏ dấu câu trước khi so, và tách câu trích theo "..." rồi tìm từng đoạn theo
 đúng thứ tự trong CV. Sau đó chạy lại toàn bộ thành vòng 2.
 
-## Vòng 2 (số dùng để chọn)
+## Vòng 2 (thay bằng vòng 3)
 
 `runs/2026-12-02-r2.json` (code 30d0638) và `runs/2026-12-02-r2-reasoning-low.json` (code 9b6771b). Hai lần chạy dùng
 cùng prompt (`prompt_sha` 61acf1bd5fb2) và cùng luật chấm.
@@ -61,3 +61,38 @@ Ghi chú khi dùng thật:
   không bao giờ trích một câu không có trong CV.
 - **Đề xuất:** dùng Sonnet 5.5 với suy nghĩ low, giữ gemma-4-31b làm phương án rẻ. Gemma kém Sonnet 5 điểm, nhưng chỉ tốn
   khoảng 1/50 chi phí. Người dùng chốt.
+
+## Vòng 3 (số dùng để chọn)
+
+Review tổng thể phát hiện `quote_in_cv` còn khớp *bên trong* một từ: "Java" khớp "JavaScript", "Go" khớp "Google". Lỗi
+này làm tỉ lệ câu trích bịa trông thấp hơn thực tế. Bản sửa ở commit d760c8f:
+
+- so khớp theo nguyên từ;
+- mỗi đoạn của câu trích nối bằng "..." phải có ít nhất 2 từ.
+
+Sau đó chạy lại toàn bộ thành vòng 3: `runs/2026-12-02-r3.json` và `runs/2026-12-02-r3-reasoning-low.json`, cùng code
+d760c8f và cùng prompt.
+
+| Model | Đúng (acc_all) | Câu trích bịa | Nhận nhầm có bằng chứng | p50 | p90 | Lỗi | Chi phí mỗi buổi |
+|---|---|---|---|---|---|---|---|
+| anthropic/claude-sonnet-5.5 (suy nghĩ low) | **0.93** | 4.1% | 0 | 4.2 s | 5.1 s | 0 | ~$0.0096 |
+| google/gemma-4-31b-it | **0.93** | 4.1% | 0 | 2.0 s | 6.2 s | 0 | ~$0.0002 |
+| anthropic/claude-haiku-5.5 | 0.83 | 1.0% | 0 | 3.2 s | 4.0 s | 0 | ~$0.0005 |
+| google/gemini-3.1-flash-lite | 0.77 | 0.0% | 2 | 1.5 s | 1.9 s | 0 | ~$0.0006 |
+| google/gemini-3.8-flash (suy nghĩ low) | 0.67 | 4.3% | 0 | 3.5 s | 4.5 s | 0 | ~$0.0017 |
+| qwen/qwen3-30b-a3b-instruct-2507 | 0.63 | **16.3%** | 8 | 7.8 s | 8.8 s | 0 | ~$0.0002 |
+| minimax/minimax-m3 | 0.47 | **9.2%** | 0 | 2.1 s | 3.0 s | 0 | ~$0.0006 |
+
+**Số dao động giữa các vòng khá lớn.** Gemma đi từ 0.90 lên 0.93, Flash Lite từ 12.5% xuống 0.0% câu bịa. Một phần là do
+cách chấm đổi giữa các vòng, phần còn lại là do model trả lời khác nhau giữa các lần chạy. Bộ thử 8 cặp chỉ đủ để tách
+nhóm model tốt khỏi nhóm kém, không đủ để phân định hai model chênh nhau vài điểm.
+
+Áp luật chọn (spec 5.1):
+
+1. Loại qwen3-30b (16.3%) và minimax-m3 (9.2%) vì câu trích bịa trên 5%.
+2. Sonnet và gemma bằng điểm nhau (0.93). Chênh dưới 3 điểm thì luật chọn model nhanh hơn: Sonnet có p90 5.1 s, gemma
+   6.2 s. Nhưng cả hai đều chạy ngầm và đều dưới ngưỡng 15 s, nên khoảng chênh 1 s này không ảnh hưởng tới buổi phỏng
+   vấn.
+3. Gemma rẻ hơn khoảng 50 lần, đã được dùng cho agent phỏng vấn, và không cần bật chế độ suy nghĩ.
+
+Người dùng chốt.
