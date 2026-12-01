@@ -97,7 +97,7 @@ def test_three_technical_and_two_behavioral_in_the_stored_shape():
     dumped = got[0].model_dump(mode="json")
     assert dumped == {
         "text": "Bạn đã đo chất lượng truy xuất của pipeline RAG thế nào?", "tag": "qa", "expected": "ý một; ý hai",
-        "competency": "technical_depth", "must_ask": False, "followup": "auto", "est_minutes": 3,
+        "competency": "technical_depth", "must_ask": True, "followup": "auto", "est_minutes": 3,
     }
     assert "id" not in dumped
     assert fake.agents() == ["cv_analysis", "suggest_questions"]  # one call each, no retry
@@ -381,3 +381,47 @@ def test_only_one_retry_then_none():
 def test_retry_that_fails_still_returns_none_without_raising():
     fake = _Seq([[{"junk": "x"}], RuntimeError("timeout")])
     assert _run(fake)[1] is None
+
+
+# --- final fix wave: retry rules, normalized count, prompt rules, must_ask ---
+
+def test_no_retry_when_every_item_was_a_duplicate_of_an_hr_question():
+    fake = _Seq([_five(), _five()])
+    got = _run(fake, existing=[i["text"] for i in _five()])[1]
+    assert got is None and fake.agents().count("suggest_questions") == 1
+
+
+def test_retry_that_cannot_start_is_logged_as_no_questions_not_failed(caplog):
+    from app.llm.errors import LlmTimeout
+
+    fake = _Seq([[{"junk": "x"}] * 5, LlmTimeout("no time left")])
+    with caplog.at_level(logging.INFO):
+        got = _run(fake)[1]
+    assert got is None
+    assert "outcome=no_questions" in caplog.text and "failed:" not in caplog.text and "retried=True" in caplog.text
+
+
+def test_log_counts_the_items_read_through_the_tolerant_mapping(caplog):
+    items = [{"qa": t, "expected": ["a"], "competency": "problem_solving"} for t in _QA3] + _five()[3:]
+    with caplog.at_level(logging.INFO):
+        _run(_Seq([items]))
+    assert "normalized=3" in caplog.text
+
+
+def test_log_normalized_is_zero_for_correct_items(caplog):
+    with caplog.at_level(logging.INFO):
+        _run(_Seq([_five()]))
+    assert "normalized=0" in caplog.text
+
+
+def test_suggestions_are_must_ask_like_the_add_button():
+    got = _run(_Seq([_five()]))[1]
+    assert all(q.must_ask is True for q in got)
+
+
+def test_prompt_rules_language_of_expected_level_facts_and_behavioral_variety():
+    sys_prompt = sg.SUGGEST_SYS
+    assert '"expected" in the session language' in sys_prompt and "technical terms may stay in English" in sys_prompt
+    assert "never mention" in sys_prompt.casefold() and "seniority" in sys_prompt
+    assert "Ask, do not assert" in sys_prompt
+    assert "different theme" in sys_prompt and "observable behaviours" in sys_prompt

@@ -50,7 +50,7 @@ def test_good_key_returns_the_questions_in_the_stored_shape(http, monkeypatch):
     assert all(set(q) == QUESTION_KEYS for q in got["questions"])
     assert [q["tag"] for q in got["questions"]] == ["qa"] * 3 + ["behavioral"] * 2
     first = got["questions"][0]
-    assert first["must_ask"] is False and first["followup"] == "auto" and first["est_minutes"] == 3
+    assert first["must_ask"] is True and first["followup"] == "auto" and first["est_minutes"] == 3
     assert first["competency"] == "technical_depth" and first["expected"] == "ý một; ý hai"
     assert all(c[2] == "suggest-s-123" for c in fake.calls)  # the call log is keyed by the session
     assert "- Giới thiệu về bản thân?" in fake.calls[-1][1][1]["content"]  # `existing` reached the prompt
@@ -220,3 +220,33 @@ def test_a_slow_cv_analysis_falls_back_to_the_jd_and_the_route_answers_in_time()
     got = sg.suggest_questions(SuggestRequest(position="P", jd="JDTEXT", cv="some cv"), client, interview_id="x")
     assert got is not None and len(got) == 5
     assert [s.for_agent("suggest_questions").timeout_s for s in _SeenSettings.built] == [pytest.approx(6.0)]
+
+
+def test_a_first_answer_that_eats_the_time_leaves_no_retry_and_no_third_call(caplog):
+    """Seam: DeadlineClient + the retry. The 1st question call returns an unusable shape and the clock is then at
+    28 s of 30: the retry is refused without a request, the result is None and the log says no_questions."""
+    import logging
+
+    clock = _Clock(10.0)
+    calls = []
+
+    class _Slow:
+        def __init__(self, settings, budget, logger):
+            pass
+
+        def call(self, agent, messages, result_type, *, interview_id=None):
+            calls.append(agent)
+            if agent == "cv_analysis":
+                return _Fake().call(agent, messages, result_type, interview_id=interview_id)
+            clock.now = 28.0
+            return result_type.model_validate({"questions": [{"junk": "x"}] * 5})
+
+    from app.llm.budget import Budget
+    from app.llm.settings import load_settings
+
+    client = bridge_suggest.DeadlineClient(load_settings(), Budget(1.0), None, 30.0, clock=clock, make_client=_Slow)
+    with caplog.at_level(logging.INFO):
+        got = sg.suggest_questions(SuggestRequest(position="P", jd="JD", cv=""), client, interview_id="x")
+    assert got is None
+    assert calls == ["suggest_questions"]  # one model call, no retry request
+    assert "outcome=no_questions" in caplog.text and "failed:" not in caplog.text
