@@ -9,6 +9,9 @@ repeat, seconds, cost, score, error) is saved as it comes; at the end a table of
 file or the call log (rows hold numbers, ids and error class names only). The API
 key is read by ``LlmClient`` from its usual environment variable.
 
+The table is sorted by acc_all (failed calls count as 0 correct); acc uses scored
+calls only; ``usd?`` is the number of calls with no cost reported.
+
 Results are only comparable within one run: the cases are few and the CVs are
 hand-written, so read the numbers as a ranking, not as absolute accuracy.
 """
@@ -16,7 +19,9 @@ hand-written, so read the numbers as a ranking, not as absolute accuracy.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -24,7 +29,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.agents.planning.cv_analysis import CvGrounding, analysis_messages
+from app.agents.planning.cv_analysis import (
+    CV_ANALYSIS_SYS,
+    CvGrounding,
+    analysis_messages,
+)
 from app.contracts import InterviewRequest, SeniorityLevel
 from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
@@ -36,7 +45,9 @@ from evaluation.planning_cv.score import load_cases, score_case, summarize
 AGENT = "cv_analysis"
 DEFAULT_BUDGET_USD = 2.0
 CAVEAT = (
-    "Small hand-written set (8 cases); compare models only within this run."
+    "Small hand-written set (8 cases); compare models only within this run. "
+    "p50/p90 exclude failed calls (see the json and err columns); accuracy "
+    "counts scored calls only, acc_all counts a failed call as 0 correct."
 )
 
 ClientFactory = Callable[[LlmSettings, Budget, CallLogger], Any]
@@ -95,11 +106,25 @@ def run_benchmark(
     return rows
 
 
+def _git_commit() -> str | None:
+    """Short SHA of the checkout this file lives in; None when git cannot say."""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True, text=True, timeout=10, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
 def _one_call(
     client: Any, model: str, case: dict[str, Any], repeat: int
 ) -> dict[str, Any]:
     row: dict[str, Any] = {
         "model": model, "case": case["id"], "repeat": repeat,
+        "key_items": len(case["key"]["evidenced"]) + len(case["key"]["gaps"]),
         "seconds": 0.0, "cost_usd": None, "score": None, "error": None,
     }
     start = time.monotonic()
@@ -121,21 +146,26 @@ def _one_call(
 
 
 def _table(summary: dict[str, dict[str, Any]]) -> str:
+    """One line per model, best ``accuracy_all`` first."""
+
     def f(v: Any, spec: str) -> str:
         return "-" if v is None else format(v, spec)
 
     head = (
-        f"{'model':<42}{'calls':>6}{'ok':>4}{'acc':>7}{'false':>6}{'inv%':>6}"
-        f"{'mix%':>6}{'p50s':>7}{'p90s':>7}{'json':>5}{'err':>5}{'usd':>9}"
+        f"{'model':<42}{'calls':>6}{'ok':>4}{'acc_all':>8}{'acc':>6}{'false':>6}"
+        f"{'inv%':>6}{'mix%':>6}{'p50s':>7}{'p90s':>7}{'json':>5}{'err':>5}"
+        f"{'usd':>9}{'usd?':>5}"
     )
     lines = [head]
-    for model, s in summary.items():
+    ranked = sorted(summary.items(), key=lambda kv: -kv[1]["accuracy_all"])
+    for model, s in ranked:
         lines.append(
-            f"{model:<42}{s['calls']:>6}{s['ok']:>4}{s['accuracy']:>7.2f}"
-            f"{s['false_evidence']:>6}{100 * s['invented_rate']:>6.1f}"
-            f"{100 * s['mixed_rate']:>6.1f}{f(s['p50_s'], '.1f'):>7}"
-            f"{f(s['p90_s'], '.1f'):>7}{s['json_failures']:>5}{s['errors']:>5}"
-            f"{s['cost_usd']:>9.4f}"
+            f"{model:<42}{s['calls']:>6}{s['ok']:>4}{s['accuracy_all']:>8.2f}"
+            f"{s['accuracy']:>6.2f}{s['false_evidence']:>6}"
+            f"{100 * s['invented_rate']:>6.1f}{100 * s['mixed_rate']:>6.1f}"
+            f"{f(s['p50_s'], '.1f'):>7}{f(s['p90_s'], '.1f'):>7}"
+            f"{s['json_failures']:>5}{s['errors']:>5}"
+            f"{s['cost_usd']:>9.4f}{s['cost_unknown']:>5}"
         )
     return "\n".join(lines)
 
@@ -185,6 +215,8 @@ def main(
         "repeats": args.repeats,
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "case_ids": [c["id"] for c in cases],
+        "prompt_sha": hashlib.sha256(CV_ANALYSIS_SYS.encode("utf-8")).hexdigest()[:12],
+        "git_commit": _git_commit(),
         "budget_usd": args.budget,
         "agent_settings": {
             "temperature": base.temperature,

@@ -50,12 +50,6 @@
           "star schema",
           "mô hình dữ liệu"
         ]
-      },
-      {
-        "skill": "PostgreSQL",
-        "aliases": [
-          "Postgres"
-        ]
       }
     ],
     "gaps": [

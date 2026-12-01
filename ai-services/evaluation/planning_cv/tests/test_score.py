@@ -47,10 +47,43 @@ def test_alias_match_counts_as_correct():
     assert s["key_items"] == 1 and s["correct"] == 1
 
 
-def test_skill_matches_is_casefold_and_exact():
+def test_skill_matches_is_casefold_and_exact_on_the_whole_name():
     assert skill_matches(" KAFKA ", KAFKA)
-    assert skill_matches("Message Queue", KAFKA)
-    assert not skill_matches("Kafka Streams", KAFKA)  # equality, not substring
+    assert skill_matches("Message   Queue", KAFKA)
+    assert not skill_matches("Kafka Streams", KAFKA)  # no substring matching
+
+
+@pytest.mark.parametrize(
+    "name,skill,expected",
+    [
+        ("Prometheus/Grafana", "Prometheus", True),
+        ("Prometheus/Grafana", "Grafana", True),
+        ("Kubernetes (EKS)", "Kubernetes", True),
+        ("Kubernetes (EKS)", "EKS", True),
+        ("Java/Spring Boot", "Java", True),
+        ("Java/Spring Boot", "Spring Boot", True),
+        ("Python, Docker & SQL", "Docker", True),
+        ("Redis + PostgreSQL", "PostgreSQL", True),
+        ("Docker | Kubernetes", "Kubernetes", True),
+        ("Python and SQL", "SQL", True),
+        ("Python và SQL", "Python", True),
+        ("JavaScript", "Java", False),
+        ("Kubernetes (EKS)", "Kube", False),
+        ("Candy", "and", False),  # the word split needs spaces around "and"
+        ("CI/CD", "CI/CD", True),  # the whole name still matches first
+        ("C++", "C++", True),
+    ],
+)
+def test_skill_matches_segments(name, skill, expected):
+    assert skill_matches(name, {"skill": skill, "aliases": []}) is expected
+
+
+def test_skill_matches_alias_is_not_a_substring_either():
+    llm = {"skill": "LLM APIs", "aliases": ["LLM"]}
+    assert skill_matches("LLM", llm) and skill_matches("LLM / tool calling", llm)
+    assert not skill_matches("LLM evaluation", llm)
+    assert skill_matches("Real-time event processing", {"skill": "Kafka", "aliases": ["real-time event processing"]})
+    assert skill_matches("Cafe\u0301", {"skill": "Caf\u00e9", "aliases": []})  # NFC/NFD
 
 
 def test_evidence_without_real_quote_is_not_correct():
@@ -106,6 +139,8 @@ def test_mixed_script_quote_is_flagged():
     [
         ("Привет Kafka", True),
         ("Kafka ใช้งาน", True),
+        ("p99 dưới 200µs, α = 0.05, Ω", False),  # micro sign and Greek letters are fine
+        ("系统", True),
         ("Xây dựng hệ thống 24/7, p99 < 200ms (2021–2023)!", False),
         ("Hệ thống Đà Nẵng ĐÃ chạy", False),
         ("hệ thống", False),  # NFD Vietnamese: combining marks are fine
@@ -116,11 +151,14 @@ def test_mixed_script_cases(quote, flagged):
     assert s["mixed_script_quotes"] == int(flagged)
 
 
-def row(model="m", seconds=1.0, cost=0.01, score=None, error=None):
-    return {
+def row(model="m", seconds=1.0, cost=0.01, score=None, error=None, key_items=None):
+    r = {
         "model": model, "case": "c", "repeat": 1, "seconds": seconds,
         "cost_usd": cost, "score": score, "error": error,
     }
+    if key_items is not None:
+        r["key_items"] = key_items
+    return r
 
 
 def sc(key_items=4, correct=3, false_evidence=0, quotes=4, invented=0, mixed=0):
@@ -161,11 +199,32 @@ def test_summarize_failures_are_split_and_excluded_from_latency():
     assert out["ok"] == 1 and out["calls"] == 3
 
 
+def test_summarize_accuracy_all_counts_failed_calls_as_zero_correct():
+    rows = [
+        row(score=sc(key_items=4, correct=4), key_items=4),
+        row(error="LlmOutputError", key_items=6),
+    ]
+    out = summarize(rows)["m"]
+    assert out["accuracy"] == pytest.approx(1.0)  # scored rows only
+    assert out["accuracy_all"] == pytest.approx(4 / 10)
+
+
+def test_summarize_accuracy_all_falls_back_to_the_score_key_size():
+    out = summarize([row(score=sc(key_items=5, correct=5))])["m"]
+    assert out["accuracy_all"] == pytest.approx(1.0)
+
+
+def test_summarize_counts_unknown_costs():
+    rows = [row(score=sc(), cost=None), row(score=sc(), cost=0.5), row(error="LlmTimeout", cost=None)]
+    out = summarize(rows)["m"]
+    assert out["cost_unknown"] == 2 and out["cost_usd"] == pytest.approx(0.5)
+
+
 def test_summarize_groups_by_model_and_handles_no_success():
     rows = [row(model="a", score=sc()), row(model="b", error="LlmTimeout")]
     out = summarize(rows)
     assert set(out) == {"a", "b"}
-    assert out["b"]["p50_s"] is None and out["b"]["accuracy"] == 0.0
+    assert out["b"]["p50_s"] is None and out["b"]["accuracy"] == 0.0 and out["b"]["accuracy_all"] == 0.0
 
 
 def test_summarize_zero_quotes_gives_zero_rates():
@@ -221,11 +280,23 @@ def test_gaps_are_really_absent_from_the_cv_and_evidence_is_present():
             assert any(n.casefold() in cv for n in names), (c["id"], item["skill"])
 
 
+def test_every_key_skill_appears_in_its_jd():
+    for c in load_cases(CASES_DIR):
+        jd = c["jd"].casefold()
+        for item in c["key"]["evidenced"] + c["key"]["gaps"]:
+            names = [item["skill"], *item["aliases"]]
+            assert any(n.casefold() in jd for n in names), (c["id"], item["skill"])
+
+
 def test_indirect_case_never_says_kafka_but_the_key_does():
     c = next(c for c in load_cases(CASES_DIR) if c["id"] == "indirect_vi")
     assert "kafka" not in c["cv"].casefold()
     kafka = next(i for i in c["key"]["evidenced"] if i["skill"] == "Kafka")
-    assert {"event streaming", "message queue"} <= {a.casefold() for a in kafka["aliases"]}
+    wanted = {
+        "event streaming", "message queue", "message broker", "messaging", "streaming",
+        "hàng đợi tin nhắn phân tán", "real-time event processing",
+    }
+    assert wanted <= {a.casefold() for a in kafka["aliases"]}
 
 
 def test_some_questions_name_a_key_skill_and_some_do_not():
@@ -273,24 +344,36 @@ def call_log(model, cost=0.001, total_s=0.5):
 
 
 class FakeClient:
-    """Answers with the first evidenced key skill of the case, quoting the CV."""
+    """Answers as the script says; also writes one call-log line through the logger."""
 
     def __init__(self, settings, budget, logger, script):
         self.model = settings.agents["cv_analysis"].model
         self.script = script
+        self.logger = logger
         self.calls = 0
 
     def call_with_record(self, agent, messages, result_type, *, interview_id):
         self.calls += 1
         step = self.script(self.model, interview_id, self.calls)
+        entry = call_log(self.model, cost=0.002 if isinstance(step, Exception) else 0.001)
+        # the prompt goes to the logger as a real client would send it
+        self.logger.write(entry.model_copy(update={"request_messages": messages}))
         if isinstance(step, Exception):
-            step.record = call_log(self.model, cost=0.002)
+            step.record = entry
             raise step
-        return step, call_log(self.model)
+        return step, entry
+
+
+BUILT_FOR: list[str] = []  # the model each fake client was built for
 
 
 def fake_factory(script):
-    return lambda settings, budget, logger: FakeClient(settings, budget, logger, script)
+    def build(settings, budget, logger):
+        client = FakeClient(settings, budget, logger, script)
+        BUILT_FOR.append(client.model)
+        return client
+
+    return build
 
 
 def test_run_benchmark_rows_carry_numbers_only_and_split_failures(tmp_path):
@@ -305,6 +388,7 @@ def test_run_benchmark_rows_carry_numbers_only_and_split_failures(tmp_path):
         return grounding([("Python", cvs[case_id][:30])])
 
     seen = []
+    BUILT_FOR.clear()
     settings = runner.settings_for("test/model-a", runner.load_settings())
     rows = runner.run_benchmark(
         ["test/model-a"], 1, cases, settings=runner.load_settings(),
@@ -312,14 +396,24 @@ def test_run_benchmark_rows_carry_numbers_only_and_split_failures(tmp_path):
         client_factory=fake_factory(script), on_row=seen.append,
     )
     assert settings.agents["cv_analysis"].model == "test/model-a"
+    assert BUILT_FOR == ["test/model-a"]
+    assert all(r["model"] == "test/model-a" for r in rows)
     assert [r["error"] for r in rows] == [None, "LlmOutputError", "LlmTimeout"]
     assert len(seen) == 3
     assert rows[1]["cost_usd"] == 0.002 and rows[1]["score"] is None
     assert rows[0]["score"]["quotes"] == 1
+    assert [r["key_items"] for r in rows] == [
+        len(c["key"]["evidenced"]) + len(c["key"]["gaps"]) for c in cases
+    ]  # failed rows carry the key size too
     blob = json.dumps(rows, ensure_ascii=False)
     assert "SECRET" not in blob
     for c in cases:
         assert c["cv"][:30] not in blob and c["jd"][:30] not in blob
+    log = (tmp_path / "calls.jsonl").read_text(encoding="utf-8")
+    assert len(log.splitlines()) == 3  # one line per call, content dropped
+    for c in cases:
+        assert c["cv"][:30] not in log and c["jd"][:30] not in log
+    assert "SECRET" not in log
 
 
 def test_run_benchmark_stops_on_a_config_error():
@@ -349,6 +443,7 @@ def test_main_writes_json_and_prints_no_text(tmp_path, capsys):
     cvs = {c["id"]: c["cv"] for c in cases}
     model = next(iter(runner.load_settings().prices))
     out = tmp_path / "r.json"
+    BUILT_FOR.clear()
     code = runner.main(
         ["--models", model, "--repeats", "2", "--out", str(out)],
         client_factory=fake_factory(
@@ -361,6 +456,28 @@ def test_main_writes_json_and_prints_no_text(tmp_path, capsys):
     assert set(data) == {"meta", "rows", "summary"}
     assert len(data["rows"]) == 16 and data["meta"]["repeats"] == 2
     assert model in data["summary"] and model in shown.out
-    assert (tmp_path / "r.calls.jsonl").parent == tmp_path
+    assert BUILT_FOR == [model]
+    log = (tmp_path / "r.calls.jsonl").read_text(encoding="utf-8")
+    assert len(log.splitlines()) == 16
+    meta = data["meta"]
+    assert len(meta["prompt_sha"]) == 12 and int(meta["prompt_sha"], 16) >= 0
+    assert meta["git_commit"] is None or len(meta["git_commit"]) >= 7
+    assert "accuracy_all" in data["summary"][model]
+    assert "p50/p90 exclude failed calls" in meta["caveat"]
+    assert all("key_items" in r for r in data["rows"])
+    for c in cases:
+        assert c["cv"][:25] not in log
     for c in cases:
         assert c["cv"][:25] not in shown.out + shown.err + json.dumps(data, ensure_ascii=False)
+
+
+def test_table_is_sorted_by_accuracy_all_and_shows_both_accuracies():
+    rows = [
+        row(model="slow-but-ok", score=sc(key_items=4, correct=3), key_items=4),
+        row(model="flaky", score=sc(key_items=4, correct=4), key_items=4),
+        row(model="flaky", error="LlmOutputError", key_items=4),
+        row(model="best", score=sc(key_items=4, correct=4), key_items=4),
+    ]
+    table = runner._table(summarize(rows)).splitlines()
+    assert "acc_all" in table[0] and "acc" in table[0] and "err" in table[0]
+    assert [line.split()[0] for line in table[1:]] == ["best", "slow-but-ok", "flaky"]

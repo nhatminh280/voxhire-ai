@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
@@ -30,22 +31,42 @@ def load_cases(directory: Path = CASES_DIR) -> list[dict[str, Any]]:
     ]
 
 
+_SPACES = re.compile(r"\s+")
+_SEGMENT_SPLIT = re.compile(r"[/,&()+|]|\s(?:and|và)\s")
+
+
+def _norm(text: str) -> str:
+    """NFC, casefold, runs of whitespace merged."""
+    return _SPACES.sub(" ", unicodedata.normalize("NFC", text).casefold()).strip()
+
+
 def skill_matches(name: str, item: dict[str, Any]) -> bool:
-    """True when ``name`` equals the key item's skill or one alias (casefold)."""
-    given = name.strip().casefold()
-    return any(
-        given == s.strip().casefold() for s in [item["skill"], *item["aliases"]]
-    )
+    """True when the model's skill ``name`` is the key item's skill or an alias.
+
+    The name is normalized (NFC, casefold, spaces merged) and also cut into
+    segments on ``/ , & ( ) + |`` and the words " and " / " và " (so
+    ``Prometheus/Grafana`` or ``Kubernetes (EKS)`` count for each part). The whole
+    name or any trimmed segment must EQUAL the key skill or an alias; there is no
+    substring matching ("Java" is not "JavaScript", "LLM" is not "LLM evaluation").
+    """
+    wanted = {_norm(w) for w in [item["skill"], *item["aliases"]]}
+    given = _norm(name)
+    candidates = {given, *(seg.strip() for seg in _SEGMENT_SPLIT.split(given))}
+    return bool(candidates & wanted - {""})
 
 
 def _is_mixed_script(quote: str) -> bool:
     """True when a letter is neither Latin nor a combining mark.
 
     Latin (with the Vietnamese accents), digits, punctuation, symbols and spaces
-    are fine; any other script (CJK, Cyrillic, Thai...) flags the quote.
+    are fine, and so are the micro sign and the Greek block (units and maths such
+    as "200µs", "α = 0.05"); any other script (CJK, Cyrillic, Thai...) flags the
+    quote.
     """
     for ch in quote:
-        if ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN"):
+        if not ch.isalpha() or ch == "\u00b5" or "\u0370" <= ch <= "\u03ff":
+            continue
+        if not unicodedata.name(ch, "").startswith("LATIN"):
             return True
     return False
 
@@ -97,9 +118,12 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """One summary per model from the rows of a run.
 
     A row is ``{"model", "case", "repeat", "seconds", "cost_usd", "score",
-    "error"}``: ``score`` is None and ``error`` is an exception class name when
-    the call failed. Accuracy and the rates use the scored rows; latency uses
-    successful calls only; cost sums every call that was charged.
+    "error", "key_items"}``: ``score`` is None and ``error`` is an exception
+    class name when the call failed; ``key_items`` is the size of the case's key
+    (read from ``score`` when absent). ``accuracy`` and the rates use the scored
+    rows; ``accuracy_all`` counts a failed call as 0 correct out of its full key;
+    latency uses successful calls only; cost sums every call that was charged and
+    ``cost_unknown`` counts the rows with no cost.
     """
     by_model: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
@@ -111,10 +135,14 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         failed = [r["error"] for r in rs if r["error"] is not None]
         total = lambda key: sum(s[key] for s in scored)  # noqa: E731
         cost = sum(r["cost_usd"] or 0.0 for r in rs)
+        key_all = sum(
+            r.get("key_items") or (r["score"] or {}).get("key_items", 0) for r in rs
+        )
         out[model] = {
             "calls": len(rs),
             "ok": len(scored),
             "accuracy": _ratio(total("correct"), total("key_items")),
+            "accuracy_all": _ratio(total("correct"), key_all),
             "false_evidence": total("false_evidence"),
             "invented_rate": _ratio(total("invented_quotes"), total("quotes")),
             "mixed_rate": _ratio(total("mixed_script_quotes"), total("quotes")),
@@ -123,6 +151,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "json_failures": sum(e in JSON_ERRORS for e in failed),
             "errors": sum(e not in JSON_ERRORS for e in failed),
             "cost_usd": cost,
+            "cost_unknown": sum(r["cost_usd"] is None for r in rs),
             "cost_per_call_usd": cost / len(rs),
         }
     return out

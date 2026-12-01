@@ -38,7 +38,11 @@
           "xử lý sự kiện thời gian thực",
           "hàng đợi tin nhắn",
           "event processing",
-          "streaming"
+          "streaming",
+          "hàng đợi tin nhắn phân tán",
+          "real-time event processing",
+          "messaging",
+          "message broker"
         ]
       },
       {
