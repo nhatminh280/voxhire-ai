@@ -454,6 +454,14 @@ def test_no_question_with_evidence_shows_the_evidence_summary():
     assert _cv(ctx, None) == "Python: Flask API; Kafka: consumer lag"  # step 3, never the CV text
 
 
+def test_skill_java_matches_java_plus_spring_but_c_still_not_c_plus_plus():
+    java = [SkillEvidence(name="Java", evidence="ev-java")]
+    assert _cv_line(_cv_ctx(_v2_question("Bạn dùng Java+Spring thế nào?"), java)) == "ev-java"
+    c_only = [SkillEvidence(name="C", evidence="ev-c")]
+    for text in ("Bạn dùng C++ thế nào?", "Bạn dùng C# thế nào?"):
+        assert _cv_line(_cv_ctx(_v2_question(text), c_only)) == "C: ev-c"
+
+
 def test_no_match_shows_the_evidence_summary_capped():
     ev = [SkillEvidence(name="Python", evidence="x" * 160), SkillEvidence(name="Kafka", evidence="y" * 160)]
     line = _cv_line(_cv_ctx(_v2_question("Kể về một lần bạn xử lý sự cố"), ev))

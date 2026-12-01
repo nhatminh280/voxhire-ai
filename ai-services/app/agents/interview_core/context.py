@@ -99,11 +99,12 @@ def _fold(text: str) -> str:
 def _names(text: str, name: str) -> bool:
     """``name`` appears in ``text`` as a whole word: no letter or digit right before or after (so "Java" is not in
     "JavaScript", while "C++", ".NET", "CI/CD" and "Node.js" still match; ``\\b`` fails on a name edged by a symbol).
-    A ``+`` or ``#`` right after also counts as part of the word, so the skill "C" is not in "C++" or "C#"."""
+    A ``++`` or ``#`` right after also counts as part of the word, so the skill "C" is not in "C++" or "C#" (a single
+    ``+`` does not: "Java+Spring" has Java)."""
     text, name = unicodedata.normalize("NFC", text), unicodedata.normalize("NFC", name.strip())
     if not name:  # a blank name would match every question
         return False
-    return re.search(rf"(?<![^\W_]){re.escape(name)}(?![^\W_]|[+#])", text, re.IGNORECASE) is not None
+    return re.search(rf"(?<![^\W_]){re.escape(name)}(?![^\W_]|\+\+|#)", text, re.IGNORECASE) is not None
 
 
 def _cv(ctx: InterviewContext, question: QaQuestion | None) -> str:

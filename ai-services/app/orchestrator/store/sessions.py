@@ -374,13 +374,13 @@ class SessionStore(SweepMixin):
 
     async def _analyze_cv(self, session_id: str, request: InterviewRequest, purges: int, body_hash: str) -> None:
         """Background task of ``create_v2`` (spec 4.2): run the CV analysis in the ``orch-cv`` pool, outside every lock,
-        and attach the plan with ``send(caller="sweeper")`` (``cv_plan_ready``; the FSM ignores it when the session ended
-        or already has a plan, or its body hash is not ``body_hash``, the body this analysis read). ``create_v2`` does not
-        wait for it. ``purges`` is the count of deletes of this id when the session was created: if it changed, the id was deleted (and maybe made again) meanwhile, so the plan is
-        dropped (``stale``) rather than put on another session. It never raises but for its own cancellation
-        (``close_cv``): a failed analysis, a session deleted meanwhile (``KeyError``) or any other error leaves the
-        session as it is. Logs: id, outcome, error type and seconds only, never the CV or the JD; ``attached`` and
-        ``no_plan`` at INFO, the rest at WARNING.
+        and attach the plan with ``send(caller="sweeper")`` (``cv_plan_ready``; the FSM ignores it when the session
+        ended or already has a plan, or its body hash is not ``body_hash``, the body this analysis read).
+        ``create_v2`` does not wait for it. ``purges`` is the count of deletes of this id when the session was created:
+        if it changed, the id was deleted (and maybe made again) meanwhile, so the plan is dropped (``stale``) rather
+        than put on another session. It never raises but for its own cancellation (``close_cv``): a failed analysis, a
+        session deleted meanwhile (``KeyError``) or any other error leaves the session as it is. Logs: id, outcome,
+        seconds only, never the CV or the JD; ``attached`` and ``no_plan`` at INFO, the rest at WARNING.
         """
         analyzer, pool = self._cv_analyzer, self._cv_pool
         assert analyzer is not None and pool is not None  # only started when there is one
