@@ -45,6 +45,18 @@ PERSONAL_KEYWORDS = (
     "ngày sinh",
 )
 
+# Behavioral themes by keyword (English / Vietnamese); a question with none of them counts as "other".
+THEMES = {
+    "disagreement": ("disagree", "disagreement", "conflict", "bất đồng", "xung đột", "mâu thuẫn"),
+    "mistake": ("mistake", "failure", "incident", "outage", "went wrong", "lỗi", "sai sót", "sự cố", "thất bại"),
+    "deadline": ("deadline", "priorit", "tight", "trễ hạn", "hạn chót", "ưu tiên", "áp lực"),
+    "learning": ("learn", "new technology", "new tool", "unfamiliar", "học", "công nghệ mới"),
+    "feedback": ("feedback", "phản hồi", "góp ý"),
+    "stakeholders": ("stakeholder", "non-technical", "product manager", "customer", "client", "khách hàng", "bên liên quan"),
+    "ownership": ("ownership", "own ", "initiative", "took responsibility", "trách nhiệm", "chủ động"),
+}
+LEVEL_WORDS = ("senior", "junior", "mid-level", "entry-level", "intern", "seniority", "thâm niên", "cấp bậc")
+
 _STOP = frozenset(
     """that this with from have your what when which where about would could should their there been were
     into over than then them they also each such more most some very using used use work worked team the and for
@@ -85,6 +97,17 @@ def personal_hits(texts: list[str]) -> list[str]:
     return [k for k in PERSONAL_KEYWORDS if any(_contains(t, k) for t in texts)]
 
 
+def theme_of(text: str) -> str:
+    """The behavioral theme of a question by keyword; ``other`` when none matches."""
+    t = _norm(text)
+    return next((name for name, keys in THEMES.items() if any(k in t for k in keys)), "other")
+
+
+def level_mentions(texts: list[str]) -> int:
+    """How many question texts name a seniority level (the level is for depth only, never for the text)."""
+    return sum(any(_contains(t, w) for w in LEVEL_WORDS) for t in texts)
+
+
 def duplicates(questions: list[SuggestedQuestion], existing: list[str]) -> int:
     """How many suggested questions equal (casefold, whitespace collapsed) an existing HR question."""
     have = {" ".join(q.split()).casefold() for q in existing}
@@ -123,6 +146,14 @@ def grounded(questions: list[SuggestedQuestion], plan: PlanContract | None) -> d
     return {"k": by_skill + by_word, "n": len(qa), "by_skill": by_skill, "by_word": by_word}
 
 
+def expected_lang(questions: list[SuggestedQuestion], lang: str) -> dict[str, int] | None:
+    """For a Vietnamese case: how many non-empty `expected` lines have a Vietnamese letter; ``None`` for English."""
+    if lang != "vi":
+        return None
+    lines = [q.expected for q in questions if q.expected.strip()]
+    return {"k": sum(has_vi_marks(x) for x in lines), "n": len(lines)}
+
+
 def check_case(case: dict[str, Any], questions: list[SuggestedQuestion] | None, plan: PlanContract | None) -> dict[str, Any]:
     """The automatic checks of one case (pure; no model)."""
     qs = questions or []
@@ -138,6 +169,9 @@ def check_case(case: dict[str, Any], questions: list[SuggestedQuestion] | None, 
         "grounded": grounded(qs, plan),
         "personal": personal_hits(texts + [q.expected for q in qs]),
         "duplicates": duplicates(qs, existing),
+        "expected_lang": expected_lang(qs, case.get("lang", "vi")),
+        "themes": sorted({theme_of(q.text) for q in qs if q.tag == "behavioral"}),
+        "level_mentions": level_mentions(texts),
     }
 
 
@@ -204,6 +238,11 @@ def _g(c: dict[str, Any]) -> str:
     return "n/a" if g is None else f"{g['k']}/{g['n']}"
 
 
+def _x(c: dict[str, Any]) -> str:
+    x = c["expected_lang"]
+    return "-" if x is None else f"{x['k']}/{x['n']}"
+
+
 def _ok(flag: bool) -> str:
     return "ok" if flag else "FAIL"
 
@@ -212,13 +251,20 @@ def summary_line(results: list[dict[str, Any]]) -> str:
     """One line with the totals of every check."""
     cs = [r["checks"] for r in results]
     g = [c["grounded"] for c in cs if c["grounded"] is not None]
+    ex = [c["expected_lang"] for c in cs if c["expected_lang"]]
+    themes = [t for c in cs for t in c["themes"]]
+    two = sum(len(c["themes"]) >= 2 for c in cs)
     return (
         f"runs {len(results)}; 3+2 ok {sum(c['count_ok'] for c in cs)}/{len(cs)}; "
         f"language ok {sum(c['language_ok'] for c in cs)}/{len(cs)}; "
         f"grounded qa {sum(x['k'] for x in g)}/{sum(x['n'] for x in g)} ({len(g)} cases with an analysis); "
         f"personal-data hits {sum(len(c['personal']) for c in cs)}; "
         f"duplicates of HR questions {sum(c['duplicates'] for c in cs)}; "
-        f"failed cases {sum(r['failed'] for r in results)}"
+        f"failed cases {sum(r['failed'] for r in results)}; "
+        f"expected in the session language (vi cases) {sum(x['k'] for x in ex)}/{sum(x['n'] for x in ex)}; "
+        f"runs with 2 different behavioral themes {two}/{len(cs)}, themes seen {len(set(themes))}, "
+        f"runs with a disagreement question {sum('disagreement' in c['themes'] for c in cs)}/{len(cs)}; "
+        f"questions that mention the level {sum(c['level_mentions'] for c in cs)}"
     )
 
 
@@ -241,15 +287,16 @@ def write_report(path: Path, results: list[dict[str, Any]], *, model: str, commi
         "",
         summary_line(results),
         "",
-        "| case / run | lang | level | skills / quotes | 3+2 | language | grounded qa | personal data | duplicates | seconds | cost |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| case / run | lang | level | skills / quotes | 3+2 | language | grounded qa | personal data | duplicates | expected in language | behavioral themes | level mentions | seconds | cost |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results:
         c = r["checks"]
         sq = "-" if r["skills"] is None else f"{r['skills']} / {r['evidence']}"
         lines.append(
             f"| {r['id']} #{r['repeat']} | {r['lang']} | {r['level']} | {sq} | {c['qa']}+{c['behavioral']} {_ok(c['count_ok'])} "
-            f"| {_ok(c['language_ok'])} | {_g(c)} | {len(c['personal'])} | {c['duplicates']} | {r['seconds']:.1f} "
+            f"| {_ok(c['language_ok'])} | {_g(c)} | {len(c['personal'])} | {c['duplicates']} "
+            f"| {_x(c)} | {', '.join(c['themes']) or '-'} | {c['level_mentions']} | {r['seconds']:.1f} "
             f"| ${r['cost']:.4f} |"
         )
     for r in results:
@@ -267,6 +314,8 @@ def write_report(path: Path, results: list[dict[str, Any]], *, model: str, commi
             f"grounded qa: {_g(c)}"
             + (f" (skill name {c['grounded']['by_skill']}, quote word only {c['grounded']['by_word']})" if c["grounded"] else "")
             + f"; personal-data hits: {', '.join(c['personal']) or 'none'}; duplicates: {c['duplicates']}; "
+            f"expected in language: {_x(c)}; behavioral themes: {', '.join(c['themes']) or '-'}; "
+            f"level mentions: {c['level_mentions']}; "
             f"seconds: {r['seconds']:.1f}",
         ]
         if r["failed"]:

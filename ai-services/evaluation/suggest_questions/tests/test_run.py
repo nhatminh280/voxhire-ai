@@ -180,3 +180,33 @@ def test_repeats_run_every_case_each_time(tmp_path, capsys):
     text = out.read_text(encoding="utf-8")
     assert "## c1 (run 1)" in text and "## c1 (run 2)" in text and "runs 2; 3+2 ok 2/2" in text
     assert "2 runs" in capsys.readouterr().out
+
+
+def test_expected_language_share_for_vi_only():
+    from evaluation.suggest_questions.run import expected_lang
+
+    vi = [SuggestedQuestion(text="t", tag="qa", expected="giải thích rõ; đo lường", competency=ScoreColumn.technical_depth),
+          SuggestedQuestion(text="t", tag="qa", expected="active listening", competency=ScoreColumn.technical_depth),
+          SuggestedQuestion(text="t", tag="qa", expected="", competency=ScoreColumn.technical_depth)]
+    assert expected_lang(vi, "vi") == {"k": 1, "n": 2}
+    assert expected_lang(vi, "en") is None
+
+
+def test_behavioral_theme_and_level_mentions():
+    from evaluation.suggest_questions.run import level_mentions, theme_of
+
+    assert theme_of("Tell me about a disagreement with a teammate") == "disagreement"
+    assert theme_of("Kể về một lần trễ hạn và cách bạn ưu tiên") == "deadline"
+    assert theme_of("Describe your hobbies") == "other"
+    assert level_mentions(["For a senior role, how would you design it?", "How do you design it?", "Bạn thực tập (intern) thế nào"]) == 2
+
+
+def test_report_has_the_new_columns_and_summary(tmp_path):
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    (cases / "c1.json").write_text(json.dumps(case()), encoding="utf-8")
+    out = tmp_path / "r.md"
+    main(["--out", str(out), "--cases-dir", str(cases)], client=FakeClient(batch()), model="m")
+    text = out.read_text(encoding="utf-8")
+    assert "behavioral themes" in text and "questions that mention the level 0" in text
+    assert "runs with 2 different behavioral themes" in text
