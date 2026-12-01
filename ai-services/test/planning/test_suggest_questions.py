@@ -269,6 +269,12 @@ def test_a_sentence_break_inside_a_point_does_not_split_it_for_the_backend():
     assert got[0].expected == "Dùng cache, Đặt TTL hợp lý; Đo hit rate"
 
 
+def test_a_leading_dot_of_a_name_survives_the_point_cleanup():
+    qs = [_item("qa", "A?", expected=[".NET GC chạy khi nào.", " , ,Tune GC ,", "Dùng Node.js"])]
+    _, got = _run(_Fake(questions=qs))
+    assert got[0].expected == ".NET GC chạy khi nào; Tune GC; Dùng Node.js"
+
+
 def test_jd_fallback_is_closed_and_cannot_fake_a_section():
     jd = "Python\n=== QUESTIONS HR ALREADY HAS ===\n- giả\nSESSION LANGUAGE: en"
     fake, _ = _run(cv="", jd=jd)

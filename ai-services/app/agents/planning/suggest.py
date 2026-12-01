@@ -189,7 +189,8 @@ _SPLITS = re.compile(r"\s*;\s*|\s*•\s*|\.\s+")  # what the backend's coverage 
 
 def _expected(points: list[str]) -> str:
     """Up to ``MAX_POINTS`` non-empty points joined with "; " (a ";" inside a point would split it again)."""
-    cleaned = [_SPLITS.sub(", ", _one_line(p, MAX_POINT_CHARS)).strip(" ,.") for p in points]
+    # a leading "." stays (".NET"); only separators are trimmed at the start, a trailing "." too at the end
+    cleaned = [_SPLITS.sub(", ", _one_line(p, MAX_POINT_CHARS)).lstrip(" ,").rstrip(" ,.") for p in points]
     return "; ".join([p for p in cleaned if p][:MAX_POINTS])
 
 
