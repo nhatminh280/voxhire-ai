@@ -20,6 +20,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
@@ -307,9 +308,13 @@ class SessionStore(SweepMixin):
         self.grading_wake: asyncio.Event | None = None
         # v2 CV analysis (spec 4.2): ``create_v2`` starts it in the background for a screening / ai session with a CV; the
         # plan comes back through ``send(caller="sweeper")`` as ``cv_plan_ready``. ``_cv_tasks`` keeps a strong
-        # reference to each task (the loop holds only a weak one) and each drops itself when done.
+        # reference to each task (the loop holds only a weak one) and each drops itself when done. The analyzer runs in
+        # its own small pool (``orch-cv``), not the default one: a burst of slow model calls must not hold the threads
+        # that every session's FSM step and checkpoint I/O use (same reason as ``JobRunner`` and ``GraderLoop``).
         self._cv_analyzer = cv_analyzer
         self._cv_tasks: set[asyncio.Task[None]] = set()
+        self._cv_pool: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(max_workers=2, thread_name_prefix="orch-cv") if cv_analyzer is not None else None)
 
     # ----- public API ------------------------------------------------------------------
 
@@ -360,29 +365,52 @@ class SessionStore(SweepMixin):
             self._sessions[session_id] = session
             view = await self._view(session, created=True, index=True)
             if self._cv_analyzer is not None and ai_speaks(ctx) and ctx.request.cv.strip():
-                task = asyncio.get_running_loop().create_task(self._analyze_cv(session_id, ctx.request))
+                task = asyncio.get_running_loop().create_task(
+                    self._analyze_cv(session_id, ctx.request, self._purges.get(session_id, 0)))
                 self._cv_tasks.add(task)  # a strong reference: the loop keeps only a weak one
                 task.add_done_callback(self._cv_tasks.discard)
             return view
 
-    async def _analyze_cv(self, session_id: str, request: InterviewRequest) -> None:
-        """Background task of ``create_v2`` (spec 4.2): run the CV analysis in a thread, outside every lock, and attach
-        the plan with ``send(caller="sweeper")`` (``cv_plan_ready``; the FSM ignores it when the session ended or
-        already has a plan). ``create_v2`` does not wait for it. It never raises: a failed analysis, a session deleted
-        meanwhile (``KeyError``) or any other error leaves the session as it is. Logs: id, outcome, error type and
-        seconds only, never the CV or the JD."""
-        analyzer = self._cv_analyzer
-        assert analyzer is not None  # only started when there is one
+    async def _analyze_cv(self, session_id: str, request: InterviewRequest, purges: int) -> None:
+        """Background task of ``create_v2`` (spec 4.2): run the CV analysis in the ``orch-cv`` pool, outside every lock,
+        and attach the plan with ``send(caller="sweeper")`` (``cv_plan_ready``; the FSM ignores it when the session ended
+        or already has a plan). ``create_v2`` does not wait for it. ``purges`` is the count of deletes of this id when
+        the session was created: if it changed, the id was deleted (and maybe made again) meanwhile, so the plan is
+        dropped (``stale``) rather than put on another session. It never raises but for its own cancellation
+        (``close_cv``): a failed analysis, a session deleted meanwhile (``KeyError``) or any other error leaves the
+        session as it is. Logs: id, outcome, error type and seconds only, never the CV or the JD; ``attached`` and
+        ``no_plan`` at INFO, the rest at WARNING.
+        """
+        analyzer, pool = self._cv_analyzer, self._cv_pool
+        assert analyzer is not None and pool is not None  # only started when there is one
         start, outcome = time.monotonic(), "no_plan"
         try:
-            plan = await asyncio.to_thread(analyzer, session_id, request)
+            plan = await asyncio.get_running_loop().run_in_executor(pool, analyzer, session_id, request)
             if plan is not None:
-                await self.send(session_id, {"type": "cv_plan_ready", "plan": plan.model_dump(mode="json")},
-                                caller="sweeper")
-                outcome = "attached"
+                if self._purges.get(session_id, 0) != purges:
+                    outcome = "stale"
+                else:
+                    await self.send(session_id, {"type": "cv_plan_ready", "plan": plan.model_dump(mode="json")},
+                                    caller="sweeper")
+                    outcome = "attached"
+        except asyncio.CancelledError:
+            logger.warning("session %s cv analysis: cancelled, %.1fs", session_id, time.monotonic() - start)
+            raise
         except Exception as exc:  # noqa: BLE001 - a background task must never break the session
             outcome = f"failed:{type(exc).__name__}"
-        logger.info("session %s cv analysis: %s, %.1fs", session_id, outcome, time.monotonic() - start)
+        level = logging.INFO if outcome in ("attached", "no_plan") else logging.WARNING
+        logger.log(level, "session %s cv analysis: %s, %.1fs", session_id, outcome, time.monotonic() - start)
+
+    async def close_cv(self) -> None:
+        """At shutdown: cancel the CV analyses not done and stop their pool. A call already inside the LLM cannot be
+        stopped; its thread ends on its own and its plan is dropped. The sessions are untouched (no plan)."""
+        tasks = list(self._cv_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if self._cv_pool is not None:
+            self._cv_pool.shutdown(wait=False, cancel_futures=True)
 
     async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
                    action_filter: ActionFilter | None = None,

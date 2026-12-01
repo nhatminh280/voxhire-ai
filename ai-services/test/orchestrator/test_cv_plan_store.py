@@ -32,10 +32,12 @@ class FakeAnalyzer:
         self.outcome = cv_plan() if outcome is None else outcome
         self.gate = gate
         self.calls: list[tuple[str, str]] = []
+        self.threads: list[str] = []
         self.entered = threading.Event()
 
     def __call__(self, interview_id, request):
         self.calls.append((interview_id, request.cv))
+        self.threads.append(threading.current_thread().name)
         self.entered.set()
         if self.gate is not None and not self.gate.wait(BOUND):
             raise TimeoutError("gate never opened")
@@ -70,6 +72,7 @@ async def test_analysis_runs_once_and_attaches_the_plan(tmp_path):
     plan = await plan_of(store, spec.session_id)
     assert plan is not None and plan.source == "planning-cv"
     assert not store._cv_tasks  # the task left the set when it was done
+    assert all(name.startswith("orch-cv") for name in analyzer.threads)  # its own pool, not the default executor
 
 
 async def test_create_returns_before_the_analysis_ends(tmp_path):
@@ -104,6 +107,7 @@ async def test_same_body_twice_analyzes_once(tmp_path):
 @pytest.mark.parametrize("session_type, mode, cv", [
     ("oa", None, "3 nam Python"),
     ("human", "quan_sat", "3 nam Python"),
+    ("screening", "quan_sat", "3 nam Python"),
     ("screening", "ai", ""),
     ("screening", "ai", "   \n"),
 ])
@@ -135,6 +139,10 @@ async def test_analyzer_none_or_error_leaves_the_session_as_before(tmp_path, out
     assert len(analyzer.calls) == 1
     assert await plan_of(store, spec.session_id) is None
     assert "boom" not in caplog.text  # the log keeps the error type, never its text
+    want = "no_plan" if outcome == "none" else "failed:RuntimeError"
+    records = [r for r in caplog.records if "cv analysis" in r.getMessage()]
+    assert len(records) == 1 and want in records[0].getMessage()
+    assert records[0].levelno == (logging.INFO if outcome == "none" else logging.WARNING)
     view = await store.send(spec.session_id, JOINED, caller="backend")
     assert view.rejected == []
 
@@ -154,7 +162,8 @@ async def test_session_deleted_before_the_analysis_ends_is_quiet(tmp_path, caplo
         gate.set()
     with caplog.at_level(logging.INFO):
         await finished(store)  # gather raises if the task leaked an exception
-    assert "failed:KeyError" in caplog.text  # the plan came after the delete: the send found no session
+    assert "cv analysis: stale" in caplog.text  # the plan came after the delete: dropped, never sent
+    assert [r.levelno for r in caplog.records if "cv analysis" in r.getMessage()] == [logging.WARNING]
     with pytest.raises(KeyError):
         await store.get(sid)
 
@@ -168,3 +177,45 @@ async def test_cv_plan_ready_from_backend_is_refused(tmp_path):
         with pytest.raises(BadRequest):
             await store.send(spec.session_id, event, caller=caller)
     assert await plan_of(store, spec.session_id) is None
+
+
+async def test_session_recreated_during_the_analysis_does_not_get_the_old_plan(tmp_path, caplog):
+    gate = threading.Event()
+    analyzer = FakeAnalyzer(gate=gate)
+    store = make_store(analyzer, tmp_path)
+    spec = make_spec()
+    sid = spec.session_id
+    try:
+        await store.create_v2(spec)
+        assert await asyncio.to_thread(analyzer.entered.wait, BOUND)
+        await store.send(sid, {"type": "hr_decision", "choice": "cancel", "actor": "hr:u1"}, caller="backend")
+        await store.delete(sid)
+        await store.create_v2(spec)  # the same id again: a new session with its own analysis
+        assert len(store._cv_tasks) == 2
+    finally:
+        gate.set()
+    with caplog.at_level(logging.INFO):
+        await finished(store)
+    messages = [r.getMessage() for r in caplog.records if "cv analysis" in r.getMessage()]
+    assert sum("stale" in m for m in messages) == 1 and sum("attached" in m for m in messages) == 1
+    assert (await plan_of(store, sid)).source == "planning-cv"  # the plan of the new session's own analysis
+    assert len(analyzer.calls) == 2
+
+
+async def test_close_cv_cancels_pending_analyses(tmp_path, caplog):
+    gate = threading.Event()
+    analyzer = FakeAnalyzer(gate=gate)
+    store = make_store(analyzer, tmp_path)
+    spec = make_spec()
+    try:
+        await store.create_v2(spec)
+        assert await asyncio.to_thread(analyzer.entered.wait, BOUND)
+        with caplog.at_level(logging.INFO):
+            await asyncio.wait_for(store.close_cv(), BOUND)
+        assert not store._cv_tasks
+        assert any("cancelled" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
+        assert await plan_of(store, spec.session_id) is None
+        with pytest.raises(RuntimeError):  # the pool is shut down: nothing more can be queued
+            store._cv_pool.submit(lambda: None)
+    finally:
+        gate.set()

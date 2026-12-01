@@ -27,9 +27,9 @@ def make_cv_analyzer() -> CvAnalyzer:
         try:
             settings = load_settings()
             client = LlmClient(settings, Budget(settings.budget_usd), shared_call_logger())
+            return analyze_cv(request, client, interview_id=interview_id)
         except Exception as exc:  # noqa: BLE001 - a session must never break here
-            logger.warning("session %s cv analysis not started: %s", interview_id, type(exc).__name__)
+            logger.warning("session %s cv analysis not run: %s", interview_id, type(exc).__name__)
             return None
-        return analyze_cv(request, client, interview_id=interview_id)
 
     return analyze
