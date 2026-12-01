@@ -91,6 +91,11 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     return render()
 
 
+def _fold(text: str) -> str:
+    """Strip + NFC + casefold: the key two skill or competency names are compared by."""
+    return unicodedata.normalize("NFC", text.strip()).casefold()
+
+
 def _names(text: str, name: str) -> bool:
     """``name`` appears in ``text`` as a whole word: no letter or digit right before or after (so "Java" is not in
     "JavaScript", while "C++", ".NET", "CI/CD" and "Node.js" still match; ``\\b`` fails on a name edged by a symbol).
@@ -109,8 +114,8 @@ def _cv(ctx: InterviewContext, question: QaQuestion | None) -> str:
         if named:
             return "; ".join(named)[:_CV_FALLBACK_CHARS]
         # M4: a must-ask question's skill is "HR"; its competency names the CV evidence to show
-        key = (question.competency or question.skill or "").casefold()
-        found = [e.evidence for e in evidence if e.name.casefold() == key]
+        key = _fold(question.competency or question.skill or "")
+        found = [e.evidence for e in evidence if _fold(e.name) == key]
         if found:
             return "; ".join(found)[:_CV_FALLBACK_CHARS]
     if evidence:

@@ -434,6 +434,26 @@ def test_skill_c_does_not_match_c_plus_plus_or_c_sharp():
     assert _cv_line(_cv_ctx(_v2_question("Bạn dùng C thế nào?"), both)) == "ev-c"
 
 
+def test_competency_lookup_ignores_spaces_and_unicode_form():
+    import unicodedata
+
+    # a must-ask question: its skill is "HR", its competency names the evidence (step 2)
+    must = QaQuestion(skill="HR", competency="  Cơ sở dữ liệu ", text="Bạn kể về một dự án gần đây?")
+    nfd = unicodedata.normalize("NFD", "CƠ SỞ DỮ LIỆU")
+    ev = [SkillEvidence(name="Python", evidence="ev-py"), SkillEvidence(name=f" {nfd}  ", evidence="ev-db")]
+    assert _cv_line(_cv_ctx(must, ev)) == "ev-db"
+    plain = QaQuestion(skill="HR", competency="cơ sở dữ liệu", text="Bạn kể về một dự án gần đây?")
+    assert _cv_line(_cv_ctx(plain, [SkillEvidence(name="Cơ sở dữ liệu", evidence="ev-db")])) == "ev-db"
+
+
+def test_no_question_with_evidence_shows_the_evidence_summary():
+    ev = [SkillEvidence(name="Python", evidence="Flask API"), SkillEvidence(name="Kafka", evidence="consumer lag")]
+    ctx = _cv_ctx(_v2_question("Kể về Kafka"), ev)
+    from app.agents.interview_core.context import _cv
+
+    assert _cv(ctx, None) == "Python: Flask API; Kafka: consumer lag"  # step 3, never the CV text
+
+
 def test_no_match_shows_the_evidence_summary_capped():
     ev = [SkillEvidence(name="Python", evidence="x" * 160), SkillEvidence(name="Kafka", evidence="y" * 160)]
     line = _cv_line(_cv_ctx(_v2_question("Kể về một lần bạn xử lý sự cố"), ev))
