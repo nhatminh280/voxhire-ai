@@ -172,7 +172,7 @@ async def test_cv_plan_ready_from_backend_is_refused(tmp_path):
     store = make_store(None, tmp_path)
     spec = make_spec()
     await store.create_v2(spec)
-    event = {"type": "cv_plan_ready", "plan": cv_plan().model_dump(mode="json")}
+    event = {"type": "cv_plan_ready", "plan": cv_plan().model_dump(mode="json"), "body_hash": "h"}
     for caller in ("backend", "worker"):
         with pytest.raises(BadRequest):
             await store.send(spec.session_id, event, caller=caller)
@@ -219,3 +219,12 @@ async def test_close_cv_cancels_pending_analyses(tmp_path, caplog):
             store._cv_pool.submit(lambda: None)
     finally:
         gate.set()
+
+
+async def test_plan_is_sent_with_the_body_hash_of_the_session(tmp_path):
+    store = make_store(FakeAnalyzer(), tmp_path)
+    spec = make_spec()
+    await store.create_v2(spec)
+    await finished(store)
+    ctx = await store._ctx(await store._open(spec.session_id))
+    assert ctx.plan is not None and ctx.create_hash  # the hash the task sent is the one the FSM compared

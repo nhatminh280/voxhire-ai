@@ -551,9 +551,10 @@ def _job_lost(c: InterviewContext, e: JobLost, r: TimingRules) -> list[Effect]:
 
 def _cv_plan_ready(c: InterviewContext, e: CvPlanReady, r: TimingRules) -> list[Effect]:
     """v2 (spec 4.3): the store's background CV analysis is done. Keep its plan when the session is v2, not ended and
-    has none yet; every other case is ignored, never refused (the analysis may finish after the session ended, or
-    after a plan came another way). No state change, no effect."""
-    if is_v2(c) and c.state.value not in END_STATES and c.plan is None:
+    has none yet and the analysis was made for this session's body (``e.body_hash == c.create_hash``); every other case
+    is ignored, never refused (the analysis may finish after the session ended, after a plan came another way, or for
+    an older body of the same id). No state change, no effect."""
+    if is_v2(c) and c.state.value not in END_STATES and c.plan is None and e.body_hash == c.create_hash:
         c.plan = e.plan
     return []
 

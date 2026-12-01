@@ -367,16 +367,16 @@ class SessionStore(SweepMixin):
             view = await self._view(session, created=True, index=True)
             if self._cv_analyzer is not None and ai_speaks(ctx) and ctx.request.cv.strip():
                 task = asyncio.get_running_loop().create_task(
-                    self._analyze_cv(session_id, ctx.request, self._purges.get(session_id, 0)))
+                    self._analyze_cv(session_id, ctx.request, self._purges.get(session_id, 0), body_hash))
                 self._cv_tasks.add(task)  # a strong reference: the loop keeps only a weak one
                 task.add_done_callback(self._cv_tasks.discard)
             return view
 
-    async def _analyze_cv(self, session_id: str, request: InterviewRequest, purges: int) -> None:
+    async def _analyze_cv(self, session_id: str, request: InterviewRequest, purges: int, body_hash: str) -> None:
         """Background task of ``create_v2`` (spec 4.2): run the CV analysis in the ``orch-cv`` pool, outside every lock,
         and attach the plan with ``send(caller="sweeper")`` (``cv_plan_ready``; the FSM ignores it when the session ended
-        or already has a plan). ``create_v2`` does not wait for it. ``purges`` is the count of deletes of this id when
-        the session was created: if it changed, the id was deleted (and maybe made again) meanwhile, so the plan is
+        or already has a plan, or its body hash is not ``body_hash``, the body this analysis read). ``create_v2`` does not
+        wait for it. ``purges`` is the count of deletes of this id when the session was created: if it changed, the id was deleted (and maybe made again) meanwhile, so the plan is
         dropped (``stale``) rather than put on another session. It never raises but for its own cancellation
         (``close_cv``): a failed analysis, a session deleted meanwhile (``KeyError``) or any other error leaves the
         session as it is. Logs: id, outcome, error type and seconds only, never the CV or the JD; ``attached`` and
@@ -391,8 +391,8 @@ class SessionStore(SweepMixin):
                 if self._purges.get(session_id, 0) != purges:
                     outcome = "stale"
                 else:
-                    await self.send(session_id, {"type": "cv_plan_ready", "plan": plan.model_dump(mode="json")},
-                                    caller="sweeper")
+                    await self.send(session_id, {"type": "cv_plan_ready", "plan": plan.model_dump(mode="json"),
+                                          "body_hash": body_hash}, caller="sweeper")
                     outcome = "attached"
         except asyncio.CancelledError:
             logger.warning("session %s cv analysis: cancelled, %.1fs", session_id, time.monotonic() - start)

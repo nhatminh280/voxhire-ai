@@ -83,12 +83,14 @@ class CvPlanReady(_Event):
     """v2, internal: the Planning Agent finished reading the CV against the JD (a background task of the store, spec
     4.3). Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it.
 
-    The FSM keeps ``plan`` on the context while the session is v2, not ended and has no plan yet; any other case is
-    ignored. No state change, no effect, no clock.
+    The FSM keeps ``plan`` on the context while the session is v2, not ended, has no plan yet and ``body_hash`` is the
+    body the analysis was made for (the session's ``create_hash``: a different body is a different CV, so its plan
+    must not land here); any other case is ignored. No state change, no effect, no clock.
     """
 
     type: Literal["cv_plan_ready"] = "cv_plan_ready"
     plan: PlanContract
+    body_hash: str
 
 
 class CandidateRejoinStarted(_Event):
