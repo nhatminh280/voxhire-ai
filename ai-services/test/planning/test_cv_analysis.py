@@ -164,15 +164,29 @@ def test_plan_keeps_backend_level_and_fixed_competencies():
 
 
 def test_long_cv_and_jd_are_cut_before_sending():
-    cv = "A" * 50000
-    jd = "J" * 30000
+    cv = "HEAD" + "A" * 49996
+    jd = "JDHEAD" + "J" * 29994
     client = _FakeClient(_grounding(required_skills=["Python"]))
     analyze_cv(_req(cv=cv, jd=jd), client, interview_id="i1")
     user = client.calls[0][1]["content"]
     cv_part = user.split("=== CANDIDATE CV ===\n", 1)[1]
     jd_part = user.split("=== JOB DESCRIPTION ===\n", 1)[1].split("\n\n=== CANDIDATE CV", 1)[0]
-    assert len(cv_part) <= MAX_INPUT_CHARS
-    assert len(jd_part) <= MAX_INPUT_CHARS
+    assert cv_part.startswith("HEAD") and len(cv_part) == MAX_INPUT_CHARS
+    assert jd_part.startswith("JDHEAD") and len(jd_part) == MAX_INPUT_CHARS
+
+
+def test_long_skill_name_still_matches_its_evidence_and_gap():
+    long_name = "Distributed event streaming platform engineering with Kafka"
+    assert len(long_name) > 48
+    proven = _grounding(
+        required_skills=[long_name],
+        skills_evidence=[CvEvidence(name=long_name, evidence="hệ thống Kafka cho 2 triệu user")],
+    )
+    plan, _ = plan_from_grounding(proven, _req())
+    assert [s.kind for s in plan.jd_skills] == [SkillKind.verify_cv]
+    gap = _grounding(required_skills=[long_name], skill_gaps=[long_name])
+    plan, _ = plan_from_grounding(gap, _req())
+    assert [s.kind for s in plan.jd_skills] == [SkillKind.jd_gap]
 
 
 def test_messages_have_system_then_user_in_the_documented_layout():

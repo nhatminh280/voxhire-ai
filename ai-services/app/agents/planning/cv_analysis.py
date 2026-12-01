@@ -57,11 +57,11 @@ Fields:
 - required_skills: what the role needs.
 - evidenced_skills: what the CV truly demonstrates.
 - skills_evidence: [{"name":"skill","years":2,"evidence":"<=12 words quoted from the CV"}].
-- skill_gaps: role needs but CV is weak/absent - these get probed.
+- skill_gaps: role needs but CV is weak/absent — these get probed.
 Rules:
 skills_evidence: ONLY skills the CV truly backs, each with the years shown (omit/0 if
 unstated) and a SHORT proof quoted NEAR-VERBATIM from the CV (a real phrase / number /
-project name) - never invented or paraphrased into something generic.
+project name) — never invented or paraphrased into something generic.
 Keep every array short and specific."""
 
 
@@ -138,8 +138,8 @@ def plan_from_grounding(
     names = _skill_names(g, kept)
     if not names:
         return None, dropped
-    proven = {e.name.strip().casefold() for e in kept}
-    gaps = {s.strip().casefold() for s in g.skill_gaps}
+    proven = {e.name.strip()[:_SKILL_NAME_CHARS].strip().casefold() for e in kept}
+    gaps = {s.strip()[:_SKILL_NAME_CHARS].strip().casefold() for s in g.skill_gaps}
     skills = [
         JdSkill(
             name=n,
