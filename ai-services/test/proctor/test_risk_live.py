@@ -2,8 +2,8 @@
 
 Live state as the backend has it mid-phase: the phase ends "now", the server has not checked the video yet
 (`server_checking`), the last recording part is still growing. Since 30/11 the alert is every "high" finding's text in
-findings order (time order), joined by one space: in phases 1 and 3 ONE tab switch (R2) or ONE episode of other faces (R1)
-is high, and since 01/12 ONE second-screen episode (R1) too. Faces only the browser saw carry a "maybe a poster" note until
+findings order (time order), joined by one space: in phases 1 and 3 ONE tab switch (R2) or ONE episode of other faces (R1,
+at least 3 s long since 01/12) is high, and since 01/12 ONE second-screen episode (R1) too. Faces only the browser saw carry a "maybe a poster" note until
 the server has checked the video; a tab switch, face or second-screen episode still open at "now" adds a "still going on
 (N seconds)" tail. Since 01/12 a paste the FE did not tag as the editor's own (R3 after a tab switch, R4a into a
 task that passed its tests) is high and alerts too. Every medium-only rule (shares, recording gaps, browser-only
@@ -17,7 +17,7 @@ from test.proctor.risk_helpers import T0, ev, marker, run
 NOW = 600.0  # 10 minutes into the phase
 
 TAB_1 = "Chuyển tab 1 lần, tổng 3 giây ở ngoài bài."
-FACE_1 = "Có nhiều khuôn mặt trong khung hình 1 lần, tổng 2 giây."
+FACE_1 = "Có nhiều khuôn mặt trong khung hình 1 lần, tổng 4 giây."
 POSTER = " (có thể là ảnh/poster phía sau, server chưa kiểm video)"
 
 
@@ -33,7 +33,7 @@ def tabs(n, start=100.0, gap=30.0):
 
 
 def face(at=60.0, **kw):
-    return ev("multiple_faces", at, 2, id=f"mf{int(at)}", **kw)
+    return ev("multiple_faces", at, 4, id=f"mf{int(at)}", **kw)  # at least MULTI_FACE_HIGH_S: high
 
 
 def test_one_tab_switch_alerts_with_one_line():
@@ -113,7 +113,7 @@ def test_faces_the_server_saw_alert_without_the_poster_note():
 
 def test_faces_note_in_english():
     r = live([face()], language="en")
-    assert r.alert == ("Episodes with more than one face in the frame: 1, 2 seconds in total."
+    assert r.alert == ("Episodes with more than one face in the frame: 1, 4 seconds in total."
                        " (may be a picture or poster behind the candidate; the server has not checked the video)")
 
 
@@ -231,10 +231,28 @@ def test_a_dismissed_later_switch_does_not_revive_an_older_open_one():
 
 
 def test_a_server_dropped_later_face_does_not_revive_an_older_open_one():
-    events = [RiskEvent(id="lost", kind="multiple_faces", started_at=T0 + 100, ended_at=None),
+    # confirmed, so it is high however short: the lost end counts 0 s (see the 3 s rule below)
+    events = [RiskEvent(id="lost", kind="multiple_faces", started_at=T0 + 100, ended_at=None, review_status="confirmed"),
               ev("multiple_faces", 300, 5, id="poster", details={"server_static": True})]
     r = live(events)
-    assert "Đang có nhiều khuôn mặt" not in r.alert and r.alert.startswith("Có nhiều khuôn mặt trong khung hình 1 lần, tổng 0 giây.")
+    assert "Đang có nhiều khuôn mặt" not in r.alert
+    assert r.alert.startswith("Có nhiều khuôn mặt trong khung hình 1 lần, tổng 0 giây.")
+
+
+def test_a_face_episode_alerts_only_once_it_has_lasted_3_seconds():
+    """(user 01/12) shorter episodes are medium: someone walking past, a browser flicker."""
+    assert live([ev("multiple_faces", 60, 2.5, id="mf")]).alert == ""
+    short_open = RiskEvent(id="mf", kind="multiple_faces", started_at=T0 + NOW - 2, ended_at=None)
+    assert live([marker(), short_open]).alert == ""  # still going on, but only 2 s so far
+    long_open = RiskEvent(id="mf", kind="multiple_faces", started_at=T0 + NOW - 3, ended_at=None)
+    assert live([marker(), long_open]).alert == FACE_1.replace("4 giây", "3 giây") + POSTER + " Đang có nhiều khuôn mặt (3 giây)."
+
+
+def test_a_face_episode_that_lost_its_end_is_short_and_does_not_alert():
+    # its length is unknown (0 s, as in the total); if the person is still there, the next browser run opens a new one
+    lost = RiskEvent(id="lost", kind="multiple_faces", started_at=T0 + 100, ended_at=None)
+    r = live([lost, ev("device_change", 200, id="run2", counted=False, details={"inventory": True})])
+    assert r.alert == "" and r.findings[0].level == "medium"
 
 
 def test_confirmed_faces_get_no_poster_note_but_keep_the_live_part():

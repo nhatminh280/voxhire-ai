@@ -52,9 +52,17 @@ def test_r1_one_multiple_faces_episode_is_high():
     assert r.level == "high"
 
 
-def test_r1_multiple_faces_has_no_minimum_duration():
-    r = run([ev("multiple_faces", 100, 1, id="m1")])
-    assert finding(r, "R1").level == "high" and r.level == "high"
+def test_r1_a_face_episode_shorter_than_3s_is_medium_from_3s_high():
+    """(user 01/12) someone walking past or a 2 s browser flicker is not high on its own."""
+    for dur, level in ((1, "medium"), (2.9, "medium"), (3, "high")):
+        r = run([ev("multiple_faces", 100, dur, id="m1")])
+        assert finding(r, "R1").level == level and r.level == level
+
+
+def test_r1_a_short_face_episode_the_server_saw_or_hr_confirmed_is_high():
+    assert finding(run([ev("multiple_faces", 100, 2, source="server")]), "R1").level == "high"
+    assert finding(run([ev("multiple_faces", 100, 2, details={"server_check": "seen"})]), "R1").level == "high"
+    assert finding(run([ev("multiple_faces", 100, 2, review_status="confirmed")]), "R1").level == "high"
 
 
 def test_r1_multiple_faces_text_in_english():
@@ -62,16 +70,17 @@ def test_r1_multiple_faces_text_in_english():
     assert finding(r, "R1").text == "Episodes with more than one face in the frame: 1, 5 seconds in total."
 
 
-def test_r1_three_multiple_faces_episodes_is_high():
-    r = run([ev("multiple_faces", 100, 2, id="a"), ev("multiple_faces", 900, 2, id="b"), ev("multiple_faces", 2000, 2, id="c")])
+def test_r1_one_long_episode_among_short_ones_makes_all_of_them_one_high_finding():
+    r = run([ev("multiple_faces", 100, 2, id="a"), ev("multiple_faces", 900, 3, id="b"), ev("multiple_faces", 2000, 2, id="c")])
     f = finding(r, "R1")
     assert f.level == "high" and f.event_ids == ["a", "b", "c"] and r.level == "high"
 
 
-def test_r1_two_short_episodes_are_one_high_finding_with_both():
+def test_r1_short_episodes_do_not_add_up_to_high():
+    """Each episode is judged on its own length: two 2 s episodes are one medium finding with both."""
     r = run([ev("multiple_faces", 100, 2, id="a"), ev("multiple_faces", 900, 2, id="b")])
     f = finding(r, "R1")
-    assert rules(r) == ["R1"] and f.level == "high" and f.event_ids == ["a", "b"]
+    assert rules(r) == ["R1"] and f.level == "medium" and f.event_ids == ["a", "b"]
     assert f.text == "Có nhiều khuôn mặt trong khung hình 2 lần, tổng 4 giây."
 
 
@@ -680,7 +689,7 @@ def test_dismissing_one_of_two_tab_switches_keeps_r2_high_with_one():
 
 
 def test_dismissing_one_of_two_face_episodes_keeps_r1_high_with_one():
-    evs = [ev("multiple_faces", 100, 2, id="a"), ev("multiple_faces", 900, 2, id="b")]
+    evs = [ev("multiple_faces", 100, 4, id="a"), ev("multiple_faces", 900, 4, id="b")]
     evs[0] = dismissed(evs[0])
     f = finding(run(evs), "R1")
     assert f.level == "high" and f.event_ids == ["b"] and "1 lần" in f.text

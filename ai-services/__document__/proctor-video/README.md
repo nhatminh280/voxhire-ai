@@ -508,6 +508,8 @@ phần có tín hiệu (+17, P 0,015 khi bỏ 4 video nhãn nghi thiếu) thì p
 
 **Đo gì được trên OEP:** OEP không có sự kiện trình duyệt, nên **chuyển tab và màn hình phụ không đo được ở đây**. Phép đo chỉ cho
 thấy tác dụng của luật nhiều khuôn mặt mới trên đợt `multiple_faces` của server (phương án A, `multi_face_min_s` 5 s như sản phẩm).
+Luật "đợt phải dài ≥ 3 s mới `high`" (người dùng, 01/12, sau lần đo này) **không đổi các số dưới đây**: đợt của server luôn dài ≥ 5 s.
+Luật đó chỉ hạ các đợt ngắn mà chỉ trình duyệt thấy, thứ OEP không có.
 
 **Thiết lập:** công cụ `brain_eval`, 24 người, pha `oa`, đoạn 1 và 5 phút, 200 lần dời ngẫu nhiên (hạt giống 1), cùng cache đặc trưng
 "dày" như các lần 29/11. Luật cũ chạy lại trên đúng thiết lập này để so (commit `4395afc` = main trước PR #41); luật mới ở `7c0492e`.

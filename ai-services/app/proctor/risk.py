@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 # (user 30/11) the invitation asks the candidate to sit alone, so ONE counted episode is high in every phase; pictures /
 # posters are still dropped once the server checked the video (`server_static`, `server_check`). Was: 5 s -> medium, 3 -> high
 MULTI_FACE_HIGH_COUNT = 1
+# (user 01/12) ... but only an episode of at least this long is high; shorter ones (someone walking past, a 2 s browser
+# flicker) are medium. An episode the server saw (its own rule needs 5 s) or HR confirmed is high whatever its length.
+MULTI_FACE_HIGH_S = 3.0
 # (user 01/12) a second screen plugged in is like a tab switch: ONE counted episode is high in every phase
 SECOND_SCREEN_HIGH_COUNT = 1
 PHONE_MEDIUM_COUNT = 1  # (Claude chọn) a counted phone_detected (3 of 3 detector runs, about 3 s) -> medium
@@ -276,6 +279,11 @@ class _Brain:
         run = self._running(kind)
         return _union_s([(e.start, max(e.start, self.req.ended_at) if e is run else e.end) for e in evs])
 
+    def length_s(self, e: _Ev, kind: str) -> float:
+        """How long one event of `kind` lasted: the running one to `ended_at` ("now"), any other open one 0 s (as in
+        `total_s`: it lost its end)."""
+        return max(0.0, self.req.ended_at - e.start) if e is self._running(kind) else e.end - e.start
+
     def ongoing_s(self, kind: str) -> float:
         """How long the running event of `kind` has been going on (0 when none is)."""
         run = self._running(kind)
@@ -318,8 +326,10 @@ class _Brain:
     # -- rules
     def r1(self) -> None:
         faces = self.of("multiple_faces")
-        if len(faces) >= MULTI_FACE_HIGH_COUNT:
-            self.add("R1", "high", self.t["r1_faces"].format(n=len(faces), s=round(self.total_s(faces, "multiple_faces"))),
+        long_ = [e for e in faces if e.seen or e.confirmed or self.length_s(e, "multiple_faces") >= MULTI_FACE_HIGH_S]
+        if faces and len(faces) >= MULTI_FACE_HIGH_COUNT:
+            level = "high" if long_ else "medium"
+            self.add("R1", level, self.t["r1_faces"].format(n=len(faces), s=round(self.total_s(faces, "multiple_faces"))),
                      faces)
             # "maybe a poster": no face the server saw, the server has not checked, and HR has not confirmed any
             if not any(e.seen or e.confirmed for e in faces) and not _server_checked(self.req):
