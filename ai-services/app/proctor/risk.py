@@ -38,8 +38,10 @@ GAZE_MEDIUM, GAZE_HIGH = 4, 8
 TAB_THEN_PASTE_S = 60.0
 DEVICE_THEN_FACE_OR_GAZE_S = 60.0
 COPY_THEN_TAB_S = 30.0
-PASTE_LEVEL = "medium"  # (user 29/11) R3 tab-then-paste and R4a: not "high" until the FE tags the editor's own pastes
-# (details.internal), because a candidate pasting their own code looks the same
+# (user 29/11) R3 tab-then-paste and R4a waited at "medium" until the FE tagged the editor's own pastes
+# (details.internal); the FE does since #34 (main 2feac1a), so they are "high" again (user 01/12).
+# Internal pastes are left out of both rules.
+PASTE_LEVEL = "high"
 # R4: share of a task / station frame taken up by tab switches or looking away
 CONTEXT_SHARE = 0.30
 CONTEXT_MIN_FRAME_S = 60.0  # (Claude chọn) a frame shorter than this says nothing (two glances in a 20 s task)

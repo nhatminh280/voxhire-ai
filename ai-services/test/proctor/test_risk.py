@@ -289,10 +289,10 @@ def test_r2_tabs_and_gazes_are_not_mixed():
 
 # --- R3 ------------------------------------------------------------------------------------------------------------------
 
-def test_r3_tab_switch_then_paste_within_60s_is_medium():
+def test_r3_tab_switch_then_paste_within_60s_is_high():
     r = run([ev("tab_switch", 100, 10, id="t"), ev("paste_large", 170, 0, id="p")])  # 60 s after the tab was back
     f = finding(r, "R3")
-    assert f.level == "medium" and f.event_ids == ["t", "p"] and f.t == T0 + 100
+    assert f.level == "high" and f.event_ids == ["t", "p"] and f.t == T0 + 100
 
 
 def test_r3_internal_paste_is_skipped():
@@ -403,10 +403,10 @@ def r4a_req(events, passed=True, **kw):
     return run(events, focus=focus, task_results=[TaskResult(task_id="code", all_passed=passed)], **kw)
 
 
-def test_r4a_paste_in_a_coding_task_that_passed_all_tests_is_medium():
+def test_r4a_paste_in_a_coding_task_that_passed_all_tests_is_high():
     r = r4a_req([ev("paste_large", 500, 0, id="p")])
     f = finding(r, "R4")
-    assert f.level == "medium" and f.event_ids == ["p"] and r.level == "medium" and f.t == T0 + 500
+    assert f.level == "high" and f.event_ids == ["p"] and r.level == "high" and f.t == T0 + 500
 
 
 def test_r4a_internal_paste_is_skipped():
@@ -430,7 +430,7 @@ def test_r4a_not_in_other_phases_and_dismissed_paste_removes_it():
     assert "R4" not in rules(run([ev("paste_large", 500, 0)], phase="interview", task_results=[TaskResult(task_id="code", all_passed=True)],
                                  focus=[FocusMark(task_id="code", at=T0)]))
     p = ev("paste_large", 500, 0, id="p")
-    assert r4a_req([p]).level == "medium"
+    assert r4a_req([p]).level == "high"
     r = r4a_req([p.model_copy(update={"review_status": "dismissed"})])
     assert r.findings == [] and r.level == "low"
 

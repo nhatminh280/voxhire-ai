@@ -5,11 +5,13 @@ Live state as the backend has it mid-phase: the phase ends "now", the server has
 findings order (time order), joined by one space: in phases 1 and 3 ONE tab switch (R2) or ONE episode of other faces (R1)
 is high, and since 01/12 ONE second-screen episode (R1) too. Faces only the browser saw carry a "maybe a poster" note until
 the server has checked the video; a tab switch, face or second-screen episode still open at "now" adds a "still going on
-(N seconds)" tail. Every medium-only rule (pastes, shares, recording gaps, browser-only looking away, a lone phone) must stay
-quiet, and phase 2 never alerts. Design: docs/orchestrator/thiet-ke-canh-bao-hr.md.
+(N seconds)" tail. Since 01/12 a paste the FE did not tag as the editor's own (R3 after a tab switch, R4a into a
+task that passed its tests) is high and alerts too. Every medium-only rule (shares, recording gaps, browser-only
+looking away, a lone phone) must stay quiet, and phase 2 never alerts.
+Design: docs/orchestrator/thiet-ke-canh-bao-hr.md.
 """
 from app.proctor.risk import assess
-from app.proctor.risk_models import AnswerWindow, RiskEvent, RiskRequest
+from app.proctor.risk_models import AnswerWindow, FocusMark, RiskEvent, RiskRequest, TaskResult
 from test.proctor.risk_helpers import T0, ev, marker, run
 
 NOW = 600.0  # 10 minutes into the phase
@@ -285,3 +287,15 @@ def test_an_open_second_screen_with_tab_and_faces_alerts_all_three_in_time_order
 def test_a_second_screen_never_alerts_in_phase_2():
     r = live([ev("secondary_monitor", 100, 30, id="sm")], phase="screening")
     assert r.level == "high" and r.alert == ""
+
+
+def test_a_tab_switch_then_a_paste_alerts_both_in_time_order():
+    r = live(tabs(1) + [ev("paste_large", 120, 0, id="p")])  # 17 s after the tab came back
+    assert r.alert == TAB_1 + " Chuyển tab rồi dán nội dung lớn trong vòng 60 giây (1 lần)."
+
+
+def test_a_paste_into_a_task_that_already_passed_alerts_but_the_editors_own_paste_does_not():
+    kw = dict(focus=[FocusMark(task_id="code", at=T0)], task_results=[TaskResult(task_id="code", all_passed=True)])
+    r = live([ev("paste_large", 300, 0, id="p")], **kw)
+    assert r.alert == "Dán nội dung lớn vào bài code đã qua hết test (1 lần)."
+    assert live([ev("paste_large", 300, 0, id="p", details={"internal": True})], **kw).alert == ""

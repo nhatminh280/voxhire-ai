@@ -121,13 +121,16 @@ def test_p2_tab_switch_during_two_answers_is_high():
     assert r.level == "high" and rules(r) == ["R7"]
 
 
-def test_tab_switch_then_pasted_code_is_medium_until_internal_pastes_are_tagged():
-    """The R3 combination is medium by itself. Phase 2 has no strict tab rule, so the tab switch adds no "high" there."""
+def test_tab_switch_then_pasted_code_is_high_now_that_internal_pastes_are_tagged():
+    """The R3 combination is high by itself (user 01/12): in phase 2, where one tab switch is not high, it alone makes
+    the phase high. A paste the FE tagged as the editor's own copy is not counted."""
     events = [ev("tab_switch", 1200, 20, id="t"), ev("paste_large", 1235, 0, id="p", severity="high")]
     r = run(events, phase="screening")
-    assert r.level == "medium" and rules(r) == ["R3"]
-    r = run(events)  # in the OA the tab switch itself is high (R2) next to the medium R3
+    assert r.level == "high" and rules(r) == ["R3"]
+    r = run(events)  # in the OA the tab switch itself is high (R2) too
     assert r.level == "high" and rules(r) == ["R2", "R3"]
+    internal = [events[0], ev("paste_large", 1235, 0, id="p", details={"internal": True})]
+    assert run(internal, phase="screening").findings == []
 
 
 def test_dense_tab_switches_are_high():
