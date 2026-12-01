@@ -483,7 +483,7 @@ def test_table_is_sorted_by_accuracy_all_and_shows_both_accuracies():
     assert [line.split()[0] for line in table[1:]] == ["best", "slow-but-ok", "flaky"]
 
 
-def test_show_context_renders_before_and_after_with_a_fake_plan(tmp_path):
+def test_show_context_renders_before_and_after_with_a_fake_plan(tmp_path, capsys):
     from app.contracts import (
         Competency,
         JdSkill,
@@ -525,11 +525,12 @@ def test_show_context_renders_before_and_after_with_a_fake_plan(tmp_path):
     assert before[0]["cv"].startswith("- **CV:** Hai năm viết dịch vụ Python")
     assert after[0]["jd"] == "- **Vị trí:** Backend Developer. JD: Kafka."
     assert after[0]["cv"] == "- **CV:** Dựng pipeline Kafka 5k msg/s"
+    assert after[0]["cv"] != after[1]["cv"]
     assert after[0]["matched"] is True
     assert after[1]["matched"] is False  # the question names no evidenced skill
     assert before[0]["matched"] is False
 
-    out = tmp_path / "out.md"
+    out = tmp_path / "new" / "deeper" / "out.md"  # the folder does not exist yet
     seen = []
 
     def analyze(case_id, request):
@@ -539,10 +540,28 @@ def test_show_context_renders_before_and_after_with_a_fake_plan(tmp_path):
     case_dir = tmp_path / "cases"
     case_dir.mkdir()
     (case_dir / "demo.json").write_text(json.dumps(case), encoding="utf-8")
-    code = main(["--out", str(out), "--cases-dir", str(case_dir)], analyze=analyze)
+    code = main(
+        ["--out", str(out), "--cases-dir", str(case_dir)],
+        analyze=analyze,
+        model_note="CV analysis model: fake-model",
+    )
+    shown = capsys.readouterr()
+    for secret in ("Python, Kafka", "Hai năm viết", "pipeline Kafka"):
+        assert secret not in shown.out and secret not in shown.err
 
     text = out.read_text(encoding="utf-8")
     assert code == 0 and seen == ["demo"]
     assert "Dựng pipeline Kafka 5k msg/s" in text and "Hai năm viết dịch vụ Python" in text
     assert "quotes dropped: 3" in text and "plan attached: yes" in text
     assert "matched questions: 1/2" in text
+    assert "CV analysis model: fake-model" in text
+
+    # a failed case is left out of the quote total and the header says so
+    out2 = tmp_path / "out2.md"
+    (case_dir / "other.json").write_text(json.dumps({**case, "id": "other"}), encoding="utf-8")
+    main(
+        ["--out", str(out2), "--cases-dir", str(case_dir)],
+        analyze=lambda cid, req: (plan, 3) if cid == "demo" else (None, None),
+        model_note="m",
+    )
+    assert "quotes dropped: 3 (1 case(s) not counted)" in out2.read_text(encoding="utf-8")

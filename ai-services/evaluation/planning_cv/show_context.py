@@ -5,7 +5,10 @@ renders the Q&A prompt twice: with no plan (before) and with the plan the Planni
 Agent's CV analysis returns (after). Only the ``Vị trí/JD`` and ``CV`` lines are kept.
 The text goes to the output file only; the terminal gets the path and counts.
 
-    python -m evaluation.planning_cv.show_context [--case id] --out file.md
+    python -m evaluation.planning_cv.show_context [--case id] \
+        --out __document__/planning-cv/truoc-sau-<date>.md
+
+Run it from ``ai-services``; the output folder is created before the first model call.
 """
 
 from __future__ import annotations
@@ -126,6 +129,7 @@ def write_report(path: Path, results: list[dict[str, Any]], *, model_note: str =
     total = sum(len(r["after"]) for r in results)
     matched = sum(sum(1 for x in r["after"] if x["matched"]) for r in results)
     counted = [r["dropped"] for r in results if r["dropped"] is not None]
+    skipped = len(results) - len(counted)
     lines = [
         "# Interview context before and after the CV analysis",
         "",
@@ -135,7 +139,8 @@ def write_report(path: Path, results: list[dict[str, Any]], *, model_note: str =
         "## Metrics",
         "",
         f"- cases: {len(results)}; matched questions overall: {matched}/{total}",
-        f"- quotes dropped: {sum(counted) if counted else 'not counted'}",
+        f"- quotes dropped: {sum(counted) if counted else 'not counted'}"
+        + (f" ({skipped} case(s) not counted)" if counted and skipped else ""),
         "",
         "| case | plan attached | analysis seconds | matched questions | quotes dropped |",
         "|---|---|---|---|---|",
@@ -197,8 +202,21 @@ def _live_analyzer() -> Analyzer:
     return analyze
 
 
+def _model_note() -> str:
+    """The line that names the ``cv_analysis`` model of the run (config only; no key, no network)."""
+    from app.llm.settings import load_settings
+
+    try:
+        return f"CV analysis model: {load_settings().for_agent(AGENT).model}"
+    except Exception as exc:  # noqa: BLE001 - the note must never stop the run
+        return f"CV analysis model: unknown ({type(exc).__name__})"
+
+
 def main(
-    argv: list[str] | None = None, *, analyze: Analyzer | None = None
+    argv: list[str] | None = None,
+    *,
+    analyze: Analyzer | None = None,
+    model_note: str | None = None,
 ) -> int:
     """CLI entry; returns the process exit code. Prints the output path and counts only."""
     ap = argparse.ArgumentParser(
@@ -214,6 +232,7 @@ def main(
     if not cases:
         print("error: no case matches", file=sys.stderr)
         return 2
+    args.out.parent.mkdir(parents=True, exist_ok=True)  # before any paid call
     analyze = analyze or _live_analyzer()
     results = []
     for case in cases:
@@ -231,7 +250,7 @@ def main(
                 "after": render_case(case, plan),
             }
         )
-    write_report(args.out, results)
+    write_report(args.out, results, model_note=model_note or _model_note())
     print(f"wrote {args.out}: {len(results)} cases, {sum(1 for r in results if r['plan'])} with a plan")
     return 0
 
