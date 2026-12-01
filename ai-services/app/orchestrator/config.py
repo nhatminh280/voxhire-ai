@@ -143,6 +143,19 @@ def job_settings(env: Mapping[str, str]) -> JobSettings:
     return JobSettings(llm_workers=workers, reply_wait_s=wait, agent_job_timeout_s=timeout)
 
 
+def cv_analysis_enabled(env: Mapping[str, str]) -> bool:
+    """``ORCH_CV_ANALYSIS``: whether a v2 AI screening session gets the Planning Agent's CV analysis in the background.
+    Empty, ``1``, ``true`` or ``on`` is on (the default); ``0``, ``false`` or ``off`` is off, any case. Any other value
+    is a ``ValueError`` that names the variable."""
+    raw = env.get("ORCH_CV_ANALYSIS", "").strip()
+    value = raw.lower()
+    if value in ("", "1", "true", "on"):
+        return True
+    if value in ("0", "false", "off"):
+        return False
+    raise ValueError(f"ORCH_CV_ANALYSIS must be 1, true, on, 0, false or off, got {raw!r}")
+
+
 class GraderSettings(BaseModel):
     """v2 grading queue (plan đợt 3, Task 6): how many sessions are graded at once and how each attempt is bounded."""
 
