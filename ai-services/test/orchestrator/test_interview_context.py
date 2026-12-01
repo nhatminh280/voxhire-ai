@@ -370,3 +370,75 @@ def test_cv_line_of_a_must_ask_question_uses_its_competency():
                 _main(QA0, approved[0].text, 0, "qa_start"))
     text = build_context(_at(ctx, QA0 + 10, 300), "qa_answer", RULES)
     assert "- **CV:** có dùng Docker Compose\n" in text and '▶ **K1 HR**' in text
+
+
+# --- Task 5: the CV line follows the skill the current question names -------------------------------------------
+
+
+def _cv_ctx(question: QaQuestion, evidence: list[SkillEvidence] | None, cv: str = "SV năm 3 đồ án nhóm Flask"):
+    """Q&A with one asked main question and a plan carrying ``evidence`` (None: no plan evidence at all)."""
+    base = _qa_base()
+    assignment = base.assignment.model_copy(update={"qa_questions": [question]})
+    plan = base.plan.model_copy(update={"skill_evidence": evidence or []})
+    request = base.request.model_copy(update={"cv": cv})
+    ctx = apply(base.model_copy(update={"assignment": assignment, "plan": plan, "request": request}),
+                _main(QA0, question.text, 0, "qa_start"))
+    return _at(ctx, QA0 + 10, 300)
+
+
+def _cv_line(ctx) -> str:
+    out = build_context(ctx, "qa_answer", RULES)
+    lines = [ln for ln in out.split("\n") if ln.startswith("- **CV:** ")]
+    return lines[0][len("- **CV:** "):] if lines else ""
+
+
+def _v2_question(text: str) -> QaQuestion:
+    return QaQuestion(skill="technical_depth", competency="technical_depth", text=text)
+
+
+def test_cv_line_shows_the_evidence_named_in_the_current_question():
+    ev = [SkillEvidence(name="Kafka", evidence="tối ưu consumer lag"), SkillEvidence(name="Python", evidence="Flask API")]
+    line = _cv_line(_cv_ctx(_v2_question("Kể về lần bạn tối ưu Kafka"), ev))
+    assert line == "tối ưu consumer lag"
+
+
+def test_skill_names_with_symbols_match_whole_words():
+    ev = [SkillEvidence(name="C++", evidence="ev-cpp"), SkillEvidence(name="Java", evidence="ev-java"),
+          SkillEvidence(name="Node.js", evidence="ev-node"), SkillEvidence(name="CI/CD", evidence="ev-cicd"),
+          SkillEvidence(name=".NET", evidence="ev-net")]
+
+    def shown(text):
+        return _cv_line(_cv_ctx(_v2_question(text), ev))
+
+    assert shown("Bạn dùng C++ thế nào?") == "ev-cpp"
+    assert shown("Bạn dùng c++, thế nào?") == "ev-cpp"  # case-insensitive, punctuation as boundary
+    java_only = [SkillEvidence(name="Java", evidence="ev-java")]
+    assert _cv_line(_cv_ctx(_v2_question("Bạn viết JavaScript ra sao?"), java_only)) == "Java: ev-java"  # no match
+    assert shown("Bạn viết Java ra sao?") == "ev-java"
+    assert shown("Bạn chạy Node.js thế nào?") == "ev-node"
+    assert shown("Pipeline CI/CD của bạn ra sao?") == "ev-cicd"
+    assert shown("Bạn dùng .NET Core thế nào?") == "ev-net"
+    assert shown("Bạn dùng C++ và Node.js thế nào?") == "ev-cpp; ev-node"  # plan order
+
+
+def test_no_match_shows_the_evidence_summary_capped():
+    ev = [SkillEvidence(name="Python", evidence="x" * 160), SkillEvidence(name="Kafka", evidence="y" * 160)]
+    line = _cv_line(_cv_ctx(_v2_question("Kể về một lần bạn xử lý sự cố"), ev))
+    assert line.startswith("Python: ") and len(line) == 300
+
+
+def test_without_plan_the_line_is_the_first_300_cv_chars():
+    cv = "SV  năm 3\n" + "abc " * 200
+    line = _cv_line(_cv_ctx(_v2_question("Kể về lần bạn tối ưu Kafka"), None, cv=cv))
+    assert line == " ".join(cv.split())[:300] and len(line) == 300
+
+
+def test_jd_line_lists_plan_skills():
+    out = build_context(_cv_ctx(_v2_question("Kể về Kafka"), None), "qa_answer", RULES)
+    assert "JD: sql, docker." in out
+
+
+def test_v1_competency_lookup_still_works():
+    ev = [SkillEvidence(name="Docker", evidence="có dùng Docker Compose"), SkillEvidence(name="Python", evidence="Flask")]
+    q = QaQuestion(skill="HR", text="Bạn đóng gói ứng dụng thế nào?", required=True, competency="docker")
+    assert _cv_line(_cv_ctx(q, ev)) == "có dùng Docker Compose"
