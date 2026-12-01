@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 # (user 30/11) the invitation asks the candidate to sit alone, so ONE counted episode is high in every phase; pictures /
 # posters are still dropped once the server checked the video (`server_static`, `server_check`). Was: 5 s -> medium, 3 -> high
 MULTI_FACE_HIGH_COUNT = 1
+# (user 01/12) a second screen plugged in is like a tab switch: ONE counted episode is high in every phase
+SECOND_SCREEN_HIGH_COUNT = 1
 PHONE_MEDIUM_COUNT = 1  # (Claude chọn) a counted phone_detected (3 of 3 detector runs, about 3 s) -> medium
 PHONE_HIGH_COUNT = 2  # (user 29/11) this many phones within BURST_WINDOW_S of each other -> high; scattered ones stay medium
 # R2: bursts of one kind inside a sliding window
@@ -73,6 +75,8 @@ _T = {
         "r2_tab": "Chuyển tab {n} lần, tổng {s} giây ở ngoài bài.",
         "live_faces": " Đang có nhiều khuôn mặt ({s} giây).",
         "live_tab": " Đang ở tab khác ({s} giây).",
+        "r1_screen": "Có màn hình phụ {n} lần, tổng {s} giây.",
+        "live_screen": " Đang có màn hình phụ ({s} giây).",
         "r1_phone": "Thấy điện thoại {n} lần.",
         "r1_phone_burst": "Thấy điện thoại {n} lần trong vòng {m} phút.",
         "r2": "{label}: {n} lần trong vòng {m} phút.",
@@ -112,6 +116,8 @@ _T = {
         "r2_tab": "Tab switches: {n}, {s} seconds away in total.",
         "live_faces": " More than one face right now ({s} seconds).",
         "live_tab": " In another tab right now ({s} seconds).",
+        "r1_screen": "Second screen connected: {n} time(s), {s} seconds in total.",
+        "live_screen": " A second screen is connected right now ({s} seconds).",
         "r1_phone": "A phone was seen {n} time(s).",
         "r1_phone_burst": "A phone was seen {n} times within {m} minutes.",
         "r2": "{label}: {n} times within {m} minutes.",
@@ -273,6 +279,33 @@ class _Brain:
         run = self._running(kind)
         return max(0.0, self.req.ended_at - run.start) if run is not None else 0.0
 
+    def screen_periods(self, screens: list[_Ev]) -> list[tuple[float, float]]:
+        """Time periods with a second screen. Unlike a glance, a screen stays plugged in, so an episode that lost its end
+        (tab closed, browser died, page reloaded) is not 0 s: it runs until the next browser run started (a start-of-run
+        marker after its own run's, which comes up to RUN_MARKER_SLACK_S after it), the next second-screen event, or the end
+        of the phase, whichever comes first. The running one runs to "now". Periods at most RUN_MARKER_SLACK_S apart are one:
+        a reload re-opens the same screen."""
+        run = self._running("secondary_monitor")
+        cuts = sorted([e.started_at for e in self.req.events if _is_run_marker(e)]
+                      + [e.started_at for e in self.req.events if e.kind == "secondary_monitor"])
+        intervals = []
+        for e in screens:
+            if e is run:
+                end = self.req.ended_at
+            elif e.open:
+                later = [c for c in cuts if c > e.start + RUN_MARKER_SLACK_S] + [self.req.ended_at]
+                end = min(later)
+            else:
+                end = e.end
+            intervals.append((e.start, max(e.start, end)))
+        periods: list[tuple[float, float]] = []
+        for a, b in sorted(intervals):
+            if periods and a <= periods[-1][1] + RUN_MARKER_SLACK_S:
+                periods[-1] = (periods[-1][0], max(periods[-1][1], b))
+            else:
+                periods.append((a, b))
+        return periods
+
     def add(self, rule: str, level: str, text: str, events: list[_Ev], t: float | None = None) -> None:
         events = sorted({e.id: e for e in events}.values(), key=lambda e: (e.start, e.id))
         if any(e.confirmed for e in events):
@@ -291,6 +324,14 @@ class _Brain:
                 self.unverified.add(id(self.findings[-1]))
             if self.ongoing_s("multiple_faces") > 0:
                 self.live[id(self.findings[-1])] = self.t["live_faces"].format(s=round(self.ongoing_s("multiple_faces")))
+        screens = self.of("secondary_monitor")
+        if len(screens) >= SECOND_SCREEN_HIGH_COUNT:
+            periods = self.screen_periods(screens)
+            s = round(sum(b - a for a, b in periods))
+            self.add("R1", "high", self.t["r1_screen"].format(n=len(periods), s=s), screens)
+            last = periods[-1]
+            if self._running("secondary_monitor") is not None and last[1] > last[0]:  # the last period runs to "now"
+                self.live[id(self.findings[-1])] = self.t["live_screen"].format(s=round(last[1] - last[0]))
         phones = self.of("phone_detected")
         burst = _best_window(phones)
         if len(burst) >= PHONE_HIGH_COUNT:

@@ -3,9 +3,10 @@
 Live state as the backend has it mid-phase: the phase ends "now", the server has not checked the video yet
 (`server_checking`), the last recording part is still growing. Since 30/11 the alert is every "high" finding's text in
 findings order (time order), joined by one space: in phases 1 and 3 ONE tab switch (R2) or ONE episode of other faces (R1)
-is high. Faces only the browser saw carry a "maybe a poster" note until the server has checked the video; a tab switch or
-face episode still open at "now" adds a "still going on (N seconds)" tail. Every medium-only rule (pastes, shares, recording
-gaps, browser-only looking away, a lone phone) must stay quiet, and phase 2 never alerts. Design: docs/orchestrator/thiet-ke-canh-bao-hr.md.
+is high, and since 01/12 ONE second-screen episode (R1) too. Faces only the browser saw carry a "maybe a poster" note until
+the server has checked the video; a tab switch, face or second-screen episode still open at "now" adds a "still going on
+(N seconds)" tail. Every medium-only rule (pastes, shares, recording gaps, browser-only looking away, a lone phone) must stay
+quiet, and phase 2 never alerts. Design: docs/orchestrator/thiet-ke-canh-bao-hr.md.
 """
 from app.proctor.risk import assess
 from app.proctor.risk_models import AnswerWindow, RiskEvent, RiskRequest
@@ -245,3 +246,42 @@ def test_a_tab_switch_just_before_its_own_run_marker_is_still_going_on():
     events = [ev("device_change", NOW - 58, id="run2", counted=False, details={"inventory": True}),
               RiskEvent(id="now", kind="tab_switch", started_at=T0 + NOW - 60, ended_at=None)]
     assert live(events).alert == "Chuyển tab 1 lần, tổng 60 giây ở ngoài bài. Đang ở tab khác (60 giây)."
+
+
+def test_an_open_second_screen_alerts_with_how_long_it_has_been_going_on():
+    """(user 01/12) a second screen is high and alerts live; the check starts it right at the start of the run, a few
+    seconds before the start-of-run marker."""
+    open_sm = RiskEvent(id="sm-open", kind="secondary_monitor", started_at=T0 + 100, ended_at=None,
+                        details={"extended": True})
+    run_marker = RiskEvent(id="usb", kind="detection_unsupported", started_at=T0 + 103, ended_at=T0 + 103, counted=False,
+                           details={"detector": "usb"})
+    r = live([open_sm, run_marker], browser=False)
+    assert r.alert == "Có màn hình phụ 1 lần, tổng 500 giây. Đang có màn hình phụ (500 giây)."
+
+
+def test_a_second_screen_open_before_the_page_reloaded_runs_to_the_reload():
+    """A screen stays plugged in: an episode that lost its end runs to the next browser run, never 0 s. Unplugged during
+    the reload (no new episode): no still-going-on tail."""
+    lost = RiskEvent(id="sm-lost", kind="secondary_monitor", started_at=T0 + 100, ended_at=None)
+    reload_marker = ev("device_change", 300, id="inv2", counted=False, details={"inventory": True})
+    r = live([lost, reload_marker])
+    assert r.alert == "Có màn hình phụ 1 lần, tổng 200 giây."
+
+
+def test_a_second_screen_still_plugged_in_after_a_reload_is_one_period():
+    lost = RiskEvent(id="sm-lost", kind="secondary_monitor", started_at=T0 + 100, ended_at=None)
+    again = RiskEvent(id="sm-again", kind="secondary_monitor", started_at=T0 + 298, ended_at=None)  # checked before the marker
+    reload_marker = ev("device_change", 300, id="inv2", counted=False, details={"inventory": True})
+    r = live([lost, again, reload_marker])
+    assert r.alert == "Có màn hình phụ 1 lần, tổng 500 giây. Đang có màn hình phụ (500 giây)."
+
+
+def test_an_open_second_screen_with_tab_and_faces_alerts_all_three_in_time_order():
+    open_sm = RiskEvent(id="sm-open", kind="secondary_monitor", started_at=T0 + 10, ended_at=None)
+    r = live([open_sm] + tabs(1) + [face(200)], server_checked=True, server_checking=False)
+    assert r.alert == ("Có màn hình phụ 1 lần, tổng 590 giây. Đang có màn hình phụ (590 giây). " + TAB_1 + " " + FACE_1)
+
+
+def test_a_second_screen_never_alerts_in_phase_2():
+    r = live([ev("secondary_monitor", 100, 30, id="sm")], phase="screening")
+    assert r.level == "high" and r.alert == ""

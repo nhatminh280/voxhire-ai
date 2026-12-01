@@ -110,6 +110,52 @@ def test_r1_multiple_faces_is_high_in_every_phase():
         assert finding(run([ev("multiple_faces", 100, 6)], phase=phase), "R1").level == "high"
 
 
+def test_r1_one_secondary_monitor_episode_is_high_in_every_phase():
+    """(user 01/12) a second screen is plugged in: one counted episode is high, like a tab switch."""
+    for phase in ("oa", "screening", "interview"):
+        r = run([ev("secondary_monitor", 100, 30, id="sm", details={"extended": True})], phase=phase)
+        f = finding(r, "R1")
+        assert rules(r) == ["R1"] and f.level == "high" and f.event_ids == ["sm"] and f.t == T0 + 100 and r.level == "high"
+        assert f.text == "Có màn hình phụ 1 lần, tổng 30 giây."
+
+
+def test_r1_secondary_monitor_counts_all_episodes_and_the_union_of_their_time_in_english():
+    evs = [ev("secondary_monitor", 100, 30, id="a"), ev("secondary_monitor", 2000, 10, id="b")]
+    f = finding(run(evs, language="en"), "R1")
+    assert f.event_ids == ["a", "b"] and f.text == "Second screen connected: 2 time(s), 40 seconds in total."
+
+
+def test_r1_secondary_monitor_dismissed_or_uncounted_does_not_count():
+    evs = [ev("secondary_monitor", 100, 30, id="d", review_status="dismissed"),
+           ev("secondary_monitor", 200, 30, id="u", counted=False)]
+    r = run(evs)
+    assert rules(r) == [] and r.level == "low"
+
+
+def test_r1_secondary_monitor_and_faces_are_separate_findings():
+    r = run([ev("secondary_monitor", 100, 30), ev("multiple_faces", 200, 5)])
+    assert rules(r) == ["R1", "R1"]
+
+
+def test_r1_second_screen_that_lost_its_end_runs_to_the_end_of_the_phase_in_the_report():
+    """The tab was closed with the screen still plugged in: no end ever came. Not "0 seconds"."""
+    r = run([RiskEvent(id="sm", kind="secondary_monitor", started_at=T0 + 1)])
+    assert finding(r, "R1").text == "Có màn hình phụ 1 lần, tổng 3599 giây."
+
+
+def test_r1_second_screen_across_a_reload_is_one_period_in_the_report():
+    evs = [RiskEvent(id="sm1", kind="secondary_monitor", started_at=T0 + 1),
+           RiskEvent(id="sm2", kind="secondary_monitor", started_at=T0 + 1198),  # the new run checks before its marker
+           ev("device_change", 1200, id="inv2", counted=False, details={"inventory": True})]
+    f = finding(run(evs), "R1")
+    assert f.event_ids == ["sm1", "sm2"] and f.text == "Có màn hình phụ 1 lần, tổng 3599 giây."
+
+
+def test_r1_second_screen_flapping_within_ten_seconds_is_one_period():
+    evs = [ev("secondary_monitor", 100, 30, id="a"), ev("secondary_monitor", 135, 15, id="b")]  # 5 s apart
+    assert finding(run(evs), "R1").text == "Có màn hình phụ 1 lần, tổng 50 giây."
+
+
 # --- R2 ------------------------------------------------------------------------------------------------------------------
 
 def tabs(n, gap=60.0, start=100.0):

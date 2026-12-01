@@ -7,13 +7,13 @@ NO_SERVER = ["server_video"]
 
 def long_honest_oa(extra=(), **kw):
     """3-hour OA as the backend stores it: the browser has no up/down, so every glance at the keyboard is a counted
-    ``gaze_away`` (head_turned); a valid second monitor, an uncounted ``face_absent``. No tab switch and no other face:
-    under the owner's rules (user 30/11) one of either is already "high", so an honest candidate has none. ``extra``
-    adds events."""
+    ``gaze_away`` (head_turned); an uncounted ``face_absent``. No tab switch, no other face and no second screen: under
+    the owner's rules (user 30/11, 01/12) one of any is already "high", so an honest candidate has none. ``extra`` adds
+    events."""
     n = 3 * HOUR
     events = [ev("gaze_away", 120 + i * 270, 6, id=f"gd{i}", details={"reason": "head_turned"}) for i in range(38)]
     events += [ev("gaze_away", 900 + i * 1500, 7, id=f"ga{i}", details={"reason": "head_turned"}) for i in range(7)]
-    events += [ev("secondary_monitor", 5, 0, id="sm", counted=False), ev("face_absent", 3000, 6, id="fa", counted=False)]
+    events += [ev("face_absent", 3000, 6, id="fa", counted=False)]
     events += [ev("device_change", 40, 0, id="dc")] + list(extra)
     kw.setdefault("not_checked", ["usb", "window_management"])
     return run(events, started_at=T0, ended_at=T0 + n, recording_parts=[{"started_at": T0, "ended_at": T0 + n}], **kw)
