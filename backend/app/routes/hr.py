@@ -275,8 +275,8 @@ SUGGEST_LIMITS = {"position": 200, "jd": 100000, "cv": 100000, "session_id": 100
 
 def _suggest_payload(s: PhaseSession, existing: list[str] | None = None) -> dict:
     """The AI route's body, cut to its limits (a longer value would make it answer 422). `existing` is the editor's current
-    list when it sent one (also when empty), else the saved questions. `level` is omitted: the backend has no seniority
-    for a case or a session."""
+    list when it sent one (also when empty), else the saved questions. `level` is the one the live interview uses
+    (`orch._level(position)`), so the questions come at the depth the candidate will be asked at."""
     case, lim = s.case, SUGGEST_LIMITS
     if existing is None:
         existing = [q.get("text") for q in ((s.structure or {}).get("screening") or {}).get("questions") or []
@@ -289,7 +289,7 @@ def _suggest_payload(s: PhaseSession, existing: list[str] | None = None) -> dict
                 break
     return {"session_id": s.id[:lim["session_id"]], "position": (case.position or "")[:lim["position"]],
             "jd": (case.jd_text or "")[:lim["jd"]], "cv": (case.cv_text or "")[:lim["cv"]],
-            "language": "en" if case.language == "en" else "vi", "existing": texts}
+            "language": "vi" if case.language == "vi" else "en", "level": orch._level(case.position or ""), "existing": texts}
 
 
 def _suggested(data: dict | None) -> list[dict]:
