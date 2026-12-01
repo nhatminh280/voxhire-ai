@@ -1,4 +1,4 @@
-"""Bridge for the team backend: follow-up questions and the screening evaluation on the AI services.
+"""Bridge for the team backend: follow-up questions, the screening evaluation and question suggestions on the AI services.
 
 Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
 A decision that cannot be made is still a 200 with ``kind="none"``; ``reason`` says why: ``decided`` (a real
@@ -18,6 +18,8 @@ from pydantic import BaseModel
 
 from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
+from app.agents.bridge.suggest import MAX_ID_CHARS, suggest_for_session
+from app.agents.planning.suggest import SuggestedQuestion, SuggestRequest
 from app.config import settings
 from app.proctor.risk import assess
 from app.proctor.risk_models import RiskRequest, RiskResult
@@ -32,6 +34,10 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
+# HR waits for the suggestion: the CV analysis (12 s) and the questions (20 s) fit under this; the backend waits 40 s
+SUGGEST_TIMEOUT_S = 35.0
+# Its own small pool too: a 30 s suggestion must not hold the default executor that the 4.5 s follow-up runs on
+_SUGGEST_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-suggest")
 # One server check of a proctored phase. Its time budget (queue time included) scales with the video:
 # clamp(120 + 0.35 x video seconds, 300, 2700) s; ~0.15 s per video second was measured on 2 pinned CPUs (8.8 s per
 # minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. The backend computes the same budget from
@@ -139,6 +145,40 @@ async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
     if report is None:
         return Response(status_code=204)
     return report
+
+
+class SuggestQuestionsIn(SuggestRequest):
+    """`SuggestRequest` plus the session id (it only names the call in the log)."""
+
+    session_id: str
+
+
+class SuggestQuestionsOut(BaseModel):
+    questions: list[SuggestedQuestion]
+
+
+@router.post("/suggest-questions", response_model=SuggestQuestionsOut)
+async def suggest_questions_route(body: SuggestQuestionsIn) -> SuggestQuestionsOut:
+    """3 technical (`qa`) and 2 behavioral questions for the P2 editor, from the CV and JD, each in the shape the
+    backend stores (no `id`): `{text, tag, expected, competency, must_ask: false, followup: "auto", est_minutes: 3}`.
+    Body: `{session_id, position, jd, cv, language ("vi"|"en"), level?, existing: [text]}`; `existing` questions are not
+    repeated. Fewer than five questions can come back (checks drop duplicates and empty ones).
+
+    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, or after `SUGGEST_TIMEOUT_S`.
+    Logs carry ids, counts and the error type only, never CV, JD or question text."""
+    try:
+        questions = await asyncio.wait_for(
+            asyncio.get_running_loop().run_in_executor(_SUGGEST_POOL, suggest_for_session, body.session_id, body),
+            SUGGEST_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("bridge suggest: timeout session=%s", body.session_id[:MAX_ID_CHARS])
+        raise HTTPException(status_code=503, detail="suggest_unavailable") from None
+    except Exception as exc:  # noqa: BLE001 - the backend answers 503 and HR types by hand
+        logger.warning("bridge suggest: failed session=%s error=%s", body.session_id[:MAX_ID_CHARS], type(exc).__name__)
+        raise HTTPException(status_code=503, detail="suggest_unavailable") from None
+    if not questions:
+        raise HTTPException(status_code=503, detail="suggest_unavailable")
+    return SuggestQuestionsOut(questions=questions)
 
 
 def _bad_part_path(path: str) -> bool:

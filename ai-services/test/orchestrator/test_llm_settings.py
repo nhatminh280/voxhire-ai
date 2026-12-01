@@ -69,9 +69,13 @@ def test_shipped_config_is_valid():
     s = load_settings(REPO_ROOT / "configs" / "llm.toml")
     assert set(s.agents) == {
         "planning", "assignment", "interview", "inspector",
-        "coding_assistant", "interview_fallback", "guard", "cv_analysis",
+        "coding_assistant", "interview_fallback", "guard", "cv_analysis", "suggest_questions",
     }
     assert s.budget_usd == 5.0
+    suggest = s.for_agent("suggest_questions")  # the HR "AI suggest questions" button (gemma, thinking off)
+    assert (suggest.model, suggest.temperature, suggest.max_tokens, suggest.timeout_s) == (
+        "google/gemma-4-31b-it", 0.4, 1500, 20)
+    assert suggest.extra_body == {"reasoning": {"enabled": False}}
     assert s.for_agent("interview").timeout_s == 10
     for name in ("planning", "assignment", "coding_assistant"):
         assert s.for_agent(name).timeout_s == 60
