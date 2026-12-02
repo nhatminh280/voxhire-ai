@@ -31,6 +31,23 @@ export function applySuggestion(latestStructure, suggested, idFactory) {
   }
 }
 
+// One click on "AI suggest", from the request to what the editor should do with the reply. `getNow()` is read AFTER the
+// wait (the reply can take ~40 s) so the questions are merged into the editor as it is then, never the one at click
+// time. Returns {kind: 'stale' | 'empty' | 'locked' | 'added', structure?, openIndex?}; request errors propagate.
+//   stale:  the panel was closed or another phase opened meanwhile (nothing to do)
+//   locked: the questions were locked meanwhile (tell HR nothing was added)
+//   added:  `structure` is the editor's latest structure plus the new questions; open the one at `openIndex`
+export async function requestSuggestion({ sid, existing, post, getNow, isAlive, idFactory }) {
+  const reply = await post(sid, existing)
+  const now = getNow()
+  if (!isAlive() || now.sid !== sid) return { kind: 'stale' }
+  const suggested = reply?.questions || []
+  if (!suggested.length) return { kind: 'empty' } // the backend answers 503 instead, so this is only a guard
+  if (now.disabled) return { kind: 'locked' }
+  const { structure, openIndex } = applySuggestion(now.structure, suggested, idFactory)
+  return { kind: 'added', structure, openIndex }
+}
+
 // A new tag drops the hidden `competency` (the AI sets one the editor never shows), so the grader falls back to the
 // column of the tag HR can see. The same tag returns the very same question.
 export function changeTag(question, tag) {

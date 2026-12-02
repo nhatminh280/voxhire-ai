@@ -1,14 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appendSuggested, applySuggestion, changeTag, existingTexts } from './suggest.js'
+import { appendSuggested, applySuggestion, changeTag, existingTexts, requestSuggestion } from './suggest.js'
 
 const OLD = [
   { id: 'q1', text: 'Tell me about yourself', tag: 'behavioral', must_ask: true },
   { id: 'q2', text: '  What is a mutex?  ', tag: 'qa', must_ask: true },
 ]
 const NEW = [
-  { text: 'Explain a race condition', tag: 'qa', expected: 'shared state', competency: 'concurrency', must_ask: false, followup: 'auto', est_minutes: 3 },
-  { text: 'A time you disagreed with a lead', tag: 'behavioral', expected: 'STAR', must_ask: false, followup: 'auto', est_minutes: 3 },
+  { text: 'Explain a race condition', tag: 'qa', expected: 'shared state', competency: 'problem_solving', must_ask: true, followup: 'auto', est_minutes: 3 },
+  { text: 'A time you disagreed with a lead', tag: 'behavioral', expected: 'STAR', competency: 'collaboration', must_ask: true, followup: 'auto', est_minutes: 3 },
 ]
 
 test('appends at the end and leaves existing questions untouched', () => {
@@ -30,9 +30,9 @@ test('ids are unique even in the same millisecond and against existing ids', () 
 
 test('keeps every field the server returned, including competency', () => {
   const [a] = appendSuggested([], NEW)
-  assert.equal(a.competency, 'concurrency')
+  assert.equal(a.competency, 'problem_solving')
   assert.equal(a.expected, 'shared state')
-  assert.equal(a.must_ask, false)
+  assert.equal(a.must_ask, true)
   assert.equal(a.followup, 'auto')
   assert.equal(a.est_minutes, 3)
   assert.equal(a.tag, 'qa')
@@ -86,4 +86,67 @@ test('changing the tag clears the hidden competency; other fields stay', () => {
   assert.equal(q.competency, 'technical_depth') // the input is not mutated
   assert.equal(JSON.stringify(changeTag({ id: 'q2', text: 't', tag: 'qa' }, 'behavioral')).includes('competency'), false)
   assert.equal(changeTag(q, 'qa'), q) // same tag: nothing changes, the competency stays
+})
+
+// requestSuggestion: the flow behind the click. `box.now` is what the editor holds at each moment (the `latest` ref).
+const flow = (box, reply, over = {}) => requestSuggestion({
+  sid: 's1', existing: [], post: async () => reply(), getNow: () => box.now, isAlive: () => true, ...over,
+})
+const editor = (questions, over = {}) => ({ sid: 's1', disabled: false, structure: { screening: { questions } }, ...over })
+
+test('requestSuggestion: merges into the editor as it is when the reply lands, not as it was at click time', async () => {
+  const box = { now: editor(OLD) }
+  const out = await flow(box, () => {
+    // HR keeps working during the wait: edits one question, adds another
+    box.now = editor([{ ...OLD[0], text: 'edited while waiting' }, OLD[1], { id: 'q9', text: 'typed meanwhile' }])
+    return { questions: NEW }
+  })
+  assert.equal(out.kind, 'added')
+  const texts = out.structure.screening.questions.map((q) => q.text)
+  assert.deepEqual(texts, ['edited while waiting', OLD[1].text, 'typed meanwhile', NEW[0].text, NEW[1].text])
+  assert.equal(out.openIndex, 3)
+})
+
+test('requestSuggestion: reads the editor after the wait, not before the request', async () => {
+  let reads = 0
+  const box = { now: editor(OLD) }
+  const out = await flow(box, () => ({ questions: NEW }), { getNow: () => { reads += 1; return box.now } })
+  assert.equal(reads, 1)
+  assert.equal(out.kind, 'added')
+  let postDone = false
+  await requestSuggestion({
+    sid: 's1', existing: [], post: async () => { postDone = true; return { questions: NEW } },
+    getNow: () => { assert.equal(postDone, true); return box.now }, isAlive: () => true,
+  })
+})
+
+test('requestSuggestion: another phase opened or the panel closed meanwhile -> nothing is added', async () => {
+  const other = await flow({ now: editor(OLD, { sid: 's2' }) }, () => ({ questions: NEW }))
+  assert.deepEqual(other, { kind: 'stale' })
+  const gone = await flow({ now: editor(OLD) }, () => ({ questions: NEW }), { isAlive: () => false })
+  assert.deepEqual(gone, { kind: 'stale' })
+})
+
+test('requestSuggestion: locked meanwhile -> not added, HR is told', async () => {
+  const box = { now: editor(OLD) }
+  const out = await flow(box, () => { box.now = editor(OLD, { disabled: true }); return { questions: NEW } })
+  assert.deepEqual(out, { kind: 'locked' })
+})
+
+test('requestSuggestion: empty or odd reply adds nothing; a failed request propagates', async () => {
+  assert.deepEqual(await flow({ now: editor(OLD) }, () => ({ questions: [] })), { kind: 'empty' })
+  assert.deepEqual(await flow({ now: editor(OLD) }, () => null), { kind: 'empty' })
+  const err = Object.assign(new Error('x'), { status: 503 })
+  await assert.rejects(requestSuggestion({
+    sid: 's1', existing: [], post: async () => { throw err }, getNow: () => editor(OLD), isAlive: () => true,
+  }), (e) => e === err)
+})
+
+test('requestSuggestion: sends the sid and the existing texts to the request', async () => {
+  const seen = []
+  await requestSuggestion({
+    sid: 's1', existing: ['a?'], post: async (...args) => { seen.push(args); return { questions: [] } },
+    getNow: () => editor(OLD), isAlive: () => true,
+  })
+  assert.deepEqual(seen, [['s1', ['a?']]])
 })

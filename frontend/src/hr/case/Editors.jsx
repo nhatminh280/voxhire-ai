@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../../lib/api.js'
-import { applySuggestion, changeTag, existingTexts } from '../../lib/suggest.js'
+import { changeTag, existingTexts, requestSuggestion } from '../../lib/suggest.js'
 import { LANG_LABEL } from '../../lib/format.js'
 import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch, useToast } from '../../components/ui.jsx'
 
@@ -125,18 +125,17 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
   const move = (i, d) => { const qs = [...sc.questions]; const [x] = qs.splice(i, 1); qs.splice(i + d, 0, x); set({ questions: qs }) }
   // "AI suggest": the server sees every question in the editor (saved or not) so it does not repeat them.
   const suggest = async () => {
-    const askedFor = sid
     setSuggesting(true)
     try {
-      const r = await hr.post(`/sessions/${askedFor}/suggest-questions`, { existing: existingTexts(sc.questions) })
-      const now = latest.current
-      if (!alive.current || now.sid !== askedFor) return  // panel closed or another phase opened meanwhile
-      const added = r?.questions || []
-      if (!added.length) { toast('AI had no new questions to suggest', true); return }
-      if (now.disabled) { toast('The questions are locked now, so the AI suggestions were not added'); return }
-      const { structure: next, openIndex } = applySuggestion(now.structure, added)
-      now.onChange(next)
-      setOpen(openIndex)
+      const out = await requestSuggestion({
+        sid,
+        existing: existingTexts(sc.questions),
+        post: (id, existing) => hr.post(`/sessions/${id}/suggest-questions`, { existing }),
+        getNow: () => latest.current,
+        isAlive: () => alive.current,
+      })
+      if (out.kind === 'locked') toast('The questions are locked now, so the AI suggestions were not added')
+      else if (out.kind === 'added') { latest.current.onChange(out.structure); setOpen(out.openIndex) }
     } catch (e) {
       if (alive.current) toast(e?.status === 409 || e?.status === 422 ? errText(e) : 'AI could not suggest questions — please write them by hand.', true)
     } finally { if (alive.current) setSuggesting(false) }
