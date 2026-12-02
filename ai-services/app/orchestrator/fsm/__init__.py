@@ -57,6 +57,7 @@ from app.orchestrator.fsm.lifecycle import (
     _hr,
     _hr_reminder,
     hr_reminder_due,
+    _cv_plan_ready,
     _job_lost,
     _joined,
     _left,
@@ -186,15 +187,16 @@ def new_context(interview_id: str, request: InterviewRequest,
 
 
 def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
-    """Apply one event. Deadlines reached by ``event.ts`` fire first, except for ``worker_lost`` and ``job_lost`` (no
-    clock events). v2 ``evaluating``: the grading job is recorded once the evidence is due, before the event (time
-    ran out) or after it (the event brought the last of it)."""
+    """Apply one event. Deadlines reached by ``event.ts`` fire first, except for ``worker_lost``, ``job_lost`` and
+    ``cv_plan_ready`` (no clock events). v2 ``evaluating``: the grading job is recorded once the evidence is due,
+    before the event (time ran out) or after it (the event brought the last of it)."""
     new = ctx.model_copy(deep=True)
     start = (new.state, new.problem_index)
     # worker_lost is no clock event: in screening/ai only the worker (and its "do not talk over the candidate" rule)
     # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did; job_lost
-    # (the store's, for an AI turn nobody runs) moves no clock either
-    clock = event.type not in ("worker_lost", "job_lost")
+    # (the store's, for an AI turn nobody runs) moves no clock either; cv_plan_ready (the store's CV analysis
+    # finishing) moves no clock either
+    clock = event.type not in ("worker_lost", "job_lost", "cv_plan_ready")
     effects = _advance(new, event.ts, rules) if clock else []
     _note_evaluating(new, start[0], event.ts)
     if clock:
@@ -280,6 +282,7 @@ _HANDLERS: dict[str, Handler] = {
     "interviewer_spoke": _interviewer_spoke,
     "worker_lost": _worker_lost,
     "job_lost": _job_lost,
+    "cv_plan_ready": _cv_plan_ready,
     "proctor_checkpoints": _proctor_checkpoints,
     "worker_closed": _worker_closed,
     "transcript_revised": _transcript_revised,

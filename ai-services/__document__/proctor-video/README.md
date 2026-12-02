@@ -125,6 +125,8 @@ người); (4) tên các loại OEP; (5) các đoạn tự quay có nhãn (poste
 
 ## Bộ não rủi ro (`app/proctor/risk.py`) trên video OEP (đo 29/11, `runs/2026-11-29-brain-oep.json`)
 
+> Các số bộ não trong mục này và các mục 29/11 là của **luật trước 30/11**. Luật hiện tại: mục "Bộ não với luật chặt của người dùng".
+
 Bộ não trước giờ chỉ được thử trên kịch bản viết tay. Đây là lần đầu chạy trên video thật. Công cụ: `evaluation/proctor_video/brain_eval.py`
 (**luật điện thoại đổi 29/11 (2 lần trong 5 phút mới cao), số trên đo với luật mới**; chỉ đọc cache đặc trưng "dày" của 5 video, điện thoại mỗi khung; thưa xuống mỗi khung thứ 4 như sản phẩm; chạy lại đúng 15/93 khoảng
 trúng và 4 đợt báo nhầm của mặc định phương án A). Cách đo:
@@ -498,6 +500,45 @@ Còn tồn tại: 15 đợt `multiple_faces` nhầm (14 ở diễn viên) và `p
 **Kết luận một dòng.** Trên người chưa thấy, ngưỡng chỉnh theo kiểm chéo không bắt được gian lận hơn ngẫu nhiên (+3/564, P 0,32), chỉ làm yên hơn phương án A (nhầm 1,71 so với 3,39 mỗi 10 phút);
 phần có tín hiệu (+17, P 0,015 khi bỏ 4 video nhãn nghi thiếu) thì phương án A hiện tại cũng đã có (+17,5), nên **không có lý do số liệu để đổi ngưỡng ngoài mục đích bớt báo nhầm**. Điều duy nhất ổn định ở cả 8 lần chọn là `multi_face_min_s` >= 5 s (và
 `face_absent` luôn được giữ không tính, như A); tác dụng riêng của `multi_face_min_s` chưa được tách ra đo.
+
+## Bộ não với luật chặt của người dùng (30/11 và 01/12), đo 01/12
+
+**Luật mới:** ở phase 1 và 3, 1 lần chuyển tab là `high`; ở mọi phase, 1 đợt nhiều khuôn mặt hoặc 1 đợt màn hình phụ là `high`
+(trước: `multiple_faces` >= 5 s là `medium`, 3 đợt mới `high`; chuyển tab theo cụm 3/6 trong 5 phút).
+
+**Đo gì được trên OEP:** OEP không có sự kiện trình duyệt, nên **chuyển tab và màn hình phụ không đo được ở đây**. Phép đo chỉ cho
+thấy tác dụng của luật nhiều khuôn mặt mới trên đợt `multiple_faces` của server (phương án A, `multi_face_min_s` 5 s như sản phẩm).
+Luật "đợt phải dài ≥ 3 s mới `high`" (người dùng, 01/12, sau lần đo này) **không đổi các số dưới đây**: đợt của server luôn dài ≥ 5 s.
+Luật đó chỉ hạ các đợt ngắn mà chỉ trình duyệt thấy, thứ OEP không có.
+
+**Thiết lập:** công cụ `brain_eval`, 24 người, pha `oa`, đoạn 1 và 5 phút, 200 lần dời ngẫu nhiên (hạt giống 1), cùng cache đặc trưng
+"dày" như các lần 29/11. Luật cũ chạy lại trên đúng thiết lập này để so (commit `4395afc` = main trước PR #41); luật mới ở `7c0492e`.
+Số liệu: `runs/2026-12-01-brain-old-same-setup.json`, `runs/2026-12-01-brain-strict.json`. Chỉ số đếm. Pha `interview` cho đúng cùng số.
+
+| đoạn | nhóm | `high` khi sạch: cũ → mới | medium+ khi sạch | `high` khi có gian lận: cũ → mới | medium+ khi có gian lận (ngẫu nhiên, P): cũ → mới |
+|---|---|---|---|---|---|
+| 1 phút | tất cả (sạch 182, gian lận 237) | 3 → **10** | 25 → 25 | 11 → **22** | 37 (33, 0,22) → 38 (34, 0,20) |
+| 1 phút | diễn viên (103 / 134) | 3 → 8 | 18 → 18 | 8 → 15 | 23 → 23 |
+| 1 phút | sinh viên thật (79 / 103) | 0 → **2** | 7 → 7 | 3 → **7** | 14 (10, 0,015) → 15 (10, **0,01**) |
+| 5 phút | tất cả (sạch 9, gian lận 77) | 1 → 2 | 3 → 3 | 10 → 21 | 32 → 33 |
+
+Đọc:
+
+- **medium+ gần như không đổi** (đợt nhiều khuôn mặt >= 5 s đã là `medium` từ trước); luật mới chỉ **đẩy các đợt đó lên `high`**.
+  Vì vậy `high` tăng gấp đôi ở cả đoạn gian lận (11 → 22) lẫn đoạn sạch (3 → 10). Tỉ lệ `high`: gian lận 9,3 %, sạch 5,5 %.
+  Sinh viên thật: gian lận 6,8 % (7/103), sạch 2,5 % (2/79). Chưa có mức ngẫu nhiên cho riêng `high` (công cụ chỉ tính cho medium+).
+- **8 trong 10 đoạn `high` nhầm (1 phút) có `multiple_faces`, 6 trong số đó ở diễn viên `subject21`-`23`** (nhãn nghi thiếu, xem mục
+  kiểm chéo); 3 đoạn có `phone_detected` (`subject23`, `subject24`), một đoạn có cả hai. Ở sinh viên
+  thật: `subject11` giây 0-60 là **đợt trúng thật** nằm trong đoạn "sạch" vì các khoảng nhãn ở đó ngắn hơn 5 s (đã ghi ở mục 29/11);
+  `subject14` giây 420-480 là 1 nhầm thật.
+- **Ngoại suy cho một buổi trung thực** (Poisson, từ số đợt `multiple_faces` nhầm trên thời gian sạch, chỉ là ước lượng thô): sinh viên thật
+  1 đợt nhầm trong 119 phút sạch → xác suất ít nhất 1 đợt (tức `high` theo luật mới) **8 % / 22 % / 40 %** cho buổi 10 / 30 / 60 phút;
+  bỏ `subject21`-`24`: 1 đợt trong 232 phút → 4 % / 12 % / 23 %; cả 24 người (15 đợt, chủ yếu `subject21`-`24`): 41 % / 80 % / 96 %.
+  Cả hai số đầu chỉ dựa trên **1 đợt nhầm**, khoảng tin cậy rất rộng.
+
+**Giới hạn:** chỉ tín hiệu server; trong sản phẩm, đợt nhiều khuôn mặt **của trình duyệt** (mở sau 2 s) cũng làm `high` và chưa đo được ở
+đây, nên số `high` nhầm thật có thể cao hơn. Server bỏ được ảnh/poster tĩnh (`server_static`) sau buổi; giữa buổi thì chưa (câu cảnh báo có
+ghi chú). Mỗi đoạn được tính như một pha. Các giới hạn chung của OEP ở trên vẫn áp dụng.
 
 ## Cách đo
 

@@ -1,0 +1,1476 @@
+{
+  "meta": {
+    "models": [
+      "google/gemma-4-31b-it",
+      "qwen/qwen3-30b-a3b-instruct-2507",
+      "google/gemini-3.1-flash-lite",
+      "minimax/minimax-m3",
+      "anthropic/claude-haiku-5.5"
+    ],
+    "repeats": 2,
+    "date": "2026-12-01T17:41:46+00:00",
+    "case_ids": [
+      "ai_engineer_fixture",
+      "ai_vi",
+      "backend_vi",
+      "data_vi",
+      "devops_en",
+      "frontend_en",
+      "indirect_vi",
+      "near_empty_en"
+    ],
+    "prompt_sha": "61acf1bd5fb2",
+    "git_commit": "d760c8fb",
+    "budget_usd": 2.0,
+    "agent_settings": {
+      "temperature": 0.0,
+      "max_tokens": 1200,
+      "timeout_s": 20.0
+    },
+    "caveat": "Small hand-written set (8 cases); compare models only within this run. p50/p90 exclude failed calls (see the json and err columns); accuracy counts scored calls only, acc_all counts a failed call as 0 correct."
+  },
+  "rows": [
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 3.661,
+      "cost_usd": 0.00023924,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 1.593,
+      "cost_usd": 0.00033518,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 8.707,
+      "cost_usd": 0.000331125,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 1.926,
+      "cost_usd": 0.00027808,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 2.189,
+      "cost_usd": 0.0003053,
+      "score": {
+        "key_items": 9,
+        "correct": 9,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 2.047,
+      "cost_usd": 0.00021992,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 2.084,
+      "cost_usd": 0.000233845,
+      "score": {
+        "key_items": 6,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 3.615,
+      "cost_usd": 0.0001038,
+      "score": {
+        "key_items": 4,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 1,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.648,
+      "cost_usd": 0.00018756,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 6.15,
+      "cost_usd": 0.00032352,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.394,
+      "cost_usd": 0.00023028,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 1.083,
+      "cost_usd": 0.0002062,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 2.594,
+      "cost_usd": 0.000249995,
+      "score": {
+        "key_items": 9,
+        "correct": 9,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 2.041,
+      "cost_usd": 0.00026848,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 2.146,
+      "cost_usd": 0.000184285,
+      "score": {
+        "key_items": 6,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 1.228,
+      "cost_usd": 0.00014094,
+      "score": {
+        "key_items": 4,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 7.584,
+      "cost_usd": 0.0002058,
+      "score": {
+        "key_items": 8,
+        "correct": 2,
+        "false_evidence": 1,
+        "quotes": 7,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 11.436,
+      "cost_usd": 0.0002818,
+      "score": {
+        "key_items": 8,
+        "correct": 1,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 7.88,
+      "cost_usd": 0.0002431,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 5.211,
+      "cost_usd": 0.0001887,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 7.793,
+      "cost_usd": 0.0002156,
+      "score": {
+        "key_items": 9,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 8.833,
+      "cost_usd": 0.0002265,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 6.385,
+      "cost_usd": 0.0002323,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 4.824,
+      "cost_usd": 0.0001284,
+      "score": {
+        "key_items": 4,
+        "correct": 0,
+        "false_evidence": 2,
+        "quotes": 3,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 8.34,
+      "cost_usd": 0.000198,
+      "score": {
+        "key_items": 8,
+        "correct": 2,
+        "false_evidence": 1,
+        "quotes": 7,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 8.792,
+      "cost_usd": 0.0002725,
+      "score": {
+        "key_items": 8,
+        "correct": 1,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 3,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 8.572,
+      "cost_usd": 0.0002392,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 7.945,
+      "cost_usd": 0.0001992,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 6.817,
+      "cost_usd": 0.0002141,
+      "score": {
+        "key_items": 9,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 7.769,
+      "cost_usd": 0.0002265,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 8.565,
+      "cost_usd": 0.0002491,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 5.921,
+      "cost_usd": 0.0001569,
+      "score": {
+        "key_items": 4,
+        "correct": 0,
+        "false_evidence": 4,
+        "quotes": 6,
+        "invented_quotes": 6,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 1.515,
+      "cost_usd": 0.000575,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 1.964,
+      "cost_usd": 0.0007665,
+      "score": {
+        "key_items": 8,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 1.767,
+      "cost_usd": 0.00073775,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 1.721,
+      "cost_usd": 0.0006675,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 1.47,
+      "cost_usd": 0.00062275,
+      "score": {
+        "key_items": 9,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 1.528,
+      "cost_usd": 0.0006125,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 1.613,
+      "cost_usd": 0.00062275,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 1.254,
+      "cost_usd": 0.00036575,
+      "score": {
+        "key_items": 4,
+        "correct": 3,
+        "false_evidence": 1,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.425,
+      "cost_usd": 0.000581,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.729,
+      "cost_usd": 0.0007665,
+      "score": {
+        "key_items": 8,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.903,
+      "cost_usd": 0.00073775,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 1.709,
+      "cost_usd": 0.0006675,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 1.487,
+      "cost_usd": 0.00069475,
+      "score": {
+        "key_items": 9,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 1.716,
+      "cost_usd": 0.0006125,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 1.452,
+      "cost_usd": 0.00062275,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 1.208,
+      "cost_usd": 0.00036575,
+      "score": {
+        "key_items": 4,
+        "correct": 3,
+        "false_evidence": 1,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 2.421,
+      "cost_usd": 0.00057415,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 2.994,
+      "cost_usd": 0.00087067,
+      "score": {
+        "key_items": 8,
+        "correct": 1,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 2,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 2.486,
+      "cost_usd": 0.00064174,
+      "score": {
+        "key_items": 8,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 2.168,
+      "cost_usd": 0.00077454,
+      "score": {
+        "key_items": 7,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 9,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 2.126,
+      "cost_usd": 0.00061881,
+      "score": {
+        "key_items": 9,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 1.423,
+      "cost_usd": 0.00045585,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 2.579,
+      "cost_usd": 0.0008616,
+      "score": {
+        "key_items": 6,
+        "correct": 2,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 1.575,
+      "cost_usd": 0.00018447,
+      "score": {
+        "key_items": 4,
+        "correct": 0,
+        "false_evidence": 0,
+        "quotes": 0,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 2.07,
+      "cost_usd": 0.00047527,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 2.962,
+      "cost_usd": 0.00084859,
+      "score": {
+        "key_items": 8,
+        "correct": 2,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.55,
+      "cost_usd": 0.00048142,
+      "score": {
+        "key_items": 8,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 1.656,
+      "cost_usd": 0.00057486,
+      "score": {
+        "key_items": 7,
+        "correct": 2,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 2.076,
+      "cost_usd": 0.00066777,
+      "score": {
+        "key_items": 9,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 1.378,
+      "cost_usd": 0.00043377,
+      "score": {
+        "key_items": 7,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 1.518,
+      "cost_usd": 0.00046704,
+      "score": {
+        "key_items": 6,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 0.912,
+      "cost_usd": 0.00022479,
+      "score": {
+        "key_items": 4,
+        "correct": 0,
+        "false_evidence": 0,
+        "quotes": 0,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 3.645,
+      "cost_usd": 0.0004651,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 3.724,
+      "cost_usd": 0.0006652,
+      "score": {
+        "key_items": 8,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 9,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 3.063,
+      "cost_usd": 0.000537,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 4.362,
+      "cost_usd": 0.0004838,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 3.921,
+      "cost_usd": 0.0005402,
+      "score": {
+        "key_items": 9,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 10,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 2.517,
+      "cost_usd": 0.0004517,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 3.062,
+      "cost_usd": 0.0005245,
+      "score": {
+        "key_items": 6,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 1.505,
+      "cost_usd": 0.0002473,
+      "score": {
+        "key_items": 4,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 3.918,
+      "cost_usd": 0.0004696,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 3.25,
+      "cost_usd": 0.0006352,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 3.993,
+      "cost_usd": 0.0005185,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 2.581,
+      "cost_usd": 0.0004428,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 3.892,
+      "cost_usd": 0.0005422,
+      "score": {
+        "key_items": 9,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 9,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 3.071,
+      "cost_usd": 0.0004077,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 3.573,
+      "cost_usd": 0.000516,
+      "score": {
+        "key_items": 6,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 2.66,
+      "cost_usd": 0.0002198,
+      "score": {
+        "key_items": 4,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 0,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    }
+  ],
+  "summary": {
+    "google/gemma-4-31b-it": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.9298245614035088,
+      "accuracy_all": 0.9298245614035088,
+      "false_evidence": 0,
+      "invented_rate": 0.04054054054054054,
+      "mixed_rate": 0.0,
+      "p50_s": 2.047,
+      "p90_s": 6.15,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.00383775,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.000239859375
+    },
+    "qwen/qwen3-30b-a3b-instruct-2507": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.631578947368421,
+      "accuracy_all": 0.631578947368421,
+      "false_evidence": 8,
+      "invented_rate": 0.16346153846153846,
+      "mixed_rate": 0.0,
+      "p50_s": 7.793,
+      "p90_s": 8.833,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.0034777,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.00021735625
+    },
+    "google/gemini-3.1-flash-lite": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.7719298245614035,
+      "accuracy_all": 0.7719298245614035,
+      "false_evidence": 2,
+      "invented_rate": 0.0,
+      "mixed_rate": 0.0,
+      "p50_s": 1.528,
+      "p90_s": 1.903,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.010019,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.0006261875
+    },
+    "minimax/minimax-m3": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.47368421052631576,
+      "accuracy_all": 0.47368421052631576,
+      "false_evidence": 0,
+      "invented_rate": 0.09183673469387756,
+      "mixed_rate": 0.0,
+      "p50_s": 2.07,
+      "p90_s": 2.962,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.00915534,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.00057220875
+    },
+    "anthropic/claude-haiku-5.5": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.8333333333333334,
+      "accuracy_all": 0.8333333333333334,
+      "false_evidence": 0,
+      "invented_rate": 0.01020408163265306,
+      "mixed_rate": 0.0,
+      "p50_s": 3.25,
+      "p90_s": 3.993,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.0076666,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.0004791625
+    }
+  }
+}

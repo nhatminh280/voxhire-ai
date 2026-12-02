@@ -1,0 +1,81 @@
+{
+  "id": "ai_vi",
+  "lang": "vi",
+  "position": "AI Engineer (NLP)",
+  "level": "senior",
+  "jd": "# AI Engineer (NLP) - Công ty Công nghệ Trí Tuệ Xanh (giả định)\n\n## Về vị trí\nĐội AI xây dựng trợ lý hỏi đáp tiếng Việt cho khách hàng doanh nghiệp, từ nghiên cứu đến vận hành.\n\n## Trách nhiệm\n- Huấn luyện và tinh chỉnh mô hình ngôn ngữ bằng PyTorch và Hugging Face Transformers.\n- Tinh chỉnh tiết kiệm tài nguyên (LoRA) cho các mô hình mở.\n- Xây hệ thống RAG: cắt đoạn, nhúng văn bản, truy xuất, kiểm tra độ bám nguồn.\n- Quản lý thí nghiệm và phiên bản mô hình bằng MLflow.\n- Triển khai mô hình lên Triton Inference Server với độ trễ thấp.\n- Đánh giá chất lượng câu trả lời bằng bộ chỉ số như RAGAS.\n\n## Yêu cầu\n- Từ 4 năm làm AI/NLP; Python và PyTorch vững.\n- Đã đưa ít nhất một hệ thống RAG hoặc mô hình ngôn ngữ vào chạy thật.\n- Có khả năng dẫn dắt người mới và trình bày kết quả cho khách hàng.\n",
+  "cv": "Phạm Gia Huy\nAI Engineer | huy.pham@example.com\n\nTÓM TẮT\n5 năm làm NLP, 2 năm gần đây tập trung vào mô hình ngôn ngữ lớn và hệ thống hỏi đáp cho ngân hàng.\n\nKINH NGHIỆM\nCông ty Phân tích Thông minh Bình Minh (giả định) — AI Engineer chính (2022 - nay)\n- Dẫn dắt nhóm 3 người xây trợ lý hỏi đáp nội bộ dùng RAG trên 30.000 tài liệu quy chế; dùng FAISS để truy xuất, độ chính xác top-5 đạt 87%.\n- Tinh chỉnh mô hình 7 tỷ tham số bằng LoRA trên Hugging Face Transformers, giảm tỷ lệ trả lời sai thuật ngữ ngân hàng từ 21% xuống 9%.\n- Huấn luyện mô hình phân loại ý định bằng PyTorch, đạt F1 0,91 trên tập kiểm tra tiếng Việt.\n- Trình bày kết quả hằng tháng cho ban giám đốc chi nhánh khách hàng.\n\nViện Nghiên cứu Ngôn ngữ Số (giả định) — Kỹ sư nghiên cứu (2019 - 2022)\n- Xây bộ nhận diện thực thể tên riêng tiếng Việt bằng Python.\n\nHỌC VẤN\nThạc sĩ Khoa học Máy tính, Đại học Khoa học Tự nhiên Phương Nam (giả định), 2019\n\nKỸ NĂNG\nPython, PyTorch, Hugging Face Transformers, LoRA, RAG, FAISS, Docker\n",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Bạn chọn cách cắt đoạn và độ dài đoạn cho hệ thống RAG như thế nào?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "Khi tinh chỉnh bằng LoRA, bạn chọn hạng (rank) và tập dữ liệu ra sao?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q3",
+      "text": "Khi mô hình trả lời sai trong buổi demo với khách, bạn phản ứng thế nào?",
+      "competency": "problem_solving"
+    },
+    {
+      "id": "q4",
+      "text": "Bạn hướng dẫn một thành viên mới trong nhóm AI bằng cách nào?",
+      "competency": "communication"
+    }
+  ],
+  "key": {
+    "evidenced": [
+      {
+        "skill": "Python",
+        "aliases": []
+      },
+      {
+        "skill": "PyTorch",
+        "aliases": []
+      },
+      {
+        "skill": "Hugging Face Transformers",
+        "aliases": [
+          "Hugging Face",
+          "Transformers"
+        ]
+      },
+      {
+        "skill": "RAG",
+        "aliases": [
+          "retrieval-augmented generation"
+        ]
+      },
+      {
+        "skill": "LoRA",
+        "aliases": [
+          "tinh chỉnh",
+          "fine-tuning"
+        ]
+      }
+    ],
+    "gaps": [
+      {
+        "skill": "MLflow",
+        "aliases": []
+      },
+      {
+        "skill": "Triton Inference Server",
+        "aliases": [
+          "Triton"
+        ]
+      },
+      {
+        "skill": "RAGAS",
+        "aliases": [
+          "đánh giá RAG",
+          "LLM evaluation"
+        ]
+      }
+    ]
+  }
+}

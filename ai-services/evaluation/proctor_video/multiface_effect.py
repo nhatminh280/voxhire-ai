@@ -20,13 +20,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from evaluation.proctor_video import cv_tune as cv  # noqa: E402
 
 CANDIDATE = "min5_move0.05_static30"  # multi_face_min_s 5, everything else as option A
+# option A of 27/11 for `multi` (multi_face_min_s 2). Named, not taken from the defaults: since #38 the shipped default IS
+# the candidate, and "default vs candidate" would compare 5 s with itself
+BASELINE = "min2_move0.05_static30"
 
 
-def components(candidate: str = CANDIDATE) -> list[cv.Component]:
-    """The default option of every component, and for `multi` also the candidate."""
+def components(candidate: str = CANDIDATE, baseline: str = BASELINE) -> list[cv.Component]:
+    """The default option of every other component; for `multi` the baseline (index 0) and the candidate (index 1)."""
     out = []
     for c in cv.build_components():
-        keep = tuple(o for o in c.options if o.default or (c.name == "multi" and o.label == candidate))
+        if c.name == "multi":
+            by_label = {o.label: o for o in c.options}
+            keep = (by_label[baseline], by_label[candidate])
+        else:
+            keep = tuple(o for o in c.options if o.default)
         out.append(replace(c, options=keep))
     return out
 
@@ -37,10 +44,13 @@ def sets_of(t: cv.Table, excluded: Sequence[int]) -> dict[str, cv.SetDef]:
 
 
 def compare(t: cv.Table) -> dict:
-    default = cv.default_config(t.comps)
     multi = next(i for i, c in enumerate(t.comps) if c.name == "multi")
-    cand = tuple(len(c.options) - 1 if i == multi else d for i, (c, d) in enumerate(zip(t.comps, default)))
-    out = {"candidate": cv.describe(t.comps, cand)}
+    default = tuple(0 if i == multi else next(j for j, o in enumerate(c.options) if o.default)
+                    for i, c in enumerate(t.comps))  # option A, with the baseline for `multi`
+    cand = tuple(1 if i == multi else d for i, d in enumerate(default))
+    base_rules, cand_rules = cv.config_rules(t.comps, default), cv.config_rules(t.comps, cand)
+    changed = {n: v for n, v in cand_rules.__dict__.items() if getattr(base_rules, n) != v}
+    out = {"candidate": {**cv.describe(t.comps, cand), "fields_changed": changed}}  # changed against the baseline
     for key, excluded in (("all_24", ()), ("without_21_24", cv.EXCLUDED_SENSITIVITY)):
         res = {}
         for g, sd in sets_of(t, excluded).items():

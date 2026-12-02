@@ -1,4 +1,4 @@
-"""Bridge for the team backend: follow-up questions and the screening evaluation on the AI services.
+"""Bridge for the team backend: follow-up questions, the screening evaluation and question suggestions on the AI services.
 
 Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
 A decision that cannot be made is still a 200 with ``kind="none"``; ``reason`` says why: ``decided`` (a real
@@ -10,14 +10,17 @@ import asyncio
 import hmac
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
+from app.agents.bridge.suggest import MAX_ID_CHARS, suggest_for_session
+from app.agents.planning.suggest import SuggestedQuestion, SuggestRequest
 from app.config import settings
 from app.proctor.risk import assess
 from app.proctor.risk_models import RiskRequest, RiskResult
@@ -32,6 +35,15 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
+# HR waits for the suggestion. Every model call is bounded by SUGGEST_DEADLINE_S counted from the request's arrival
+# (queue time included, see agents/bridge/suggest.py): a request that queued runs shorter, never past it, and a thread
+# left after a 503 ends by itself within seconds. SUGGEST_TIMEOUT_S (the route's own cap) sits 5 s above for the parse
+# and the hand-off; the backend waits 40 s.
+SUGGEST_DEADLINE_S = 30.0
+SUGGEST_TIMEOUT_S = 35.0
+# Its own pool: a 30 s suggestion must not hold the default executor that the 4.5 s follow-up runs on. 4 workers: a few
+# HRs (or one HR double-clicking) at once never queue; under heavier load the deadline above keeps the wait bounded.
+_SUGGEST_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bridge-suggest")
 # One server check of a proctored phase. Its time budget (queue time included) scales with the video:
 # clamp(120 + 0.35 x video seconds, 300, 2700) s; ~0.15 s per video second was measured on 2 pinned CPUs (8.8 s per
 # minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. The backend computes the same budget from
@@ -141,6 +153,49 @@ async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
     return report
 
 
+class SuggestQuestionsIn(SuggestRequest):
+    """`SuggestRequest` plus the session id (it only names the call in the log)."""
+
+    session_id: str = Field(max_length=100)
+
+
+class SuggestQuestionsOut(BaseModel):
+    questions: list[SuggestedQuestion]
+
+
+@router.post("/suggest-questions", response_model=SuggestQuestionsOut)
+async def suggest_questions_route(body: SuggestQuestionsIn) -> SuggestQuestionsOut:
+    """3 technical (`qa`) and 2 behavioral questions for the P2 editor, from the CV and JD, each in the shape the
+    backend stores (no `id`): `{text, tag, expected, competency, must_ask: false, followup: "auto", est_minutes: 3}`
+    (a suggestion is not must-ask until HR ticks it; user decision 03/12).
+    Body: `{session_id, position, jd, cv, language ("vi"|"en"), level?, existing: [text]}`; `existing` questions are not
+    repeated. Fewer than five questions can come back (checks drop duplicates and empty ones).
+
+    200 `{questions}`; 422 (`need_jd_or_cv`) when `jd` and `cv` are both empty or only whitespace (no model call; the
+    backend already checks this, so it is a second guard); 503 (`suggest_unavailable`) on any failure, no question left, after `SUGGEST_TIMEOUT_S`, and always
+    under `LLM_PROVIDER=mock` (no paid call from a mock stack, like `/evaluate`). Limits (422 above): `session_id` 100 chars, `position` 200, `jd`/`cv` 100000 chars each, `language` and `level` 20 chars,
+    `existing` 40 items of 1000 chars.
+    Logs carry ids, counts and the error type only, never CV, JD or question text."""
+    if not (body.jd.strip() or body.cv.strip()):
+        logger.info("bridge suggest: no jd or cv session=%s", body.session_id[:MAX_ID_CHARS])
+        raise HTTPException(status_code=422, detail="need_jd_or_cv")
+    deadline = time.monotonic() + SUGGEST_DEADLINE_S
+    try:
+        questions = await asyncio.wait_for(
+            asyncio.get_running_loop().run_in_executor(
+                _SUGGEST_POOL, suggest_for_session, body.session_id, body, deadline),
+            SUGGEST_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("bridge suggest: timeout session=%s", body.session_id[:MAX_ID_CHARS])
+        raise HTTPException(status_code=503, detail="suggest_unavailable") from None
+    except Exception as exc:  # noqa: BLE001 - the backend answers 503 and HR types by hand
+        logger.warning("bridge suggest: failed session=%s error=%s", body.session_id[:MAX_ID_CHARS], type(exc).__name__)
+        raise HTTPException(status_code=503, detail="suggest_unavailable") from None
+    if not questions:
+        raise HTTPException(status_code=503, detail="suggest_unavailable")
+    return SuggestQuestionsOut(questions=questions)
+
+
 def _bad_part_path(path: str) -> bool:
     """A part path must be a plain relative path: no empty, NUL, absolute, drive, backslash or `..` segment."""
     if not path or "\0" in path or "\\" in path or path.startswith("/") or (len(path) > 1 and path[1] == ":"):
@@ -197,7 +252,8 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
 def integrity(req: RiskRequest) -> RiskResult:
     """Risk level, reasons, findings and coverage of one phase from the backend's stored integrity events. Body:
     `RiskRequest` (times are epoch seconds; extra keys are ignored; no candidate name or media). Pure and fast: no model,
-    no file, no LLM.
+    no file, no LLM. Also called DURING phases 1 and 3 (ended_at = now, server_checking) to alert HR once: `alert` is
+    non-empty only at level "high" (docs/orchestrator/thiet-ke-canh-bao-hr.md).
 
     200 `RiskResult`; 422 for a malformed body; 413 (`too_many_events`) above `MAX_INTEGRITY_EVENTS` events. Logs carry
     the phase, counts and the level only, never an event's `details`."""

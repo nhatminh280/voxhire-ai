@@ -1,0 +1,76 @@
+{
+  "id": "indirect_vi",
+  "lang": "vi",
+  "position": "Backend Engineer (xử lý dữ liệu thời gian thực)",
+  "level": "mid",
+  "jd": "# Backend Engineer - Nền tảng IoT Cửu Long (giả định)\n\n## Về vị trí\nNền tảng của chúng tôi nhận dữ liệu từ hàng trăm nghìn thiết bị cảm biến và cần xử lý ngay khi dữ liệu đến.\n\n## Trách nhiệm\n- Xây dựng và vận hành luồng xử lý sự kiện thời gian thực trên Kafka.\n- Viết dịch vụ nhận và xử lý dữ liệu bằng Python.\n- Lưu trữ và truy vấn dữ liệu trên PostgreSQL.\n- Đóng gói bằng Docker và triển khai trên Kubernetes.\n- Giám sát luồng dữ liệu bằng Prometheus, đặt cảnh báo khi dữ liệu trễ.\n- Phối hợp với đội phần cứng để chốt định dạng bản tin.\n\n## Yêu cầu\n- Từ 3 năm backend; Python vững.\n- Đã làm hệ thống xử lý sự kiện hoặc hàng đợi tin nhắn (Kafka hoặc tương đương).\n- Biết PostgreSQL và Docker.\n- Đã chạy hệ thống thật và biết cách tìm lỗi khi dữ liệu bị trễ hoặc mất.\n",
+  "cv": "Đặng Hoài Nam\nKỹ sư phần mềm | nam.dang@example.com\n\nTÓM TẮT\n4 năm làm backend cho hệ thống giám sát thiết bị, quen với bài toán dữ liệu đến liên tục và cần xử lý ngay.\n\nKINH NGHIỆM\nCông ty Giải pháp Sông Hậu (giả định) — Kỹ sư phần mềm (2021 - nay)\n- Xây pipeline xử lý sự kiện thời gian thực cho 200.000 thiết bị đo, nhận khoảng 3.000 bản tin mỗi giây, qua một hàng đợi tin nhắn phân tán có chia phân vùng và nhóm tiêu thụ.\n- Viết dịch vụ tiêu thụ bằng Python, ghi kết quả đã gom vào PostgreSQL; xử lý trùng lặp bản tin bằng khóa định danh.\n- Đóng gói các dịch vụ bằng Docker và viết hướng dẫn chạy cho đội vận hành.\n- Tìm ra nguyên nhân dữ liệu bị trễ (một nhóm tiêu thụ chậm do tác vụ ghi đồng bộ) và sửa, đưa độ trễ trung bình từ 40 giây xuống 3 giây.\n\nCông ty Phần mềm Đồng Tháp (giả định) — Lập trình viên (2020 - 2021)\n- Viết dịch vụ báo cáo bằng Python và Flask.\n\nHỌC VẤN\nKỹ sư Công nghệ thông tin, Đại học Kỹ thuật Cần Thơ (giả định), 2020\n\nKỸ NĂNG\nPython, PostgreSQL, Docker, Flask, Git, Linux\n",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Trong hệ thống xử lý sự kiện của bạn, bạn xử lý bản tin trùng lặp và bản tin đến sai thứ tự như thế nào?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "Bạn chia phân vùng và nhóm tiêu thụ dựa trên tiêu chí nào để giữ độ trễ thấp?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q3",
+      "text": "Hãy kể lại cách bạn tìm ra nguyên nhân dữ liệu bị trễ.",
+      "competency": "problem_solving"
+    },
+    {
+      "id": "q4",
+      "text": "Bạn thống nhất định dạng bản tin với đội phần cứng bằng cách nào?",
+      "competency": "communication"
+    }
+  ],
+  "key": {
+    "evidenced": [
+      {
+        "skill": "Kafka",
+        "aliases": [
+          "event streaming",
+          "message queue",
+          "pipeline xử lý sự kiện",
+          "xử lý sự kiện thời gian thực",
+          "hàng đợi tin nhắn",
+          "event processing",
+          "streaming",
+          "hàng đợi tin nhắn phân tán",
+          "real-time event processing",
+          "messaging",
+          "message broker"
+        ]
+      },
+      {
+        "skill": "Python",
+        "aliases": []
+      },
+      {
+        "skill": "PostgreSQL",
+        "aliases": [
+          "Postgres"
+        ]
+      },
+      {
+        "skill": "Docker",
+        "aliases": []
+      }
+    ],
+    "gaps": [
+      {
+        "skill": "Kubernetes",
+        "aliases": [
+          "k8s"
+        ]
+      },
+      {
+        "skill": "Prometheus",
+        "aliases": []
+      }
+    ]
+  }
+}

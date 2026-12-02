@@ -5,7 +5,7 @@ events the backend already stored, plus the time frames the rules need. Extra ke
 """
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Level = Literal["low", "medium", "high", "insufficient"]
 
@@ -45,14 +45,16 @@ class AnswerWindow(BaseModel):
 
 class RecordingPart(BaseModel):
     started_at: float
-    ended_at: float
+    # None (the backend should send `ended_at or last_chunk_at`, as `_part_view` does): nothing proves this part has any
+    # video, so it counts as empty; a gap is then reported rather than hidden (R6 is medium-only, never a live alert)
+    ended_at: float | None = None
 
 
 class Station(BaseModel):
     """Phase 3 time frame (a coding station, a Q&A block ...)."""
 
     t0: float
-    t1: float
+    t1: float | None = None  # None: still running (a live call); read as the request's `ended_at`
     kind: str = ""
 
 
@@ -78,6 +80,9 @@ class RiskRequest(BaseModel):
     ai_assist: bool = True
     server_checking: bool = False  # the server is still checking the video: the result is provisional
     server_checked: bool = False  # the server finished and covered the video. Never inferred: the backend must say so
+    # A call made DURING the phase (live HR alert): `ended_at` is "now", an open event may still be going on, and `alert`
+    # is filled. After the phase (False, the report) an open event lost its end and counts as zero seconds.
+    live: bool = False
     not_checked: list[str] = Field(default_factory=list)
     events: list[RiskEvent] = Field(default_factory=list)
     recording_parts: list[RecordingPart] = Field(default_factory=list)
@@ -85,6 +90,15 @@ class RiskRequest(BaseModel):
     focus: list[FocusMark] = Field(default_factory=list)
     answer_windows: list[AnswerWindow] = Field(default_factory=list)
     task_results: list[TaskResult] = Field(default_factory=list)  # OA only
+
+    @model_validator(mode="after")
+    def _close_open_frames(self) -> "RiskRequest":
+        """An open station (a call made during the phase) runs to `ended_at` ("now"); a recording part with no end counts
+        as empty (see `RecordingPart.ended_at`)."""
+        self.recording_parts = [p if p.ended_at is not None else p.model_copy(update={"ended_at": p.started_at})
+                                for p in self.recording_parts]
+        self.stations = [s if s.t1 is not None else s.model_copy(update={"t1": self.ended_at}) for s in self.stations]
+        return self
 
 
 class Finding(BaseModel):
@@ -107,3 +121,7 @@ class RiskResult(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     coverage: Coverage = Field(default_factory=Coverage)
     note: str = ""
+    # The live HR alert (phases 1 and 3, `live` requests only): every "high" finding in order, each with "maybe a poster"
+    # (faces only the browser saw, none confirmed) and what is still going on; "" unless the level is "high", "" in phase 2
+    # (screening) and "" after the phase (`live` false).
+    alert: str = ""
