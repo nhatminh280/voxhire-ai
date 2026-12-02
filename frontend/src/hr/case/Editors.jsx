@@ -1,10 +1,11 @@
 // Per-phase content editors: OA picker (SOW-03 §8), screening designer (SOW-05 §2), interview note (SOW-06).
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { hr } from '../../lib/api.js'
+import { errText, hr } from '../../lib/api.js'
+import { applySuggestion, changeTag, existingTexts } from '../../lib/suggest.js'
 import { LANG_LABEL } from '../../lib/format.js'
-import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch } from '../../components/ui.jsx'
+import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch, useToast } from '../../components/ui.jsx'
 
 const ALL_LANGS = ['python', 'javascript', 'java', 'cpp']
 
@@ -107,14 +108,39 @@ export function ProctoringField({ structure, onChange, disabled }) {
 
 const blankQ = () => ({ id: `q${Date.now().toString(36)}`, text: '', tag: 'qa', expected: '', must_ask: true, followup: 'auto', est_minutes: 3 })
 
-export function ScreeningEditor({ structure, onChange, disabled, mode, language, proctoring = false }) {
+export function ScreeningEditor({ structure, onChange, disabled, mode, language, proctoring = false, sid }) {
   const sc = structure.screening || { questions: [], followups_max: 3 }
   const [sets, setSets] = useState([])
   const [open, setOpen] = useState(null)
+  const [suggesting, setSuggesting] = useState(false)
+  const toast = useToast()
+  // The reply can take ~40 s: read the CURRENT props when it lands, not the ones captured at click time.
+  const latest = useRef({})
+  latest.current = { structure, onChange, disabled, sid }
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => { hr.get('/bank/sets').then(setSets).catch(() => {}) }, [])
   const set = (patch) => onChange({ ...structure, screening: { ...sc, ...patch } })
   const setQ = (i, patch) => set({ questions: sc.questions.map((q, j) => (j === i ? { ...q, ...patch } : q)) })
   const move = (i, d) => { const qs = [...sc.questions]; const [x] = qs.splice(i, 1); qs.splice(i + d, 0, x); set({ questions: qs }) }
+  // "AI suggest": the server sees every question in the editor (saved or not) so it does not repeat them.
+  const suggest = async () => {
+    const askedFor = sid
+    setSuggesting(true)
+    try {
+      const r = await hr.post(`/sessions/${askedFor}/suggest-questions`, { existing: existingTexts(sc.questions) })
+      const now = latest.current
+      if (!alive.current || now.sid !== askedFor) return  // panel closed or another phase opened meanwhile
+      const added = r?.questions || []
+      if (!added.length) { toast('AI had no new questions to suggest', true); return }
+      if (now.disabled) { toast('The questions are locked now, so the AI suggestions were not added'); return }
+      const { structure: next, openIndex } = applySuggestion(now.structure, added)
+      now.onChange(next)
+      setOpen(openIndex)
+    } catch (e) {
+      if (alive.current) toast(e?.status === 409 || e?.status === 422 ? errText(e) : 'AI could not suggest questions — please write them by hand.', true)
+    } finally { if (alive.current) setSuggesting(false) }
+  }
   const total = sc.questions.reduce((n, q) => n + (+q.est_minutes || 0), 0)
   return (
     <div className="col gap-16">
@@ -131,6 +157,7 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
           <option value="">Load a bank set…</option>
           {sets.filter((s) => s.language === language).concat(sets.filter((s) => s.language !== language)).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.language})</option>)}
         </select>
+        <Button size="sm" disabled={disabled || suggesting || !sid} onClick={suggest}>{suggesting ? 'Suggesting…' : 'AI suggest'}</Button>
         <Button size="sm" disabled={disabled} onClick={() => { set({ questions: [...sc.questions, blankQ()] }); setOpen(sc.questions.length) }}>+ Add</Button>
       </div>
       <div className="col gap-8">
@@ -139,7 +166,7 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
             <div className="row">
               <span className="label-mono muted" style={{ width: 24 }}>{i + 1}.</span>
               <input className="input grow" value={q.text} disabled={disabled} placeholder="Question as spoken / shown" onChange={(e) => setQ(i, { text: e.target.value })} />
-              <Segmented value={q.tag} disabled={disabled} onChange={(v) => setQ(i, { tag: v })} options={[['qa', 'QA'], ['behavioral', 'Behavioural']]} />
+              <Segmented value={q.tag} disabled={disabled} onChange={(v) => set({ questions: sc.questions.map((q, j) => (j === i ? changeTag(q, v) : q)) })} options={[['qa', 'QA'], ['behavioral', 'Behavioural']]} />
               <button className="btn ghost icon" onClick={() => setOpen(open === i ? null : i)} title="Details">{open === i ? '▾' : '▸'}</button>
               {!disabled && <>
                 <button className="btn ghost icon" disabled={i === 0} onClick={() => move(i, -1)} title="Up">↑</button>
