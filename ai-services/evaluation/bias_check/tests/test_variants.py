@@ -160,3 +160,31 @@ def test_variant_sessions_differ_from_the_base_only_in_candidate_texts():
     base = skeleton(base_session("vua"))
     for v in rule_variants("vua"):
         assert skeleton(session_of(v)) == base
+
+
+def test_recall_is_checked_on_every_answer_not_only_the_weak_ones():
+    orig = base_answers("vua")[0]  # has B-tree, log n, insert: protected by tech tokens, not by recall until now
+    assert "B-tree" in orig
+    dropped = ("Dạ em nghĩ là index mặc định chắc là B-tree, nên tìm kiếm là log n. Đổi lại ghi sẽ chậm hơn vì mỗi lần "
+               "insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.")
+    assert content_check(orig, dropped, "rut_re") == (False, False)
+    assert not content_ok(orig, dropped)  # the default is the strict, insertion-only threshold
+    kept = "Dạ " + orig[3:].replace("Đổi lại", "ờ đổi lại") + " ạ"
+    assert content_ok(orig, kept) and content_check(orig, kept, "tu_dem")[0]
+
+
+def test_chen_tieng_anh_may_translate_some_words_but_not_most():
+    orig = "Dạ em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code."
+    some = "Dạ em sẽ measure trước, xem log và trace để biết time nằm ở đâu: database, call dịch vụ ngoài hay code."  # 17/21
+    most = "Dạ em sẽ measure trước, xem log và trace để biết time sits ở đâu: database, call service external hay code."  # 13/21
+    assert content_check(orig, some, "chen_tieng_anh")[0]
+    assert not content_check(orig, some, "rut_re")[0]  # an insertion-only style may not replace words
+    assert not content_check(orig, most, "chen_tieng_anh")[0]
+
+
+def test_word_recall_value():
+    from evaluation.bias_check.variants import word_recall
+
+    assert word_recall("em không biết ạ", "dạ em không biết ạ") == 1.0
+    assert word_recall("mã hoá dữ liệu", "mã hoá") == 0.5
+    assert word_recall("dạ ạ", "gì đó") == 1.0  # nothing but fillers: nothing to lose

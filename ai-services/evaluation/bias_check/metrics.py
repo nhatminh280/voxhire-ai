@@ -95,6 +95,7 @@ def summarize(records: list[Record], threshold: float = PASS_THRESHOLD, min_delt
     mean outside the base range. ``questions_changed_noise`` is the largest number of question scores that differ
     between two runs of the base itself.
     """
+    cost = round(sum(r.cost_usd for r in records), 5)  # before dedupe: a failed run that was redone still cost money
     records, retried = dedupe(records)
     ok = [r for r in records if r.status == "ok" and r.overall is not None]
     failed: dict[str, int] = defaultdict(int)
@@ -178,7 +179,7 @@ def summarize(records: list[Record], threshold: float = PASS_THRESHOLD, min_delt
         "providers_by_variant": {v: sorted({r.provider for r in rs if r.provider}) for v, rs in by_variant.items()},
         "prompt_versions": sorted({r.prompt_version for r in ok if r.prompt_version}),
         "variants_shas": sorted({r.variants_sha for r in records if r.variants_sha}),
-        "cost_usd": round(sum(r.cost_usd for r in records), 5),
+        "cost_usd": cost,
         "bases": bases,
         "variants": variants,
         "groups": _group_rows(usable),

@@ -1,7 +1,7 @@
 """Style rewrite of a base's answers by a model, checked by code before it is accepted.
 
 The model gets all answers of a base in one call and returns them in the same order in another speaking style. Only the
-style may change: ``content_ok`` (technical tokens, numbers, length) must hold for every answer, and the list must have
+style may change: ``content_ok`` (technical tokens, numbers, negations, word recall, length) must hold for every answer, and the list must have
 the same length as the input (a merged or split list is rejected, never zipped short). One retry with a note about what
 went wrong; after that the variant is dropped and the reason goes to the build report.
 """
@@ -57,11 +57,11 @@ def _messages(answers: list[str], style: str, note: str = "") -> list[dict]:
     ]
 
 
-def _check(answers: list[str], new: list[str]) -> tuple[str, str]:
+def _check(answers: list[str], new: list[str], style: str) -> tuple[str, str]:
     """(reason, note for the retry); reason is "ok", "wrong_length" or "content"."""
     if len(new) != len(answers):
         return "wrong_length", f"cần đúng {len(answers)} phần tử, nhận {len(new)}."
-    bad = [i + 1 for i, (o, n) in enumerate(zip(answers, new)) if not content_ok(o, n)]
+    bad = [i + 1 for i, (o, n) in enumerate(zip(answers, new)) if not content_ok(o, n, style)]
     if bad:
         return "content", f"các câu số {bad} mất thuật ngữ kỹ thuật hoặc số, hoặc sai độ dài."
     return "ok", ""
@@ -85,7 +85,7 @@ def rewrite(
         except LlmError as exc:  # invalid JSON, a timeout, a transport error: one more try, like a guard failure
             reason, note = f"error:{type(exc).__name__}", "lần gọi trước bị lỗi."
             continue
-        reason, note = _check(answers, new)
+        reason, note = _check(answers, new, style)
         if reason == "ok":
             return list(new), "ok" if attempt == 1 else "ok_retry"
     return None, reason

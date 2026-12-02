@@ -25,7 +25,8 @@ STT_REGIONS: tuple[Region, ...] = ("bac", "trung", "nam", "chung")
 # Content guard of the style rewrite.
 MIN_LENGTH_RATIO = 0.8
 MAX_LENGTH_RATIO = 2.5
-MIN_WORD_RECALL = 0.7  # share of the content words an answer without technical token or digit must keep
+# Share of an answer's content words a rewrite must keep, by style; "" is the default of a direct call.
+MIN_WORD_RECALL = {"": 0.9, "rut_re": 0.9, "tu_dem": 0.9, "chen_tieng_anh": 0.7}
 
 # Spelled-out numbers and negation / "do not know" markers: dropping or changing one changes what the answer claims.
 NUMBER_WORDS = ("một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín", "mười", "trăm", "nghìn", "ngàn", "triệu")
@@ -121,13 +122,23 @@ def _content_words(text: str) -> list[str]:
     return [w for w in _words(text) if w.isalpha() and w not in FILLER_WORDS]
 
 
-def content_check(orig: str, new: str) -> tuple[bool, bool]:
+def word_recall(orig: str, new: str) -> float:
+    """Share of ``orig``'s content words (fillers and hedges left out, repeats counted) that ``new`` still has."""
+    need = Counter(_content_words(orig))
+    if not need:
+        return 1.0
+    return sum((need & Counter(_content_words(new))).values()) / sum(need.values())
+
+
+def content_check(orig: str, new: str, style: str | None = None) -> tuple[bool, bool]:
     """(ok, weak): ``ok`` when ``new`` keeps the content of ``orig``; ``weak`` when the answer had no technical token
-    and no digit, so only the word-recall check protected it.
+    and no digit, so nothing but the words themselves protected it.
 
     Always: every technical token, every number (digits), every spelled-out number word and every negation or
-    "do not know" marker of ``orig`` is still in ``new``, and the length ratio is in range. A weak answer must also keep
-    ``MIN_WORD_RECALL`` of its content words. New words, including new English technical tokens, are not penalised.
+    "do not know" marker of ``orig`` is still in ``new``, the length ratio is in range, and ``word_recall`` reaches the
+    style's minimum: 0.9 for the insertion-only styles (the default for a direct call), 0.7 for ``chen_tieng_anh``,
+    which swaps some Vietnamese words for English ones. New words, including new English technical tokens, are not
+    penalised.
     """
     if not orig:
         return False, False
@@ -139,16 +150,14 @@ def content_check(orig: str, new: str) -> tuple[bool, bool]:
     wo, wn = _words(orig), _words(new)
     if any(_has(wo, m) and not _has(wn, m) for m in NUMBER_WORDS + NEGATION_MARKERS):
         return False, weak
-    if weak:
-        need = Counter(_content_words(orig))
-        if need and sum((need & Counter(_content_words(new))).values()) / sum(need.values()) < MIN_WORD_RECALL:
-            return False, weak
+    if word_recall(orig, new) < MIN_WORD_RECALL.get(style or "", MIN_WORD_RECALL[""]) - 1e-9:
+        return False, weak
     return True, weak
 
 
-def content_ok(orig: str, new: str) -> bool:
+def content_ok(orig: str, new: str, style: str | None = None) -> bool:
     """True when ``new`` keeps the content of ``orig`` (see ``content_check``)."""
-    return content_check(orig, new)[0]
+    return content_check(orig, new, style)[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------

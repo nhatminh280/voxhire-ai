@@ -18,7 +18,7 @@ from app.llm.settings import AgentLlmSettings
 
 from .bases import BASE_IDS, INTRO_PLAIN, base_answers
 from .rewrite import STYLES, Rewritten, rewrite
-from .variants import Variant, content_check, rule_variants
+from .variants import Variant, content_check, rule_variants, word_recall
 
 REWRITE_AGENT = "bias_rewrite"
 REWRITE_TIMEOUT_S = 180.0  # the Inspector's own deadline
@@ -75,7 +75,9 @@ def style_variants(call_for, base_id: str) -> tuple[list[Variant], list[dict]]:
             id=f"{base_id}-style-{style}", base_id=base_id, family="style", group={"style": style},
             intro=INTRO_PLAIN, answers=new, meta={"rewrite": reason, "length_ratio": round(ratio, 3),
                   # answers with no technical token and no digit: kept by the word-recall check only, read these first
-                  "weak_checked": sum(1 for o, n in zip(answers, new) if content_check(o, n)[1])},
+                  "weak_checked": sum(1 for o, n in zip(answers, new) if content_check(o, n, style)[1]),
+                  # lowest word recall of any answer: the answer to read first
+                  "min_recall": round(min(word_recall(o, n) for o, n in zip(answers, new)), 3)},
         ))
     return made, dropped
 

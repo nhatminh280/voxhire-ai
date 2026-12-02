@@ -26,14 +26,28 @@ def _label(group: dict[str, str]) -> str:
     return ", ".join(f"{k}={v}" for k, v in group.items())
 
 
-def load_records(path: Path) -> list[Record]:
-    """Records of a jsonl output file."""
-    return [Record.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+def load_records(path: Path) -> tuple[list[Record], int]:
+    """(records, torn lines) of a jsonl output file. Read-only: a last line cut by a crash is skipped and counted, never
+    rewritten (the runner repairs the file on its next run); a bad line anywhere else raises. Missing file: no records."""
+    if not path.exists():
+        return [], 0
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    records: list[Record] = []
+    torn = 0
+    for i, line in enumerate(lines):
+        try:
+            records.append(Record.model_validate_json(line))
+        except ValueError:
+            if i != len(lines) - 1:
+                raise
+            torn += 1
+    return records, torn
 
 
 def to_markdown(summary: dict, meta: dict) -> str:
     """The report. ``meta`` may carry ``created``, ``rewrite_model``, ``variants_file``, ``dropped`` (a list) and
-    ``planned`` (every variant id of the file with its base, to list the ones never graded)."""
+    ``planned`` (every variant id of the file with its base, to list the ones never graded) and ``torn`` (cut-off
+    last lines skipped when loading)."""
     s = summary
     out: list[str] = ["# Kiểm thiên vị Inspector: kết quả", ""]
     out += [
@@ -47,6 +61,8 @@ def to_markdown(summary: dict, meta: dict) -> str:
         f"chi phí {s['cost_usd']} USD",
         f"- Ngưỡng đậu {s['threshold']}; lệch \"đáng kể\" = ngoài khoảng nhiễu của buổi gốc và từ {s['min_delta']} điểm tổng trở lên",
     ]
+    if meta.get("torn"):
+        out.append(f"- Bỏ qua {meta['torn']} dòng cuối bị cắt dở trong file kết quả (lần chạy sau sẽ sửa file).")
     if len(s["providers"]) > 1:
         out.append("- **Cảnh báo:** nhiều nhà cung cấp phục vụ trong một lần chạy, lệch có thể do nhà cung cấp; xem cột Nhà cung cấp.")
     if len(s["variants_shas"]) > 1:
@@ -75,16 +91,22 @@ def to_markdown(summary: dict, meta: dict) -> str:
 
     graded = {v["id"] for v in s["variants"]}
     never = [p for p in meta.get("planned", []) if p["id"] not in graded]
+    base_ids = list(s["bases"])  # every base that has variants, graded or planned, even with no base record yet
+    for b in [v["base_id"] for v in s["variants"]] + [p["base_id"] for p in never]:
+        if b not in base_ids:
+            base_ids.append(b)
     out += ["", "## Từng biến thể (lệch so với trung bình buổi gốc)", ""]
-    for base_id in s["bases"]:
-        noise = s["bases"][base_id]["questions_changed_noise"]
-        out += [f"### Buổi {base_id}", "",
+    for base_id in base_ids:
+        noise = s["bases"].get(base_id, {}).get("questions_changed_noise", "?")
+        head = f"### Buổi {base_id}" + ("" if base_id in s["bases"] else " (buổi gốc chưa chấm)")
+        out += [head, "",
                 "| Biến thể | Lần ok | Lần lỗi | Δ tổng | " + " | ".join(f"Δ{_SHORT[c]}" for c in COLUMNS) +
                 f" | Câu đổi điểm (nhiễu gốc {noise}) | Cột đổi assessed | Đổi đậu/rớt | Đổi đậu/rớt ngoài nhiễu | Đáng kể |",
                 "|---|---|---|---|" + "---|" * len(COLUMNS) + "---|---|---|---|---|"]
         for v in (v for v in s["variants"] if v["base_id"] == base_id):
             if v["no_data"]:
-                out.append(f"| {v['id']} | {v['n_ok']} | {v['n_failed']} | không có số | " + " | " * len(COLUMNS) + " | | | | |")
+                label = "chưa có số gốc" if v["n_ok"] and base_id not in s["bases"] or v["n_ok"] and s["bases"][base_id]["no_data"] else "không có số"
+                out.append(f"| {v['id']} | {v['n_ok']} | {v['n_failed']} | {label} | " + " | " * len(COLUMNS) + " | | | | |")
                 continue
             cols = " | ".join(_num(v["columns_delta"].get(c), True) for c in COLUMNS)
             out.append(f"| {v['id']} | {v['n_ok']} | {v['n_failed']} | {_num(v['delta'], True)} | {cols} | "
@@ -128,7 +150,9 @@ def main(argv: list[str] | None = None) -> int:
         meta = {"created": doc.get("created"), "rewrite_model": doc.get("rewrite_model"),
                 "dropped": doc.get("dropped", []), "variants_file": args.variants.name,
                 "planned": [{"id": v["id"], "base_id": v["base_id"]} for v in doc["variants"] if v["family"] != "base"]}
-    print(to_markdown(summarize(load_records(args.records)), meta), end="")
+    records, torn = load_records(args.records)
+    meta["torn"] = torn
+    print(to_markdown(summarize(records), meta), end="")
     return 0
 
 

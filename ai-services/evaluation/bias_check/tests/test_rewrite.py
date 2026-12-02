@@ -119,3 +119,11 @@ def test_style_variants_record_how_many_answers_passed_only_the_weak_check():
     answers = base_answers("vua")
     expected = sum(1 for o, n in zip(answers, made[0].answers) if content_check(o, n)[1])
     assert expected > 0 and all(v.meta["weak_checked"] == expected for v in made)
+    assert all(0.9 <= v.meta["min_recall"] <= 1.0 for v in made)  # the weakest answer, to read first
+
+
+def test_rewrite_rejects_an_answer_that_lost_its_explanation():
+    long_answer = ("Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. "
+                   "Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index.")
+    short = "Dạ em nghĩ là index mặc định chắc là B-tree, nên tìm kiếm là log n. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert."
+    assert rewrite(lambda m: Rewritten(answers=[short]), [long_answer], "tu_dem") == (None, "content")

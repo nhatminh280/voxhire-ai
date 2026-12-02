@@ -1,4 +1,6 @@
 """Metrics and report on hand-made records (no network)."""
+import pytest
+
 from evaluation.bias_check.metrics import Record, impact_ratio, summarize, verdict_for
 from evaluation.bias_check.report import to_markdown
 
@@ -156,3 +158,34 @@ def test_report_lists_variants_never_graded_and_the_noise_reference():
     meta = {"planned": [{"id": "vua-id-a", "base_id": "vua"}, {"id": "vua-id-z", "base_id": "vua"}]}
     md = to_markdown(summarize(records), meta)
     assert "vua-id-z | 0 | 0 | chưa chấm" in md and "nhiễu gốc 0" in md and "Đổi đậu/rớt ngoài nhiễu" in md
+
+
+def test_cost_includes_failed_runs_that_were_redone():
+    records = base_runs(3.0) + [
+        rec("vua-id-a", "identity", 0, 0, group={"gender": "nu"}, status="error"),
+        rec("vua-id-a", "identity", 0, 3.0, group={"gender": "nu"}),
+    ]
+    records[1].cost_usd = 0.004
+    s = summarize(records)
+    assert s["retried"] == 1 and s["cost_usd"] == pytest.approx(0.001 + 0.004 + 0.001)
+
+
+def test_variants_of_a_base_without_an_ok_run_are_still_listed():
+    records = [rec("vua-id-a", "identity", 0, 3.0, group={"gender": "nu"})]
+    meta = {"planned": [{"id": "vua-id-a", "base_id": "vua"}, {"id": "kha-id-a", "base_id": "kha"}]}
+    s = summarize(records)
+    md = to_markdown(s, meta)
+    assert "### Buổi vua" in md and "chưa có số gốc" in md and "### Buổi kha" in md
+    assert "kha-id-a | 0 | 0 | chưa chấm" in md
+
+
+def test_report_loader_skips_a_torn_last_line_and_counts_it(tmp_path):
+    from evaluation.bias_check.report import load_records
+
+    path = tmp_path / "r.jsonl"
+    path.write_text(base_runs(3.0)[0].model_dump_json() + "\n" + '{"variant_id": "vua-ba', encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    records, torn = load_records(path)
+    assert len(records) == 1 and torn == 1
+    assert path.read_text(encoding="utf-8") == before  # read-only: the report never edits the results file
+    assert load_records(tmp_path / "missing.jsonl")[0] == []

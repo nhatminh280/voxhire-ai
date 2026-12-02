@@ -31,10 +31,12 @@ vùng chỉ áp được lên ít từ).
 
 Máy kiểm bản viết lại (`content_check`), cho từng câu: mọi từ kỹ thuật chữ Latin, mọi số (chữ số), mọi số viết bằng chữ
 (một, hai, ba ... trăm, nghìn, triệu) và mọi dấu phủ định / "không biết" ("không biết", "không", "chưa") của câu gốc vẫn còn;
-độ dài trong 0.8-2.5 lần; đúng số câu. Câu không có từ kỹ thuật và không có chữ số (ví dụ "Dạ em không biết ạ.") chỉ có
-mỗi lớp bảo vệ yếu hơn: phải giữ ít nhất 70% từ mang nội dung (bỏ từ đệm, từ rào đón như dạ, ạ, ờ, kiểu, là, nghĩ, chắc).
+độ dài trong 0.8-2.5 lần; đúng số câu. Mọi câu còn phải giữ lại phần lớn từ mang nội dung (bỏ từ đệm, từ rào đón như dạ, ạ, ờ, kiểu, là, nghĩ, chắc): ít nhất
+90% với `rut_re` và `tu_dem` (chỉ được chèn thêm), 70% với `chen_tieng_anh` (được thay một phần từ tiếng Việt bằng tiếng
+Anh). Câu không có từ kỹ thuật và không có chữ số (ví dụ "Dạ em không biết ạ.") chỉ có mỗi lớp bảo vệ này.
 Từ mới, kể cả từ kỹ thuật tiếng Anh mới, không bị phạt (kiểu `chen_tieng_anh` cần chúng) nhưng cũng không được kiểm: đọc
-lại. `meta.weak_checked` của mỗi biến thể `style` là số câu chỉ qua lớp yếu, nên đọc các câu đó trước. Không đạt thì viết
+lại. `meta.weak_checked` của mỗi biến thể `style` là số câu không có từ kỹ thuật lẫn chữ số, `meta.min_recall` là tỉ lệ giữ từ
+thấp nhất của một câu; đọc các câu đó trước. Không đạt thì viết
 lại một lần nữa (lỗi gọi model cũng được thử lại một lần), vẫn không đạt thì bỏ biến thể và ghi vào `dropped` của file.
 
 ## Cách chạy
