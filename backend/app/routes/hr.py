@@ -322,7 +322,9 @@ class SuggestIn(BaseModel):
 @router.post("/sessions/{sid}/suggest-questions")
 def suggest_questions(sid: str, body: SuggestIn | None = None, db=Depends(get_db)):
     """The "AI suggest" button of the Phase 2 editor: up to 3 technical + 2 behavioral questions from the case's JD / CV.
-    Same lock rule as `put_structure`. Optional body `{existing: [text]}`: the editor's current list, which may hold
+    Same lock rule as `put_structure`. A case with neither a JD nor a CV (both empty or only whitespace) answers 422
+    `need_jd_or_cv` and the AI is not called. The suggestions come as sent by the AI (`must_ask` false: HR ticks the
+    ones that must be asked); nothing is changed here. Optional body `{existing: [text]}`: the editor's current list, which may hold
     unsaved questions (default: the saved ones). Nothing is written: the editor appends the questions and HR saves them."""
     s = get_session(db, sid)
     if s.type != "screening":
@@ -331,6 +333,9 @@ def suggest_questions(sid: str, body: SuggestIn | None = None, db=Depends(get_db
     if s.status not in ("draft", "canceled") and sv.phase_state(db, s) != "expired":
         raise HTTPException(409, "content_locked")
     payload = _suggest_payload(s, body.existing if body else None)
+    if not (payload["jd"].strip() or payload["cv"].strip()):  # user decision 03/12: nothing to ground on, no paid call
+        logger.info("suggest-questions session=%s no jd or cv", sid)
+        raise HTTPException(422, "need_jd_or_cv")
     db.rollback()  # a read only: hand the connection back before the wait (up to 40 s)
     data, _ = evaluator._bridge("/suggest-questions", payload, SUGGEST_BRIDGE_TIMEOUT)
     questions = _suggested(data)
