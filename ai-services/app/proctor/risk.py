@@ -66,10 +66,10 @@ UNKNOWN_DETECTOR = "?"  # the backend's name for an unsupported event with no de
 GAZE_KINDS = {"oa": ("gaze_away",), "screening": (), "interview": ("gaze_away", "gaze_down_sustained")}
 _COPY_KEYS = ("copy", "cut")
 _RANK = {"medium": 1, "high": 2}
-LIVE_ALERT_PHASES = ("oa", "interview")
+LIVE_ALERT_PHASES = ("oa", "interview")  # (user 30/11) phases 1 and 3 alert HR live; phase 2 never does
 # (Claude chọn) the device snapshot that marks a new browser run is posted only after enumerateDevices() resolves, so an
 # episode can start a moment BEFORE its own run's marker; only one older than this is from a previous run (lost its end)
-RUN_MARKER_SLACK_S = 10.0  # (user 30/11) phases 1 and 3 alert HR live; phase 2 never does
+RUN_MARKER_SLACK_S = 10.0
 MAX_REASONS = 5
 
 _T = {
