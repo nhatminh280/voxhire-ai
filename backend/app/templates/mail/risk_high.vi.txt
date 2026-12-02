@@ -1,0 +1,9 @@
+Subject: Cần xem lại giám sát: {{ candidate }} — bài kiểm tra online
+Bài kiểm tra online của {{ candidate }} ({{ position }}) đã kết thúc, mức rủi ro giám sát là cao.
+
+Lý do:
+{% for r in reasons %}  - {{ r }}
+{% endfor %}
+Đây là dấu hiệu cần HR xem lại, không phải kết luận: mở báo cáo, xem các đoạn được đánh dấu rồi xác nhận hoặc bỏ qua.
+
+Mở báo cáo: {{ link }}

@@ -1,0 +1,9 @@
+Subject: Integrity check needed: {{ candidate }} — online assessment
+The online assessment of {{ candidate }} ({{ position }}) has finished and its integrity check came out high.
+
+Why:
+{% for r in reasons %}  - {{ r }}
+{% endfor %}
+This is a flag for review, not a verdict: open the report, watch the marked moments and confirm or dismiss them.
+
+Open the report: {{ link }}

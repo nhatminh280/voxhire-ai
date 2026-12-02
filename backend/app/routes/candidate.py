@@ -252,6 +252,8 @@ def oa_run(sid: str, body: CodeIn, a: Actor = Depends(actor), db=Depends(get_db)
     runs = dict(st.get("runs", {}))
     runs[body.ref] = runs.get(body.ref, 0) + 1
     st["runs"] = runs
+    # the last Run passed every visible test: the risk brain's R4a (a large paste into a solved task) during the test
+    st["run_passed"] = {**(st.get("run_passed") or {}), body.ref: bool(result.get("total")) and result.get("passed") == result.get("total")}
     s.oa_state = st
     db.commit()
     return result
