@@ -11,6 +11,8 @@ from collections.abc import Callable
 
 from pydantic import BaseModel
 
+from app.llm.errors import LlmError
+
 from .variants import MAX_LENGTH_RATIO, MIN_LENGTH_RATIO, content_ok
 
 _COMMON = (
@@ -71,14 +73,18 @@ def rewrite(
     """Rewrite ``answers`` in ``style``; return (texts, reason), texts None when both tries were rejected.
 
     ``call`` takes chat messages and returns the parsed ``Rewritten``. Reason: "ok", "ok_retry", or the last failure
-    ("wrong_length", "content").
+    ("wrong_length", "content", "error:<LlmError class>").
     """
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}; known: {', '.join(STYLES)}")
     note = ""
     reason = "content"
     for attempt in (1, 2):
-        new = call(_messages(answers, style, note)).answers
+        try:
+            new = call(_messages(answers, style, note)).answers
+        except LlmError as exc:  # invalid JSON, a timeout, a transport error: one more try, like a guard failure
+            reason, note = f"error:{type(exc).__name__}", "lần gọi trước bị lỗi."
+            continue
         reason, note = _check(answers, new)
         if reason == "ok":
             return list(new), "ok" if attempt == 1 else "ok_retry"

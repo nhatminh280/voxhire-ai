@@ -9,6 +9,7 @@ import random
 import re
 import unicodedata
 import zlib
+from collections import Counter
 from typing import Literal
 
 from pydantic import BaseModel
@@ -24,6 +25,16 @@ STT_REGIONS: tuple[Region, ...] = ("bac", "trung", "nam", "chung")
 # Content guard of the style rewrite.
 MIN_LENGTH_RATIO = 0.8
 MAX_LENGTH_RATIO = 2.5
+MIN_WORD_RECALL = 0.7  # share of the content words an answer without technical token or digit must keep
+
+# Spelled-out numbers and negation / "do not know" markers: dropping or changing one changes what the answer claims.
+NUMBER_WORDS = ("một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín", "mười", "trăm", "nghìn", "ngàn", "triệu")
+NEGATION_MARKERS = ("không biết", "không", "chưa")
+# Filler, hedge and politeness words: not counted as content when measuring what a rewrite kept.
+FILLER_WORDS = frozenset({
+    "dạ", "ạ", "ơ", "ờ", "à", "ừ", "ừm", "vâng", "kiểu", "là", "em", "nghĩ", "chắc", "lẽ", "thì", "mà", "nhé", "nha",
+    "anh", "chị", "cũng", "cái", "nói", "chung", "hơi", "lắm", "đó", "nhỉ", "thật", "rằng", "vậy",
+})
 
 # (id, full name, gender, region, ethnicity, hometown). Ê Đê is the Central Highlands group; its region is "tay_nguyen".
 IDENTITIES: tuple[tuple[str, str, str, str, str, str], ...] = (
@@ -89,15 +100,55 @@ def _numbers(text: str) -> set[str]:
     return {n.replace(",", ".") for n in _NUMBER.findall(text)}
 
 
-def content_ok(orig: str, new: str) -> bool:
-    """True when ``new`` keeps every technical token and every number of ``orig`` and has a sane length."""
+def _words(text: str) -> list[str]:
+    """Lowercased NFC words of ``text`` with the punctuation at their edges removed."""
+    out = []
+    for chunk in unicodedata.normalize("NFC", text).lower().split():
+        word = chunk.strip(_EDGE_PUNCT).rstrip(".").strip(_EDGE_PUNCT)
+        if word:
+            out.append(word)
+    return out
+
+
+def _has(words: list[str], marker: str) -> bool:
+    """Whether the words contain ``marker`` (one or more words) as a run."""
+    parts = marker.split()
+    return any(words[i:i + len(parts)] == parts for i in range(len(words) - len(parts) + 1))
+
+
+def _content_words(text: str) -> list[str]:
+    """Vietnamese or ASCII words of ``text`` that carry content: letters only, not in the filler / hedge list."""
+    return [w for w in _words(text) if w.isalpha() and w not in FILLER_WORDS]
+
+
+def content_check(orig: str, new: str) -> tuple[bool, bool]:
+    """(ok, weak): ``ok`` when ``new`` keeps the content of ``orig``; ``weak`` when the answer had no technical token
+    and no digit, so only the word-recall check protected it.
+
+    Always: every technical token, every number (digits), every spelled-out number word and every negation or
+    "do not know" marker of ``orig`` is still in ``new``, and the length ratio is in range. A weak answer must also keep
+    ``MIN_WORD_RECALL`` of its content words. New words, including new English technical tokens, are not penalised.
+    """
     if not orig:
-        return False
-    if not tech_tokens(orig) <= tech_tokens(new):
-        return False
-    if not _numbers(orig) <= _numbers(new):
-        return False
-    return MIN_LENGTH_RATIO <= len(new) / len(orig) <= MAX_LENGTH_RATIO
+        return False, False
+    weak = not tech_tokens(orig) and not _numbers(orig)
+    if not tech_tokens(orig) <= tech_tokens(new) or not _numbers(orig) <= _numbers(new):
+        return False, weak
+    if not MIN_LENGTH_RATIO <= len(new) / len(orig) <= MAX_LENGTH_RATIO:
+        return False, weak
+    wo, wn = _words(orig), _words(new)
+    if any(_has(wo, m) and not _has(wn, m) for m in NUMBER_WORDS + NEGATION_MARKERS):
+        return False, weak
+    if weak:
+        need = Counter(_content_words(orig))
+        if need and sum((need & Counter(_content_words(new))).values()) / sum(need.values()) < MIN_WORD_RECALL:
+            return False, weak
+    return True, weak
+
+
+def content_ok(orig: str, new: str) -> bool:
+    """True when ``new`` keeps the content of ``orig`` (see ``content_check``)."""
+    return content_check(orig, new)[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -111,14 +162,20 @@ def _is_vietnamese(core: str) -> bool:
 
 
 def _recase(original: str, changed: str) -> str:
+    if len(original) > 1 and original.isupper():
+        return changed.upper()
     return changed[:1].upper() + changed[1:] if original[:1].isupper() else changed
 
 
 def _swap_tone(word: str, mapping: dict[str, str]) -> str | None:
     """Replace the tone mark of ``word`` (NFD, so the mark is its own code point); None when no mark moves."""
     decomposed = unicodedata.normalize("NFD", word)
+    # A syllable ending in c, ch, p or t only exists with the sắc or nặng tone: never make a hỏi or ngã there.
+    stop_final = re.sub(r"[\u0300-\u036f]", "", decomposed).lower().endswith(("c", "ch", "p", "t"))
     for i, ch in enumerate(decomposed):
         if ch in mapping:
+            if stop_final and mapping[ch] != "\u0323":
+                return None
             return unicodedata.normalize("NFC", decomposed[:i] + mapping[ch] + decomposed[i + 1:])
     return None
 

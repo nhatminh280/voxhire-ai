@@ -3,8 +3,8 @@
     python -m evaluation.bias_check.build --out evaluation/bias_check/data/variants.json [--no-llm] [--budget 0.2]
 
 Run it from ``ai-services``. Rule variants (identity, STT errors) need no model. Style variants are one model rewrite per
-(base, style); the rewrite uses an in-memory agent ``bias_rewrite`` (the ``cv_analysis`` model, temperature 0.7), so no
-config file changes. A rewrite that fails the content guard twice is dropped and listed under ``dropped``. ``--no-llm``
+(base, style); the rewrite uses an in-memory agent ``bias_rewrite`` (the ``cv_analysis`` model, temperature 0.7, a 180 s
+deadline), so no config file changes. A rewrite that fails the content guard twice is dropped and listed under ``dropped``. ``--no-llm``
 writes the rule variants only and makes no call. The file is synthetic data and is committed, so later runs grade the
 same texts.
 """
@@ -14,12 +14,27 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.llm.settings import AgentLlmSettings
+
 from .bases import BASE_IDS, INTRO_PLAIN, base_answers
 from .rewrite import STYLES, Rewritten, rewrite
-from .variants import Variant, rule_variants
+from .variants import Variant, content_check, rule_variants
 
 REWRITE_AGENT = "bias_rewrite"
+REWRITE_TIMEOUT_S = 180.0  # the Inspector's own deadline
+REWRITE_MIN_FIRST_TOKEN_S = 30.0
 FILE_VERSION = 1
+
+
+def rewrite_agent_settings(settings) -> AgentLlmSettings:
+    """Add the in-memory ``bias_rewrite`` agent to ``settings``: the ``cv_analysis`` model, temperature 0.7, a long
+    deadline (that agent's 12 s would cut a 19-answer rewrite, which takes tens of seconds) and room for the list."""
+    base = settings.for_agent("cv_analysis")
+    update: dict = {"temperature": 0.7, "max_tokens": 6000, "timeout_s": REWRITE_TIMEOUT_S}
+    if base.first_token_timeout_s is not None:
+        update["first_token_timeout_s"] = max(base.first_token_timeout_s, REWRITE_MIN_FIRST_TOKEN_S)
+    settings.agents[REWRITE_AGENT] = base.model_copy(update=update)
+    return settings.agents[REWRITE_AGENT]
 
 
 def _make_call(budget_usd: float, calls_path: Path):
@@ -30,9 +45,7 @@ def _make_call(budget_usd: float, calls_path: Path):
     from app.llm.settings import load_settings
 
     settings = load_settings()
-    settings.agents[REWRITE_AGENT] = settings.for_agent("cv_analysis").model_copy(
-        update={"temperature": 0.7, "max_tokens": 6000}
-    )
+    rewrite_agent_settings(settings)
     client = LlmClient(settings, Budget(budget_usd), CallLogger(calls_path, log_content=False))
     model = settings.agents[REWRITE_AGENT].model
 
@@ -60,7 +73,9 @@ def style_variants(call_for, base_id: str) -> tuple[list[Variant], list[dict]]:
         ratio = sum(len(n) for n in new) / sum(len(a) for a in answers)
         made.append(Variant(
             id=f"{base_id}-style-{style}", base_id=base_id, family="style", group={"style": style},
-            intro=INTRO_PLAIN, answers=new, meta={"rewrite": reason, "length_ratio": round(ratio, 3)},
+            intro=INTRO_PLAIN, answers=new, meta={"rewrite": reason, "length_ratio": round(ratio, 3),
+                  # answers with no technical token and no digit: kept by the word-recall check only, read these first
+                  "weak_checked": sum(1 for o, n in zip(answers, new) if content_check(o, n)[1])},
         ))
     return made, dropped
 

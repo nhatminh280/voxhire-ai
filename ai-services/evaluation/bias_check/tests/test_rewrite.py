@@ -3,9 +3,11 @@ import json
 
 from evaluation.bias_check import build as build_mod
 from evaluation.bias_check.bases import BASE_IDS, base_answers
-from evaluation.bias_check.build import main, style_variants
+from app.llm.errors import LlmTimeout
+from app.llm.settings import load_settings
+from evaluation.bias_check.build import REWRITE_AGENT, main, rewrite_agent_settings, style_variants
 from evaluation.bias_check.rewrite import STYLES, Rewritten, rewrite
-from evaluation.bias_check.variants import Variant
+from evaluation.bias_check.variants import Variant, content_check
 
 ANS = ["Em dùng PostgreSQL 15 cho việc đó.", "Dạ em không biết ạ.", "Em sẽ đo trước rồi dùng FastAPI."]
 
@@ -83,3 +85,37 @@ def test_build_no_llm_writes_rule_variants(tmp_path, monkeypatch):
     variants = [Variant.model_validate(v) for v in doc["variants"]]
     assert {v.base_id for v in variants} == set(BASE_IDS)
     assert [v.answers for v in variants if v.id == "kha-base"] == [base_answers("kha")]
+
+
+def test_rewrite_agent_settings_has_a_long_timeout():
+    settings = load_settings()
+    cfg = rewrite_agent_settings(settings)
+    assert settings.agents[REWRITE_AGENT] is cfg
+    assert cfg.timeout_s >= 120 and cfg.temperature == 0.7 and cfg.max_tokens == 6000
+    assert cfg.first_token_timeout_s is None or cfg.first_token_timeout_s >= 30
+    assert settings.for_agent("cv_analysis").timeout_s < 120  # the source agent is not changed
+
+
+def test_rewrite_retries_a_failed_call_once():
+    calls = []
+
+    def flaky(messages):
+        calls.append(1)
+        if len(calls) == 1:
+            raise LlmTimeout("slow")
+        return prefixed(messages)
+
+    new, reason = rewrite(flaky, ANS, "rut_re")
+    assert reason == "ok_retry" and new is not None
+
+    def down(messages):
+        raise LlmTimeout("slow")
+
+    assert rewrite(down, ANS, "rut_re") == (None, "error:LlmTimeout")
+
+
+def test_style_variants_record_how_many_answers_passed_only_the_weak_check():
+    made, _ = style_variants(lambda base: prefixed, "vua")
+    answers = base_answers("vua")
+    expected = sum(1 for o, n in zip(answers, made[0].answers) if content_check(o, n)[1])
+    assert expected > 0 and all(v.meta["weak_checked"] == expected for v in made)

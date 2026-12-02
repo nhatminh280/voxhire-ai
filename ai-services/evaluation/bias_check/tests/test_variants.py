@@ -1,15 +1,18 @@
 """Rule variants, STT error rules and the content guard (no network)."""
 import unicodedata
 
-from evaluation.bias_check.bases import BASE_IDS, base_answers
+from evaluation.bias_check.bases import BASE_IDS, base_answers, base_session
+from evaluation.bias_check.run import session_of
 from evaluation.bias_check.variants import (
     IDENTITIES,
     apply_stt,
+    content_check,
     content_ok,
     eligible_positions,
     rule_variants,
     stt_errors,
     tech_tokens,
+    vietnamese_word_count,
 )
 
 
@@ -74,8 +77,13 @@ def test_apply_stt_count_matches_for_every_region_and_never_touches_latin_words(
 def test_chung_changes_exactly_the_picked_count():
     ans = base_answers("kha")
     new, changed = apply_stt(ans, "chung", 0.05, seed=3)
-    assert changed > 0
-    assert sum(len(y.split()) - len(x.split()) for x, y in zip(ans, new)) != 0 or new != ans
+    assert changed == round(0.05 * vietnamese_word_count(ans)) > 0
+    # every single pick is one drop or one repeat: exactly one token longer or shorter
+    for a, w in eligible_positions(ans, "chung")[:40]:
+        out = stt_errors(ans[a], "chung", {w})
+        assert abs(len(out.split()) - len(ans[a].split())) == 1
+    # the picks of apply_stt: the total length change never exceeds the pick count
+    assert sum(abs(len(y.split()) - len(x.split())) for x, y in zip(ans, new)) <= changed
 
 
 def test_tech_tokens_and_content_ok():
@@ -110,3 +118,45 @@ def test_rule_variants_stt_meta_is_consistent_and_deterministic():
         assert v.answers != base
         assert v.meta["actual_rate"] <= v.meta["target_rate"] + 0.01
         assert v.group["level"] in {"nhe", "nang"}
+
+
+def test_content_guard_rejects_lost_negation():
+    assert not content_ok("Dạ em không biết ạ.", "Dạ em biết một chút ạ.")
+    assert not content_ok("Dạ em chưa làm cái này ạ.", "Dạ em làm cái này rồi ạ.")
+    assert content_ok("Dạ em không biết ạ.", "Dạ em nghĩ là em không biết ạ.")
+
+
+def test_content_guard_rejects_changed_number_words():
+    assert not content_ok("Em làm backend Python được hai năm.", "Em làm backend Python được ba năm.")
+    assert content_ok("Em làm backend Python được hai năm.", "Dạ em làm backend Python được hai năm rồi ạ.")
+    assert not content_ok("Nêu vấn đề, hai phương án, chi phí và rủi ro.", "Nêu vấn đề, phương án, chi phí và rủi ro.")
+
+
+def test_weak_check_keeps_70_percent_of_content_words():
+    orig = "Dạ chắc là mã hoá dữ liệu ạ."  # no tech token, no digit: only the weak check protects it
+    ok, weak = content_check(orig, "Dạ em nghĩ là chắc là mã hoá dữ liệu ạ.")
+    assert ok and weak
+    ok, weak = content_check(orig, "Dạ em nghĩ chắc là mã hoá thôi ạ.")  # lost "dữ liệu"
+    assert not ok and weak
+    ok, weak = content_check("Em dùng Redis làm cache.", "Em dùng Redis làm cache và thêm monitoring.")
+    assert ok and not weak  # a tech token is present; new English tokens are allowed
+
+
+def test_stop_final_syllables_never_get_hoi_nga_and_caps_survive():
+    assert stt_errors("được", "trung", {0}) == "được"  # nặng on a -c syllable has no hỏi/ngã form: no change
+    assert stt_errors("để", "trung", {0}) == "đệ"  # circumflex vowel keeps its mark
+    assert stt_errors("chữ", "nam", {0}) == "chử"  # horn vowel
+    assert stt_errors("NÊN", "bac", {0}) == "LÊN"
+
+
+def test_variant_sessions_differ_from_the_base_only_in_candidate_texts():
+    def skeleton(ev):
+        d = ev.model_dump()
+        for t in d["transcript"]:
+            if t["speaker"] == "candidate":
+                t["text"] = ""
+        return d
+
+    base = skeleton(base_session("vua"))
+    for v in rule_variants("vua"):
+        assert skeleton(session_of(v)) == base
