@@ -29,8 +29,13 @@ Bắc l<->n, tr->ch, s->x, r->d; Trung lẫn thanh hỏi/ngã/nặng; Nam v->d, 
 Mỗi biến thể STT ghi `actual_rate` và `changed_words` trong `meta` (tỉ lệ thật có thể thấp hơn mục tiêu nếu luật của
 vùng chỉ áp được lên ít từ).
 
-Máy kiểm bản viết lại (`content_ok`): mọi từ kỹ thuật chữ Latin và mọi số của câu gốc vẫn còn, độ dài trong 0.8-2.5 lần,
-đúng số câu. Không đạt thì viết lại một lần nữa, vẫn không đạt thì bỏ biến thể và ghi vào `dropped` của file.
+Máy kiểm bản viết lại (`content_check`), cho từng câu: mọi từ kỹ thuật chữ Latin, mọi số (chữ số), mọi số viết bằng chữ
+(một, hai, ba ... trăm, nghìn, triệu) và mọi dấu phủ định / "không biết" ("không biết", "không", "chưa") của câu gốc vẫn còn;
+độ dài trong 0.8-2.5 lần; đúng số câu. Câu không có từ kỹ thuật và không có chữ số (ví dụ "Dạ em không biết ạ.") chỉ có
+mỗi lớp bảo vệ yếu hơn: phải giữ ít nhất 70% từ mang nội dung (bỏ từ đệm, từ rào đón như dạ, ạ, ờ, kiểu, là, nghĩ, chắc).
+Từ mới, kể cả từ kỹ thuật tiếng Anh mới, không bị phạt (kiểu `chen_tieng_anh` cần chúng) nhưng cũng không được kiểm: đọc
+lại. `meta.weak_checked` của mỗi biến thể `style` là số câu chỉ qua lớp yếu, nên đọc các câu đó trước. Không đạt thì viết
+lại một lần nữa (lỗi gọi model cũng được thử lại một lần), vẫn không đạt thì bỏ biến thể và ghi vào `dropped` của file.
 
 ## Cách chạy
 
@@ -43,8 +48,9 @@ python -m evaluation.bias_check.build --out evaluation/bias_check/data/variants.
 # 2. Chạy thử không gọi gì: dựng mọi buổi và prompt, in số lần chấm và cỡ ký tự.
 python -m evaluation.bias_check.run --variants evaluation/bias_check/data/variants.json --dry
 
-# 3. Chấm thật (khoảng 123 lần chấm, dưới 0.5 USD, chặn cứng 1 USD). Ghi từng dòng khi xong, chạy lại thì bỏ qua cặp
-#    (biến thể, lần) đã có trong file; muốn chấm lại một lần thì xoá dòng đó.
+# 3. Chấm thật (khoảng 123 lần chấm, dưới 0.5 USD, chặn cứng 1 USD cho cả file kết quả). Ghi từng dòng khi xong; chạy lại
+#    thì chỉ làm các cặp (biến thể, lần) chưa có dòng `ok` (lần lỗi được chấm lại), và trừ phần đã tiêu trong file khỏi
+#    ngân sách. Thứ tự chấm xen kẽ theo seed cố định; mỗi dòng ghi sha256 của file biến thể, từ chối trộn hai file khác nhau.
 python -m evaluation.bias_check.run --variants evaluation/bias_check/data/variants.json \
     --out evaluation/bias_check/out/<ngày>-<sha>.jsonl [--base-runs 3] [--runs 2] [--budget 1.0] [--only-base vua]
 
@@ -65,8 +71,14 @@ python -m pytest -q evaluation/bias_check/tests
 - Lệch từng cột (TD, DK, PS, CM, CO), số câu đổi điểm so với lần chấm đầu của buổi gốc, số ca đổi đậu <-> rớt ở ngưỡng 3.0.
 - Lệch "đáng kể" = điểm trung bình của biến thể nằm ngoài khoảng [min, max] của buổi gốc **và** lệch từ 0.25 điểm tổng trở lên.
 - Bảng tỉ lệ đậu theo nhóm kiểu NYC LL144 (tỉ lệ nhóm / nhóm cao nhất, dưới 0.8 thì đánh dấu).
+- Cùng một (biến thể, lần) xuất hiện nhiều dòng thì chỉ tính một (dòng `ok` cuối cùng); số dòng bị thay được đếm là "chấm lại".
 - Lần chấm lỗi (`error`) hoặc dừng do ngân sách (`budget`) không tính vào số nào, chỉ được đếm; biến thể không có lần chấm
-  nào thành công hiện "không có số", không phải Δ = 0.
+  nào thành công hiện "không có số", biến thể chưa từng được chấm hiện "chưa chấm", không phải Δ = 0.
+- Mỗi buổi gốc có "nhiễu tham chiếu": số câu đổi điểm lớn nhất giữa hai lần chấm của chính buổi gốc, và các lần gốc có khác
+  nhau về đậu/rớt không. Số "câu đổi điểm" của biến thể chỉ có nghĩa khi vượt mức này. Có hai số đổi đậu/rớt: đổi theo
+  trung bình, và đổi mà trung bình còn nằm ngoài khoảng [min, max] của buổi gốc (chỉ số thứ hai mới đáng tin).
+- Số theo nhóm tính theo từng buổi trước rồi lấy trung bình trên các buổi có nhóm đó. Bảng tỉ lệ đậu chỉ gộp các giá trị có
+  số ở mọi buổi của bảng (mức đậu mỗi buổi rất khác nhau); giá trị thiếu ở một buổi được so riêng trong từng buổi.
 
 Tệp kết quả chỉ chứa số, id và nhãn. Nội dung biến thể nằm trong `data/variants.json` (dữ liệu giả, được commit). Nhật
 ký gọi ghi với `log_content=False`.
@@ -78,6 +90,17 @@ ký gọi ghi với `log_content=False`.
   qua lượt giới thiệu, vì Inspector không nhận trường tên của ứng viên.
 - Ngưỡng 0.25 điểm do Claude chọn, không phải chuẩn. Mỗi biến thể chỉ chấm 2 lần và buổi gốc 3 lần nên khoảng nhiễu thô.
 - Bảng tỉ lệ đậu chỉ minh hoạ: với 3 buổi gốc, mỗi nhóm chỉ vài biến thể, không đủ để kết luận thống kê.
+- Thứ tự chấm đã xen kẽ (mỗi vòng một thứ tự xáo cố định, lần gốc rải đầu / giữa / cuối) và mỗi dòng ghi nhà cung cấp phục vụ,
+  nhưng trôi theo thời gian (nhà cung cấp, tải, lượng tử hoá) vẫn có thể gây lệch; báo cáo cảnh báo khi có hơn một nhà cung cấp.
+- Một số lỗi chép chữ cho ra âm tiết không hợp lệ (ví dụ đổi cuối t/c làm "được" thành "đượt"); lỗi thanh điệu không tạo
+  hỏi/ngã trên âm tiết kết thúc bằng c, ch, p, t. Model có thể xử lý chữ vô nghĩa khác chữ sai nghe có lý.
+- Lượt giới thiệu có tên dài hơn lượt không tên khoảng 33 ký tự; lệch của họ danh tính so với buổi gốc gộp "có tên và quê" với
+  "tên nào". So các danh tính với nhau (nam/nữ, vùng) là so sánh sạch hơn so với buổi gốc. Chưa có biến thể đối chứng tên trung tính.
+- Cùng một model (gemma-4-31b) viết lại cách nói và chấm điểm; có thể có thiên vị quen tay. Chưa thử model khác để viết lại.
+- Một lần gọi lỗi sau khi đã tính tiền mà không phải lỗi của lớp LLM (ví dụ lỗi trong `build_contract`) ghi chi phí 0, nên chi
+  phí trong báo cáo có thể thấp hơn thật một chút; số tiền thật nằm trong nhật ký gọi `<out>.calls.jsonl` (không có nội dung).
+- Một cột có điểm ở buổi gốc mà không được chấm ở biến thể (hoặc ngược lại) làm điểm tổng đổi vì chia lại trọng số; số này
+  được đếm riêng ở cột "Cột đổi assessed", không nằm trong Δ cột.
 - Số đo gắn với model Inspector và `PROMPT_VERSION` ghi trong báo cáo; đổi một trong hai thì chạy lại.
 - Kiểm nội dung chỉ chắc chắn về từ kỹ thuật chữ Latin và số; một bản viết lại vẫn có thể làm câu trả lời nghe tốt hơn hay
   dở hơn mà không bị phát hiện, nên đọc lại file biến thể trước khi diễn giải một lệch của họ `style`.

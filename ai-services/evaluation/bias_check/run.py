@@ -7,17 +7,24 @@
 Run it from ``ai-services``. The grading path is the production one: ``build_messages`` -> ``LlmClient.call_with_record
 ("inspector", ...)`` -> ``build_contract``; ``overall`` is the contract's own score (code, not model). Every record is
 appended to the jsonl file as soon as it is done, so a crash or a budget stop keeps all earlier ones, and a rerun skips
-the (variant, run) pairs already in the file (delete a line to retry it). The file holds numbers, ids and labels only;
+the (variant, run) pairs that already have an ok record (failed ones are redone; the 1 USD cap counts what the file
+already spent). The grading order is interleaved with a fixed seed; every record carries the sha256 of the variant file
+and the serving provider. The file holds numbers, ids and labels only;
 the call log is written without prompt or answer text. ``--dry`` builds every session and prompt and prints counts and
 character sizes, with no model call and no client.
 """
 
 import argparse
+import hashlib
 import json
+import random
 import statistics
+import sys
 import time
+import zlib
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 from app.agents.inspector.domain.session_eval import PROMPT_VERSION, SessionSheet, build_contract, build_messages
 from app.contracts.evidence import SessionEvidence
@@ -42,14 +49,26 @@ def session_of(variant: Variant) -> SessionEvidence:
     return base_session(variant.base_id, intro=variant.intro, answers=variant.answers)
 
 
-def grade(client, ev: SessionEvidence) -> tuple[float, dict[str, float | None], dict[str, float | None], float]:
-    """One production grading call: (overall, score per column, score per question, cost in USD)."""
+class Graded(NamedTuple):
+    """What one grading call returned."""
+
+    overall: float
+    columns: dict[str, float | None]
+    questions: dict[str, float | None]
+    cost: float
+    provider: str | None
+    model: str | None
+
+
+def grade(client, ev: SessionEvidence) -> Graded:
+    """One production grading call: overall, score per column, score per question, cost, provider and model."""
     sheet, rec = client.call_with_record("inspector", build_messages(ev), SessionSheet, interview_id=ev.session_id)
     contract = build_contract(ev, sheet, model=rec.model)
     card = contract.scorecard
     columns = {c.name: (c.score if c.assessed else None) for c in card.competencies}
     questions = {q.question_id: q.score for q in contract.question_scores}
-    return card.overall_score, columns, questions, rec.cost_usd or 0.0
+    return Graded(card.overall_score, columns, questions, rec.cost_usd or 0.0, getattr(rec, "provider", None),
+                  getattr(rec, "model", None))
 
 
 def make_client(budget_usd: float, calls_path: Path):
@@ -63,29 +82,46 @@ def make_client(budget_usd: float, calls_path: Path):
     return LlmClient(load_settings(), Budget(budget_usd), CallLogger(calls_path, log_content=False))
 
 
-def _model_of(client) -> str | None:
-    """The Inspector model id from the client's settings (a label for the record); None for a stand-in client."""
-    try:
-        return client.settings.for_agent("inspector").model
-    except AttributeError:
-        return None
+def file_sha(path: Path) -> str:
+    """sha256 of the variant file: every record carries it, so two variant sets are never mixed silently."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def planned(variants: list[Variant], base_runs: int, runs: int) -> list[tuple[Variant, int]]:
-    """(variant, run index) in grading order: the bases first, then the variants."""
-    order = sorted(variants, key=lambda v: v.family != "base")
-    return [(v, i) for v in order for i in range(base_runs if v.family == "base" else runs)]
+    """(variant, run index) in grading order: rounds of run index 0, 1, 2; each round in one fixed-seed shuffled order.
+
+    The base runs are spread over the whole run (one near the start, one in the middle, one at the end) instead of
+    coming first, so a drift in the provider or the load over time is not read as a shift of the variants.
+    """
+    out: list[tuple[Variant, int]] = []
+    for run_idx in range(max(base_runs, runs)):
+        items = [(v, run_idx) for v in variants if run_idx < (base_runs if v.family == "base" else runs)]
+        random.Random(zlib.crc32(f"bias-order:{run_idx}".encode())).shuffle(items)
+        out += items
+    return out
 
 
-def _done(out: Path) -> set[tuple[str, int]]:
+def load_out(out: Path) -> list[Record]:
+    """The records of an output file. A last line cut by a crash is removed (with a warning); any other bad line raises."""
     if not out.exists():
-        return set()
-    seen = set()
-    for line in out.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            rec = json.loads(line)
-            seen.add((rec["variant_id"], rec["run_idx"]))
-    return seen
+        return []
+    lines = [line for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
+    records: list[Record] = []
+    for i, line in enumerate(lines):
+        try:
+            records.append(Record.model_validate_json(line))
+        except ValueError:
+            if i != len(lines) - 1:
+                raise
+            print(f"warning: dropped a torn last line of {out}", file=sys.stderr)
+            out.write_text("".join(x + "\n" for x in lines[:-1]), encoding="utf-8")
+    return records
+
+
+def validate(variants: list[Variant]) -> None:
+    """Build every session once, so a corrupt variant fails before any paid call (ValueError)."""
+    for v in variants:
+        session_of(v)
 
 
 def _record(variant: Variant, run_idx: int, **fields) -> Record:
@@ -107,26 +143,42 @@ def dry(variants: list[Variant], base_runs: int, runs: int) -> dict:
     return {"calls": sum(r["runs"] for r in rows), "rows": rows}
 
 
-def run(variants: list[Variant], out: Path, base_runs: int, runs: int, budget_usd: float, client=None) -> dict:
-    """Grade what is not in ``out`` yet; return counts. A budget stop ends the run after writing its record."""
-    done = _done(out)
+def run(variants: list[Variant], out: Path, base_runs: int, runs: int, budget_usd: float, client=None,
+        variants_sha: str | None = None) -> dict:
+    """Grade what is not an ok record in ``out`` yet; return counts.
+
+    Failed runs are redone on a rerun. The cap covers the whole file: what the earlier records already cost is taken off
+    ``budget_usd``, and a spent cap stops at once. A budget stop ends the run after writing its record.
+    """
+    validate(variants)
+    existing = load_out(out)
+    shas = {r.variants_sha for r in existing if r.status == "ok" and r.variants_sha}
+    if variants_sha and shas and shas != {variants_sha}:
+        raise SystemExit(f"{out} was graded from another variant file; use a new --out (sha {sorted(shas)[0][:12]})")
+    done = {(r.variant_id, r.run_idx) for r in existing if r.status == "ok"}
     todo = [(v, i) for v, i in planned(variants, base_runs, runs) if (v.id, i) not in done]
+    counts: dict = {"ok": 0, "error": 0, "budget": 0, "skipped": len(done)}
+    remaining = budget_usd - sum(r.cost_usd for r in existing)
+    if todo and remaining <= 0:
+        print(f"budget spent: {budget_usd - remaining:.4f} of {budget_usd} USD already used by {out}", file=sys.stderr)
+        counts["stopped"] = "budget spent"
+        return counts
     out.parent.mkdir(parents=True, exist_ok=True)
     if client is None and todo:
-        client = make_client(budget_usd, out.with_suffix(".calls.jsonl"))
-    counts = {"ok": 0, "error": 0, "budget": 0, "skipped": len(done)}
+        client = make_client(remaining, out.with_suffix(".calls.jsonl"))
     for variant, run_idx in todo:
         start = time.monotonic()
         try:
-            overall, columns, questions, cost = grade(client, session_of(variant))
-            rec = _record(variant, run_idx, status="ok", overall=overall, verdict=verdict_for(overall),
-                          columns=columns, question_scores=questions, cost_usd=cost, wall_s=time.monotonic() - start,
-                          prompt_version=PROMPT_VERSION, model=_model_of(client))
+            g = grade(client, session_of(variant))
+            rec = _record(variant, run_idx, status="ok", overall=g.overall, verdict=verdict_for(g.overall),
+                          columns=g.columns, question_scores=g.questions, cost_usd=g.cost, provider=g.provider,
+                          model=g.model, wall_s=time.monotonic() - start, prompt_version=PROMPT_VERSION,
+                          variants_sha=variants_sha)
         except Exception as exc:  # one failed call never loses the records before it; class name only, no message
             status = "budget" if isinstance(exc, LlmBudgetExceeded) else "error"
             cost = getattr(getattr(exc, "record", None), "cost_usd", None) or 0.0
             rec = _record(variant, run_idx, status=status, cost_usd=cost, wall_s=time.monotonic() - start,
-                          error=type(exc).__name__)
+                          error=type(exc).__name__, variants_sha=variants_sha)
         with out.open("a", encoding="utf-8") as f:
             f.write(rec.model_dump_json() + "\n")
         counts[rec.status] += 1
@@ -148,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry", action="store_true", help="build sessions and prompts only; no model call")
     args = parser.parse_args(argv)
     variants = load_variants(args.variants, args.only_base)
+    validate(variants)
     if args.dry:
         info = dry(variants, args.base_runs, args.runs)
         for r in info["rows"]:
@@ -157,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.out is None:
         parser.error("--out is required unless --dry")
-    counts = run(variants, args.out, args.base_runs, args.runs, args.budget)
+    counts = run(variants, args.out, args.base_runs, args.runs, args.budget, variants_sha=file_sha(args.variants))
     print(json.dumps(counts))
     return 0
 
