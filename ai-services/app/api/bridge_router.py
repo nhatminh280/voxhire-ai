@@ -166,11 +166,12 @@ class SuggestQuestionsOut(BaseModel):
 @router.post("/suggest-questions", response_model=SuggestQuestionsOut)
 async def suggest_questions_route(body: SuggestQuestionsIn) -> SuggestQuestionsOut:
     """3 technical (`qa`) and 2 behavioral questions for the P2 editor, from the CV and JD, each in the shape the
-    backend stores (no `id`): `{text, tag, expected, competency, must_ask: false, followup: "auto", est_minutes: 3}`.
+    backend stores (no `id`): `{text, tag, expected, competency, must_ask: true, followup: "auto", est_minutes: 3}`.
     Body: `{session_id, position, jd, cv, language ("vi"|"en"), level?, existing: [text]}`; `existing` questions are not
     repeated. Fewer than five questions can come back (checks drop duplicates and empty ones).
 
-    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, or after `SUGGEST_TIMEOUT_S`. Limits (422 above): `existing` 40 items of 1000 chars, `jd`/`cv` 100000 chars, `position` 200.
+    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, or after `SUGGEST_TIMEOUT_S`. Limits (422 above): `session_id` 100 chars, `position` 200, `jd`/`cv` 100000 chars each, `language` and `level` 20 chars,
+    `existing` 40 items of 1000 chars.
     Logs carry ids, counts and the error type only, never CV, JD or question text."""
     deadline = time.monotonic() + SUGGEST_DEADLINE_S
     try:

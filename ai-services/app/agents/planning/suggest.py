@@ -3,8 +3,9 @@
 Step 1 reuses ``analyze_cv`` (JD skills, CV evidence whose quotes were checked against the CV, skill gaps); an empty CV
 or a failed step still gives questions, from the JD alone. Step 2 is one model call (``suggest_questions`` in
 ``configs/llm.toml``) that is shown a strict JSON schema and one example item; the parser stays tolerant of the wrong
-shapes gemma was seen to return. The call is repeated ONCE when no item had a usable tag and text (a shape problem, not
-when everything was a duplicate of HR's questions); the client's deadline bounds the retry. Code then drops empty and
+shapes gemma was seen to return. The call is repeated ONCE when no question was kept and at least one item had no usable
+tag or text (a shape problem; an empty answer also counts). When every item was usable but all duplicated HR's questions,
+there is no retry. The client's deadline bounds the retry. Code then drops empty and
 duplicate questions, cuts the text, and falls back to a default competency. Suggestions are ``must_ask`` like HR's
 "+ Add". Any failure returns ``None`` and never raises: HR keeps typing by hand. Logs carry ids and counts only.
 """
@@ -297,8 +298,8 @@ def suggest_questions(req: SuggestRequest, client: Any, *, interview_id: str) ->
     """Up to 3 technical and 2 behavioral questions for this CV and JD; ``None`` when none could be made.
 
     ``client`` is anything with ``call(agent, messages, result_type, *, interview_id)`` (``LlmClient``). Fewer than five
-    questions after the checks is returned as is. One more call is made only when the first answer held no usable
-    question because of its shape (see ``_shape_failures``); the client's deadline decides whether it can start.
+    questions after the checks is returned as is. One more call is made only when no question was kept and the first answer
+    was empty or had an item with a missing tag or text (see ``_shape_failures``); the client's deadline decides whether it can start.
     Never raises.
     """
     start = time.monotonic()
