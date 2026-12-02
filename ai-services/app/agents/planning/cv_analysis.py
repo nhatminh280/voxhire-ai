@@ -2,8 +2,8 @@
 
 One model call (``cv_analysis`` in ``configs/llm.toml``) yields a compact
 grounding; every proof quote it gives is checked against the CV text and dropped
-when it is not really there. Any failure returns ``None`` so the caller keeps
-the mock plan: a session must never break because of this step.
+when it is not really there. Any failure returns ``None`` and the caller goes on without a CV plan (a v2 session stores
+none; the suggest step works from the JD alone): a session must never break because of this step.
 """
 
 from __future__ import annotations
