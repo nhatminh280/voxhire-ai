@@ -769,6 +769,8 @@ def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db), a: Acto
     db.commit()
     events.publish("integrity_updated", case_id=s.case_id, session_id=sid)  # always: the counts / block moved
     sv.schedule_rollup(s.case_id)
+    if sv.live_risk_on(s):  # a running phase 1/3: the live alert says "(HR confirmed)" / drops a dismissed episode
+        sv.poke_live_risk(sid)
     return sv.event_dict(e)
 
 
@@ -796,6 +798,8 @@ def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db), a: Actor = Dep
     db.commit()
     events.publish("integrity_updated", case_id=s.case_id, session_id=sid)  # as in review_event
     sv.schedule_rollup(s.case_id)
+    if sv.live_risk_on(s):  # as in review_event
+        sv.poke_live_risk(sid)
     return {"updated": len(rows)}
 
 

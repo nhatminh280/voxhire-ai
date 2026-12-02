@@ -38,13 +38,17 @@ PHASE_NAMES = {
     "en": {"oa": "Online assessment", "screening": "Screening interview", "interview": "Technical interview"},
     "vi": {"oa": "Bài đánh giá trực tuyến", "screening": "Phỏng vấn sơ loại", "interview": "Phỏng vấn kỹ thuật"},
 }
+# Phases 1 and 3 are proctored with the strict rules of 30/11 - 01/12: one tab switch, one other face or one second
+# screen is a high finding, and the second-screen check needs Chrome or Edge on a computer (the lobby blocks the others)
 PREPARE = {
-    "en": {"oa": "a desktop browser (Chrome), camera, microphone, a quiet room",
+    "en": {"oa": "Chrome or Edge on a computer, camera, microphone, a quiet room where you are alone; unplug any second screen",
            "screening": "a camera, a microphone and a quiet room",
-           "interview": "a desktop browser, camera, microphone, a quiet room"},
-    "vi": {"oa": "trình duyệt máy tính (Chrome), camera, micro, phòng yên tĩnh",
+           "interview": "Chrome or Edge on a computer, camera, microphone, a quiet room where you are alone; unplug any "
+                        "second screen"},
+    "vi": {"oa": "Chrome hoặc Edge trên máy tính, camera, micro, phòng yên tĩnh chỉ có mình bạn; rút màn hình phụ nếu có",
            "screening": "camera, micro và phòng yên tĩnh",
-           "interview": "trình duyệt máy tính, camera, micro, phòng yên tĩnh"},
+           "interview": "Chrome hoặc Edge trên máy tính, camera, micro, phòng yên tĩnh chỉ có mình bạn; rút màn hình phụ "
+                        "nếu có"},
 }
 JOIN_EARLY = timedelta(minutes=15)
 OA_WINDOW = timedelta(hours=24)
@@ -295,6 +299,7 @@ def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
     from . import orchestrator as orch
     d["voice"] = orch.hr_view(s)  # Phase 2 AI-led by voice: the Orchestrator state for HR (None otherwise)
     d["proctoring_allowed"], d["proctored"] = proctoring_allowed(s), proctored(s)
+    d["risk_alert"] = risk_alert(s)  # live HR alert of a running phase 1/3 (HR views only: never sent to the candidate)
     if full:
         d["structure"] = s.structure or {}
         d["integrity"] = integrity_counts(db, s.id) if integrity_shown(s) else None
@@ -948,21 +953,25 @@ def phase_window(s: PhaseSession, parts: list[dict]) -> tuple[float | None, floa
     return start, end
 
 
-def risk_request(db, s: PhaseSession) -> dict | None:
+def risk_request(db, s: PhaseSession, live: bool = False) -> dict | None:
     """The brain's input for one phase (contract, Bridge POST /integrity), or None when it is not asked: not proctored,
-    no report or no integrity part yet, no time frame. Epoch seconds everywhere; event details cut to RISK_DETAIL_KEYS."""
-    if not proctored(s) or not isinstance((s.report or {}).get("integrity"), dict):
+    no report or no integrity part yet, no time frame. Epoch seconds everywhere; event details cut to RISK_DETAIL_KEYS.
+    live=True is the call made DURING the phase (live HR alert, docs/orchestrator/thiet-ke-canh-bao-hr.md): no report
+    needed, `ended_at` = now, the server check still to come (server_checking, nothing checked) and the `live` flag, the
+    only one that lets an open episode run to "now" and fills the reply's `alert`."""
+    if not proctored(s) or (not live and not isinstance((s.report or {}).get("integrity"), dict)):
         return None
     # every part, also those deleted after RETENTION_DAYS: the video is gone but it was recorded (no "no recording" later)
     parts = [p for p in (_part_view(r) for r in db.scalars(select(RecordingPart).where(RecordingPart.session_id == s.id)
                                                            .order_by(RecordingPart.started_at)))
              if p["started_at"] is not None and p["ended_at"] is not None]
     start, end = phase_window(s, parts)
+    if live:
+        end = ts(now())
     if start is None or end is None:
         return None
     end = max(start, end)
-    live = s.live or {}
-    sp = live.get("server_proctor")
+    sp = (s.live or {}).get("server_proctor")
     sp_not_checked = [str(x) for x in (sp.get("not_checked") or [])] if isinstance(sp, dict) else []
     evs = []
     for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id).order_by(IntegrityEvent.started_at,
@@ -973,10 +982,12 @@ def risk_request(db, s: PhaseSession) -> dict | None:
                     "ended_at": ts(e.ended_at), "details": {k: d[k] for k in evaluator.RISK_DETAIL_KEYS if k in d}})
     req = {"phase": s.type, "language": "vi" if (s.case.language or "").lower().startswith("vi") else "en",
            "started_at": start, "ended_at": end, "ai_assist": ai_assist(s),
-           "server_checking": bool(live.get("server_checking")),
-           "server_checked": isinstance(sp, dict) and "server_video" not in sp_not_checked,
-           "not_checked": sp_not_checked, "events": evs,
+           "server_checking": live or bool((s.live or {}).get("server_checking")),
+           "server_checked": not live and isinstance(sp, dict) and "server_video" not in sp_not_checked,
+           "not_checked": [] if live else sp_not_checked, "events": evs,
            "recording_parts": [{"started_at": p["started_at"], "ended_at": p["ended_at"]} for p in parts]}
+    if live:
+        req["live"] = True
     if s.type == "interview":
         req["stations"] = [{"t0": ts(g.started_at), "t1": ts(g.ended_at) if g.ended_at else end, "kind": g.kind}
                            for g in _segments(db, s.id) if g.started_at is not None]
@@ -984,8 +995,11 @@ def risk_request(db, s: PhaseSession) -> dict | None:
         st = s.oa_state or {}
         req["focus"] = [{"task_id": str(m["task_id"]), "at": float(m["at"])} for m in st.get("focus") or []
                         if isinstance(m, dict) and m.get("task_id") and isinstance(m.get("at"), (int, float))]
-        req["task_results"] = [{"task_id": str(c["task_id"]), "all_passed": bool(c.get("total")) and c.get("passed") == c.get("total")}
-                               for c in (st.get("result") or {}).get("coding") or [] if c.get("task_id")]
+        if live or not (st.get("result") or {}).get("coding"):  # during the test: the last Run of each task (visible tests)
+            req["task_results"] = [{"task_id": str(k), "all_passed": bool(v)} for k, v in sorted((st.get("run_passed") or {}).items())]
+        else:
+            req["task_results"] = [{"task_id": str(c["task_id"]), "all_passed": bool(c.get("total")) and c.get("passed") == c.get("total")}
+                                   for c in (st.get("result") or {}).get("coding") or [] if c.get("task_id")]
     elif s.type == "screening":  # AI-led by voice: the Orchestrator's answers, relative to its time zero (orch.t0)
         from . import orchestrator as orch
         o = orch.state_of(s)
@@ -1014,18 +1028,22 @@ def run_risk(sid: str) -> None:
             res = evaluator.risk(req)
             if res is None:
                 return  # the report keeps integrity_block's part
-            case_id = None
+            case_id, mail_ctx = None, None
             with db_session() as db:
                 s = lock_session(db, sid, case=False)  # writes the report only: the session row alone (SESSION_LOCK)
                 now_req = risk_request(db, s) if s is not None else None
                 if now_req is not None and now_req == req:
                     note = res.pop("note")
+                    res.pop("alert", None)  # live calls only
                     s.report = {**s.report, "integrity": {**s.report["integrity"], "risk": res}, "integrity_note": note}
                     case_id = s.case_id
+                    mail_ctx = _risk_mail_due(s, res)  # marked here, under the lock: two close runs send one mail
             if case_id is not None:
                 logger.info("risk: session %s level=%s findings=%d", sid, res["level"], len(res["findings"]))
                 events.publish("integrity_updated", case_id=case_id, session_id=sid)
                 schedule_rollup(case_id)
+                if mail_ctx:
+                    _send_risk_mail(sid, mail_ctx)
                 return
             req = now_req  # newer evidence came in while the brain answered: ask again with it
         if req is not None:  # still moving after RISK_TRIES: the next refresh (or finalize_part) asks again
@@ -1043,6 +1061,178 @@ def _risk_after_commit(db):
 @event.listens_for(Session, "after_rollback")
 def _risk_after_rollback(db):
     db.info.pop("risk_sids", None)
+
+
+RISK_MAIL_WITHIN = timedelta(hours=24)  # the summary mail follows the OA's end; a verdict that turns high later is not mailed
+
+
+def _risk_mail_due(s: PhaseSession, res: dict) -> dict | None:
+    """The OA's one summary mail to HR (thiet-ke-canh-bao-hr.md, "Email tổng hợp cuối OA"): a graded OA whose verdict is
+    high and final. A provisional one waits (the server check may still drop a poster); with the server check off or
+    failed the verdict is never provisional, so the first one goes. Marks live.risk_mail_sent_at: the caller holds the
+    session lock (two close runs mail once) and sends after its commit. None when no mail is due."""
+    live = s.live or {}
+    if s.type != "oa" or res["level"] != "high" or res["provisional"] or live.get("risk_mail_sent_at"):
+        return None
+    if s.ended_at is None or now() - aware(s.ended_at) > RISK_MAIL_WITHIN:
+        return None  # an OA that ended long ago (graded before this mail existed, or raised by a late review): no mail
+    s.live = {**live, "risk_mail_sent_at": iso(now())}
+    c = s.case
+    return {"case_id": c.id, "lang": c.language, "candidate": c.candidate_name, "position": c.position,
+            "reasons": list(res["reasons"]), "link": f"{config.PUBLIC_URL}/interviews/{c.id}/report"}
+
+
+def _send_risk_mail(sid: str, ctx: dict) -> None:
+    subject, body = mail.render("risk_high", ctx["lang"], candidate=ctx["candidate"], position=ctx["position"],
+                                reasons=ctx["reasons"], link=ctx["link"])
+    status = mail.send(config.HR_EMAIL, subject, body)
+    with db_session() as db:
+        log(db, "mail_risk_high", ctx["case_id"], sid, actor="system", to=config.HR_EMAIL, status=status)
+
+
+# ─── live HR alert (phases 1 and 3, docs/orchestrator/thiet-ke-canh-bao-hr.md) ─────────────────────────────────────────
+#
+#   a counted proctor event starts / ends ─▶ poke_live_risk(sid): at most one brain call per LIVE_RISK_EVERY_S and
+#   session; a poke inside that window books one call at its end (a new violation is never dropped)
+#     run_live_risk: risk_request(live=True, ended_at = now) ─▶ evaluator.risk (3 s, no lock held) ─▶ alert?
+#     ─ yes ─▶ lock the session row alone ─▶ still in_progress ─▶ live.risk_alert = {first_at, at, text} ─commit─▶ SSE
+#     ─ "" ─▶ the last sentence stays (an HR dismissal mid-phase leaves the label, not updated)
+#   an episode the brain counts as still going on (tab switch, extra faces, second screen: the latest of its kind, open,
+#   in the page's current run) and a page heard from in the last 5 min ─▶ poke again: its "going on (40 s)" keeps
+#   growing; an unchanged sentence is neither written nor pushed
+#   one call, no `now_req == req` loop (ended_at moves every call); never a mail; bridge off / error / 413 ─▶ no alert
+#   (logged), the report after the phase as before. Timers live in this process: a restart waits for the next event.
+
+LIVE_RISK_EVERY_S = 30.0
+LIVE_RISK_KINDS = ("tab_switch", "multiple_faces", "secondary_monitor")  # the kinds whose open episode keeps running
+LIVE_RISK_IDLE_S = 300.0  # no event and no recording chunk for this long: the page is gone, stop asking again
+LIVE_RISK_MARKER_SLACK_S = 10.0  # the brain's RUN_MARKER_SLACK_S (ai-services/app/proctor/risk.py)
+_live_risk_lock = threading.Lock()
+_live_risk: dict[str, dict] = {}  # sid -> {"last": monotonic time of the last call, "timer": the booked call or None}
+
+
+def _run_marker(e: dict) -> bool:
+    """The uncounted event the page sends at the start of every proctor run (the brain's `_is_run_marker`)."""
+    d = e["details"]
+    return (e["kind"] == "detection_unsupported" and d.get("detector") == "usb") or (
+        e["kind"] == "device_change" and bool(d.get("inventory")))
+
+
+def _going_on(req: dict) -> bool:
+    """An episode the brain counts as still going on (its `_running`, live): per kind, the LATEST event of all, open,
+    counted, not dismissed, not stale nor a duplicate, started in the page's current run. An older open one lost its end
+    (reload, closed tab): it is never followed, so a lost episode does not keep the 30 s calls going."""
+    evs = req["events"]
+    run_start = max((e["started_at"] for e in evs if _run_marker(e)), default=None)
+    for kind in LIVE_RISK_KINDS:
+        last = max((e for e in evs if e["kind"] == kind), key=lambda e: (e["started_at"], e["id"]), default=None)
+        if last is None or last["ended_at"] is not None or not last["counted"] or last["review_status"] == "dismissed":
+            continue
+        if last["details"].get("stale") or last["details"].get("duplicate_of"):
+            continue
+        if run_start is None or last["started_at"] >= run_start - LIVE_RISK_MARKER_SLACK_S:
+            return True
+    return False
+
+
+def _page_alive(req: dict) -> bool:
+    """Something came from the candidate's page in the last LIVE_RISK_IDLE_S: an event began or ended, or a recording
+    chunk arrived (every 10 s while the page records). A phase 3 nobody ends after the page died stops being followed."""
+    seen = [x for e in req["events"] for x in (e["started_at"], e["ended_at"]) if x is not None]
+    seen += [p["ended_at"] for p in req["recording_parts"]]
+    return bool(seen) and req["ended_at"] - max(seen) <= LIVE_RISK_IDLE_S
+
+
+def live_risk_on(s: PhaseSession | None) -> bool:
+    return s is not None and s.type in ("oa", "interview") and s.status == "in_progress" and risk_enabled(s)
+
+
+def risk_alert(s: PhaseSession) -> dict | None:
+    """The latest live HR alert of a running phase ({first_at, at, text}), None otherwise. HR / interviewers only."""
+    a = (s.live or {}).get("risk_alert")
+    return a if s.status == "in_progress" and isinstance(a, dict) else None
+
+
+_clock = time.monotonic
+
+
+def _spawn_live_risk(sid: str) -> None:
+    threading.Thread(target=run_live_risk, args=(sid,), daemon=True).start()
+
+
+def _book_live_risk(wait: float, sid: str) -> threading.Timer:
+    t = threading.Timer(wait, _booked_live_risk, args=(sid,))
+    t.daemon = True
+    t.start()
+    return t
+
+
+def poke_live_risk(sid: str) -> None:
+    """Ask the brain for a running phase's live alert, at most once per LIVE_RISK_EVERY_S: now when the window is over,
+    else one call booked at its end (later pokes inside the window join it). Sessions quiet for 10 windows are dropped
+    from the table (a phase that ended leaves no run to forget it)."""
+    with _live_risk_lock:
+        t = _clock()
+        for old in [k for k, v in _live_risk.items() if v["timer"] is None and v["last"] is not None
+                    and t - v["last"] > 10 * LIVE_RISK_EVERY_S]:
+            del _live_risk[old]
+        st = _live_risk.setdefault(sid, {"last": None, "timer": None})
+        if st["timer"] is not None:
+            return  # a call is already booked at the end of the window: it reads the evidence as it is then
+        wait = 0.0 if st["last"] is None else st["last"] + LIVE_RISK_EVERY_S - _clock()
+        if wait <= 0:
+            st["last"] = _clock()
+            _spawn_live_risk(sid)
+        else:
+            st["timer"] = _book_live_risk(wait, sid)
+
+
+def _booked_live_risk(sid: str) -> None:
+    with _live_risk_lock:
+        st = _live_risk.get(sid)
+        if st is None:
+            return
+        st["timer"], st["last"] = None, _clock()
+    run_live_risk(sid)
+
+
+def _forget_live_risk(sid: str) -> None:
+    with _live_risk_lock:
+        st = _live_risk.pop(sid, None)
+    if st and st["timer"] is not None:
+        st["timer"].cancel()
+
+
+def run_live_risk(sid: str) -> None:
+    """One live brain call for a running phase 1/3 (see the diagram above)."""
+    try:
+        with db_session() as db:
+            s = db.get(PhaseSession, sid)
+            if not live_risk_on(s):
+                _forget_live_risk(sid)
+                return
+            req = risk_request(db, s, live=True)
+        ongoing = req is not None and _going_on(req) and _page_alive(req)
+        res = evaluator.risk(req) if req is not None else None
+        if req is not None and res is None:
+            logger.warning("live risk: session %s: no verdict (bridge off, error or 413)", sid)
+        elif res is not None and res["alert"]:
+            case_id, alert = None, None
+            with db_session() as db:
+                s = lock_session(db, sid, case=False)  # writes `live` only: the session row alone (SESSION_LOCK)
+                live = (s.live or {}) if s is not None else {}
+                if s is not None and s.status == "in_progress" and (live.get("risk_alert") or {}).get("text") != res["alert"]:
+                    at = iso(now())
+                    alert = {"first_at": (live.get("risk_alert") or {}).get("first_at") or at, "at": at,
+                             "text": res["alert"]}
+                    s.live = {**live, "risk_alert": alert}  # the whole `live` back, with server_checking & co.
+                    case_id = s.case_id
+            if case_id is not None:
+                events.publish("risk_alert", case_id=case_id, session_id=sid, risk_alert=alert)
+        if ongoing:
+            poke_live_risk(sid)
+    except Exception as e:  # noqa: BLE001 — no alert; the report after the phase is not affected
+        logger.warning("live risk failed for %s: %s", sid, type(e).__name__)
 
 
 def _near(kind: str, s0: float, s1: float, b: IntegrityEvent) -> bool:

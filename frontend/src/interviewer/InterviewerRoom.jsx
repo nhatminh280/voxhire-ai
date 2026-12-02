@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm'
 import { RoomEvent } from 'livekit-client'
 import { client, errText } from '../lib/api.js'
 import { fmtClock, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
+import { flagTitle } from '../lib/integrity.js'
 import { PHASE_TITLE } from '../lib/phase.js'
 import { speechLang } from '../lib/media.js'
 import { useTranscriptPoster } from '../lib/speech.js'
@@ -191,13 +192,21 @@ function Integrity({ api, sid, enabled }) {
     const id = setInterval(load, 5000)
     return () => clearInterval(id)
   }, [api, sid, enabled])
+  const alert = enabled ? data?.risk_alert : null
+  const flagged = !!alert
+  useEffect(() => { // "(!) " in the tab title while the phase needs attention; no sound, no popup
+    if (!flagged) return undefined
+    document.title = flagTitle(document.title, true)
+    return () => { document.title = flagTitle(document.title, false) }
+  }, [flagged])
   if (!enabled) return null
   if (data && !data.proctored) return <p className="small muted">Phase 2 is not proctored.</p>
   const evs = (data?.events || []).slice().reverse()
   const counted = evs.filter((e) => e.counted && e.review_status !== 'dismissed').length
   return (
     <section className="card tight">
-      <div className="row mb-8"><span className="caps">Integrity</span><Pill tone={counted ? 'human' : 'ok'}>{counted} flagged</Pill><span className="spacer" /><span className="small muted-2">for review — nothing is shown to the candidate</span></div>
+      <div className="row mb-8"><span className="caps">Integrity</span>{alert && <Pill tone="danger">Needs attention</Pill>}<Pill tone={counted ? 'human' : 'ok'}>{counted} flagged</Pill><span className="spacer" /><span className="small muted-2">for review — nothing is shown to the candidate</span></div>
+      {alert && <div className="alert danger mb-8"><span>{alert.text}</span></div>}
       {!data ? <div className="skeleton" style={{ height: 24 }} /> : evs.length === 0 ? <p className="small muted">No signals so far.</p> : (
         <ul className="feed">
           {evs.slice(0, 30).map((e) => (

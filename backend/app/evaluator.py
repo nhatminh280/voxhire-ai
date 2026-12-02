@@ -177,7 +177,7 @@ RISK_DETAIL_KEYS = ("detector", "key", "reason", "stale", "duplicate_of", "serve
 
 
 def risk(req: dict) -> dict | None:
-    """The brain's verdict for one phase: {level, provisional, reasons, findings, coverage, note}, or None (bridge off,
+    """The brain's verdict for one phase: {level, provisional, reasons, findings, coverage, note, alert}, or None (bridge off,
     error, timeout, 413 / 422, unusable reply). It never changes a score or a recommendation; HR decides."""
     data, _ = _bridge("/integrity", req, RISK_TIMEOUT)
     if data is None:
@@ -200,7 +200,7 @@ def risk(req: dict) -> dict | None:
             "reasons": [str(x) for x in reasons if isinstance(x, str)][:5], "findings": keep,
             "coverage": {"checked": [str(x) for x in cov.get("checked") or []],
                          "not_checked": [str(x) for x in cov.get("not_checked") or []]},
-            "note": note}
+            "note": note, "alert": str(data.get("alert") or "")[:2000]}  # alert: live calls only ("" after the phase)
 
 
 def _coverage(expected: str, answer: str) -> tuple[list[str], list[str]]:

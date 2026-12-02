@@ -25,8 +25,10 @@ from ..entities import (IntegrityEvent, Note, Participant, PhaseSession, Recordi
 from ..security import Actor, actor
 
 router = APIRouter(prefix="/api/room", tags=["room"])
-SEVERITY = {"gaze_away": "high", "multiple_faces": "high", "phone_detected": "high", "tab_switch": "medium",
-            "secondary_monitor": "medium", "device_change": "medium", "key_shortcut": "low", "paste_large": "medium",
+# the colour of each row's pill only (the risk brain never reads it); tab_switch and secondary_monitor are high since the
+# strict rules of 30/11 - 01/12 (one is enough for a high finding in phases 1 and 3); rows stored before keep theirs
+SEVERITY = {"gaze_away": "high", "multiple_faces": "high", "phone_detected": "high", "tab_switch": "high",
+            "secondary_monitor": "high", "device_change": "medium", "key_shortcut": "low", "paste_large": "medium",
             "detection_unsupported": "low", "code_paste": "medium",
             # found by the server video check (services.run_server_proctor); other_voice is medium on purpose (the
             # design's severity for the server's voice check), not main's "high"
@@ -526,6 +528,8 @@ def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depen
     events.publish("integrity", case_id=s.case_id, session_id=sid, event=sv.event_dict(e))
     if body.phase == "end" and s.report is not None and sv.risk_enabled(s):  # a late end of a graded phase (#33)
         sv.start_risk(sid)
+    elif e.counted and sv.live_risk_on(s):  # a counted event began or ended: live HR alert (phases 1 and 3)
+        sv.poke_live_risk(sid)
     return sv.event_dict(e)
 
 
@@ -555,8 +559,8 @@ async def upload_frames(sid: str, episode: str, files: list[UploadFile] = File(.
 def live_integrity(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     s = load(sid, a, db, ("hr", "interviewer"))
     if not sv.integrity_shown(s):
-        return {"proctored": False, "events": []}
-    return {"proctored": True, "events": [sv.event_dict(e) for e in events_of(db, sid)]}
+        return {"proctored": False, "events": [], "risk_alert": None}
+    return {"proctored": True, "events": [sv.event_dict(e) for e in events_of(db, sid)], "risk_alert": sv.risk_alert(s)}
 
 
 # ─── recording parts (every phase) ───────────────────────────────────────────
