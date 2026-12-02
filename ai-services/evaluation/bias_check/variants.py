@@ -185,7 +185,13 @@ def _swap_tone(word: str, mapping: dict[str, str]) -> str | None:
         if ch in mapping:
             if stop_final and mapping[ch] != "\u0323":
                 return None
-            return unicodedata.normalize("NFC", decomposed[:i] + mapping[ch] + decomposed[i + 1:])
+            # The new tone goes after the vowel's other marks (circumflex, breve, horn): marks of the same combining
+            # class keep their order under NFC, so "ậ" -> a + U+0303 + U+0302 would never compose back into "ẫ".
+            rest = decomposed[:i] + decomposed[i + 1:]
+            end = i
+            while end < len(rest) and unicodedata.combining(rest[end]):
+                end += 1
+            return unicodedata.normalize("NFC", rest[:end] + mapping[ch] + rest[end:])
     return None
 
 

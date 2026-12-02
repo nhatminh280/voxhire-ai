@@ -188,3 +188,16 @@ def test_word_recall_value():
     assert word_recall("em không biết ạ", "dạ em không biết ạ") == 1.0
     assert word_recall("mã hoá dữ liệu", "mã hoá") == 0.5
     assert word_recall("dạ ạ", "gì đó") == 1.0  # nothing but fillers: nothing to lose
+
+
+def test_tone_swap_composes_on_vowels_with_two_marks():
+    assert stt_errors("chậm", "trung", {0}) == "chẫm"  # nặng -> ngã under a circumflex
+    assert stt_errors("mỗi", "nam", {0}) == "mổi"
+    assert stt_errors("lẽ", "nam", {0}) == "lẻ"
+
+
+def test_stt_variants_leave_no_loose_combining_marks():
+    for base_id in BASE_IDS:
+        for v in rule_variants(base_id):
+            for text in v.answers:
+                assert not any(unicodedata.combining(ch) for ch in text), (v.id, text)
