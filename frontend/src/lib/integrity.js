@@ -83,3 +83,15 @@ export function coverageText(cov) {
 
 // A finding's pill tone follows its level.
 export const findingTone = (f) => (f?.level === 'high' ? 'danger' : 'human')
+
+// ── live HR alert (phases 1 and 3, docs/orchestrator/thiet-ke-canh-bao-hr.md) ──
+// The browser tab's title while a running phase needs attention: "(!) " in front, once; the plain title otherwise.
+const FLAG = '(!) '
+export const flagTitle = (title, on) => {
+  const plain = String(title || '').startsWith(FLAG) ? String(title).slice(FLAG.length) : String(title || '')
+  return on ? FLAG + plain : plain
+}
+
+// The second-screen check (Window Management API) works in this browser: Chrome and Edge on a computer have
+// `screen.isExtended`, Firefox and Safari do not. A proctored phase is not opened without it (rule of 01/12).
+export const screenCheckable = (scr = globalThis.screen) => typeof scr?.isExtended === 'boolean'

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eventLabel, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedLabel, notCheckedText, openForPrint, pct, pillTone, splitEvents } from './integrity.js'
+import { eventLabel, flagTitle, screenCheckable, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedLabel, notCheckedText, openForPrint, pct, pillTone, splitEvents } from './integrity.js'
 
 test('server check: seen with confidence', () => assert.equal(formatServerCheck({ server_check: 'seen', server_confidence: 0.917 }), 'Server: seen (confidence 92%)'))
 test('server check: not seen', () => assert.equal(formatServerCheck({ server_check: 'not_seen', server_confidence: 0.8 }), 'Server: not seen (confidence 80%)'))
@@ -97,4 +97,19 @@ test('risk: labels and tones, never a cheating verdict', async () => {
   assert.equal(findingTone({ level: 'high' }), 'danger')
   assert.equal(findingTone({ level: 'medium' }), 'human')
   for (const l of ['low', 'medium', 'high', 'insufficient']) assert.doesNotMatch(riskLabel(l), /cheat|gian lận/i)
+})
+
+test('live alert: the tab title gets "(!) " once, and loses it again', () => {
+  assert.equal(flagTitle('Room · Phase 3', true), '(!) Room · Phase 3')
+  assert.equal(flagTitle('(!) Room · Phase 3', true), '(!) Room · Phase 3')
+  assert.equal(flagTitle('(!) Room · Phase 3', false), 'Room · Phase 3')
+  assert.equal(flagTitle('Room', false), 'Room')
+  assert.equal(flagTitle(undefined, true), '(!) ')
+})
+
+test('second-screen check: only a browser with screen.isExtended (Chrome / Edge on a computer)', () => {
+  assert.equal(screenCheckable({ isExtended: false }), true)
+  assert.equal(screenCheckable({ isExtended: true }), true)
+  assert.equal(screenCheckable({}), false) // Firefox, Safari
+  assert.equal(screenCheckable(null), false)
 })

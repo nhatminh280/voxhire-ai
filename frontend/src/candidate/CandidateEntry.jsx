@@ -6,6 +6,7 @@ import { client, errText, scopedToken } from '../lib/api.js'
 import { fmtTime } from '../lib/format.js'
 import { PHASE_TITLE } from '../lib/phase.js'
 import { getCamMic, isPhone, mediaErrorText, useMicLevel } from '../lib/media.js'
+import { screenCheckable } from '../lib/integrity.js'
 import { Button, Card, Logo, Pill, Spinner } from '../components/ui.jsx'
 
 const OATest = lazy(() => import('./OATest.jsx'))
@@ -118,6 +119,8 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
   const open = w.open || resume
   const title = PHASE_TITLE[info.type]
   const proctored = info.proctoring !== 'off'
+  // a proctored phase needs the second-screen check (Chrome / Edge on a computer): checked by feature, not by name
+  const noScreenCheck = proctored && !phone && !screenCheckable()
   const rules = {
     oa: [`${info.duration_min} minutes, one sitting — the timer starts when you press Start and keeps running if you close the page.`,
       'Answer the quiz questions and solve the coding tasks in any order; your work saves automatically.',
@@ -153,6 +156,7 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
           </div>
         </div>
         {phone && <div className="alert warn mb-16"><span>This phase needs a desktop or laptop computer with a camera (Chrome or Edge). Please open this link on a computer.</span></div>}
+        {noScreenCheck && <div className="alert warn mb-16"><span>This browser cannot run the checks of this phase. Please open this link in Chrome or Edge on a computer.</span></div>}
         <div className="lobby">
           <div className="col gap-16">
             <DeviceCheck stream={stream} setStream={setStream} needCamera />
@@ -184,12 +188,12 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
               )}
             </Card>
             <Card caps="Before you start">
-              <ul className="rules">{rules.map((r) => <li key={r}>{r}</li>)}</ul>
+              <ul className="rules">{(proctored ? [...rules, 'Sit alone and unplug any second screen before you start.'] : rules).map((r) => <li key={r}>{r}</li>)}</ul>
               {proctored && <p className="small muted mt-8">For the first few seconds, look straight at the screen so the camera can calibrate.</p>}
             </Card>
             {err && <div className="alert danger"><span>{err}</span></div>}
             <Button variant="primary" size="lg" onClick={start} loading={busy}
-              disabled={phone || !open || !stream || !agree || (w.closed && !resume)}>
+              disabled={phone || noScreenCheck || !open || !stream || !agree || (w.closed && !resume)}>
               {resume ? 'Resume' : 'Start'} {title.toLowerCase()} →
             </Button>
             {!stream && <span className="small muted-2 center">Turn on your camera and microphone to continue.</span>}

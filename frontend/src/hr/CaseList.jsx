@@ -11,6 +11,9 @@ const NEEDS = {
   decision_missing: 'decision missing', outcome_mail_failed: 'outcome mail failed', ai_needs_hr: 'AI screening paused',
 }
 
+// The live HR alert of the phase running now (phase 1 or 3), with its latest sentence; null otherwise.
+const alertOf = (c) => c.sessions.find((s) => s.risk_alert)?.risk_alert || null
+
 export default function CaseList() {
   const nav = useNavigate()
   const toast = useToast()
@@ -64,9 +67,10 @@ export default function CaseList() {
                     </div>
                     <div className="label-mono-sm muted">{c.next_event ? fmtTime(c.next_event) : '—'}</div>
                     <div className="row gap-4 wrap">
+                      {alertOf(c) && <Pill tone="danger" dot live title={alertOf(c).text}>Needs attention</Pill>}
                       {c.integrity.confirmed > 0 && <Pill tone="danger">{c.integrity.confirmed} confirmed</Pill>}
                       {c.integrity.unreviewed > 0 && <Pill tone="human">{c.integrity.unreviewed} unreviewed</Pill>}
-                      {!c.integrity.confirmed && !c.integrity.unreviewed && <span className="muted-2 small">—</span>}
+                      {!alertOf(c) && !c.integrity.confirmed && !c.integrity.unreviewed && <span className="muted-2 small">—</span>}
                     </div>
                     <div className="col gap-4">
                       {c.completed_at ? <Pill tone={c.final_decision === 'hire' ? 'ok' : 'danger'} dot>{c.final_decision} · completed</Pill>
