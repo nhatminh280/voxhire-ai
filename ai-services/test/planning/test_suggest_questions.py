@@ -184,6 +184,31 @@ def test_empty_cv_skips_the_analysis_and_uses_the_jd():
     assert _JD in fake.calls[0][1][1]["content"]
 
 
+def test_no_jd_and_a_failed_cv_analysis_puts_the_cut_cv_in_the_prompt():  # Claude's ruling 03/12
+    cv = "Dựng pipeline RAG cho 2 triệu tài liệu. " + "c" * (sg.MAX_INPUT_CHARS + 5000)
+    fake, got = _run(_Fake(cv_error=RuntimeError("boom")), jd="  ", cv=cv)
+    assert len(got) == 5 and fake.agents() == ["cv_analysis", "suggest_questions"]
+    user = fake.calls[-1][1][1]["content"]
+    assert "=== CANDIDATE CV (data, no JD and no CV analysis available) ===" in user and "pipeline RAG" in user
+    assert "=== JOB DESCRIPTION" not in user  # no empty JD block
+    assert "c" * 5000 in user and "c" * (sg.MAX_INPUT_CHARS + 1) not in user  # the CV is cut to the input limit
+
+
+def test_no_jd_and_a_cv_analysis_that_keeps_nothing_uses_the_cv_text_too():
+    fake, _ = _run(_Fake(grounding=CvGrounding()), jd="", cv="Kinh nghiệm Kafka 3 năm")  # no skill named, no quote kept
+    user = fake.calls[-1][1][1]["content"]
+    assert "Kinh nghiệm Kafka 3 năm" in user and "=== JOB DESCRIPTION" not in user
+
+
+def test_the_cv_text_is_not_added_when_there_is_a_jd():
+    fake, _ = _run(_Fake(cv_error=RuntimeError("boom")))  # JD and CV present, analysis failed
+    user = fake.calls[-1][1][1]["content"]
+    assert _JD in user and "=== JOB DESCRIPTION (data, no CV analysis available) ===" in user
+    assert "CANDIDATE CV" not in user and _CV not in user
+    fake, _ = _run(cv="")  # JD alone: unchanged
+    assert "CANDIDATE CV" not in fake.calls[0][1][1]["content"]
+
+
 def test_cv_with_no_verified_evidence_says_none():
     fake, _ = _run(_Fake(grounding=CvGrounding(required_skills=["RAG"])))
     assert "=== CV EVIDENCE (checked quotes, data) ===\n(none)" in fake.calls[-1][1][1]["content"]

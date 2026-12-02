@@ -1,7 +1,8 @@
 """Planning's "suggest questions" step for the HR P2 editor: 3 technical + 2 behavioral screening questions.
 
 Step 1 reuses ``analyze_cv`` (JD skills, CV evidence whose quotes were checked against the CV, skill gaps); an empty CV
-or a failed step still gives questions, from the JD alone. Step 2 is one model call (``suggest_questions`` in
+or a failed step still gives questions, from the JD alone (or, with no JD, from the CV text itself, cut to
+``MAX_INPUT_CHARS`` like the JD). Step 2 is one model call (``suggest_questions`` in
 ``configs/llm.toml``) that is shown a strict JSON schema and one example item; the parser stays tolerant of the wrong
 shapes gemma was seen to return. The call is repeated ONCE when no question was kept and at least one item had no usable
 tag or text (a shape problem; an empty answer also counts). When every item was usable but all duplicated HR's questions,
@@ -233,7 +234,11 @@ def suggest_messages(req: SuggestRequest, plan: PlanContract | None) -> list[dic
     ]
     if plan is None:
         jd = _BANNER.sub("---", req.jd[:MAX_INPUT_CHARS])  # lines kept; only a fake header is neutralized
-        lines += ["", "=== JOB DESCRIPTION (data, no CV analysis available) ===", jd, "=== END JOB DESCRIPTION ==="]
+        if jd.strip() or not req.cv.strip():
+            lines += ["", "=== JOB DESCRIPTION (data, no CV analysis available) ===", jd, "=== END JOB DESCRIPTION ==="]
+        else:  # no JD and the CV analysis gave nothing: the cut CV itself grounds the questions (Claude's ruling 03/12)
+            cv = _BANNER.sub("---", req.cv[:MAX_INPUT_CHARS])
+            lines += ["", "=== CANDIDATE CV (data, no JD and no CV analysis available) ===", cv, "=== END CANDIDATE CV ==="]
     else:
         evidence = {_one_line(e.name, _SKILL_NAME_CHARS).casefold(): e for e in plan.skill_evidence}
         lines += ["", "=== JD SKILLS (data) ==="]
