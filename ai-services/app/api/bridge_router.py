@@ -170,7 +170,8 @@ async def suggest_questions_route(body: SuggestQuestionsIn) -> SuggestQuestionsO
     Body: `{session_id, position, jd, cv, language ("vi"|"en"), level?, existing: [text]}`; `existing` questions are not
     repeated. Fewer than five questions can come back (checks drop duplicates and empty ones).
 
-    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, or after `SUGGEST_TIMEOUT_S`. Limits (422 above): `session_id` 100 chars, `position` 200, `jd`/`cv` 100000 chars each, `language` and `level` 20 chars,
+    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, after `SUGGEST_TIMEOUT_S`, and always
+    under `LLM_PROVIDER=mock` (no paid call from a mock stack, like `/evaluate`). Limits (422 above): `session_id` 100 chars, `position` 200, `jd`/`cv` 100000 chars each, `language` and `level` 20 chars,
     `existing` 40 items of 1000 chars.
     Logs carry ids, counts and the error type only, never CV, JD or question text."""
     deadline = time.monotonic() + SUGGEST_DEADLINE_S
