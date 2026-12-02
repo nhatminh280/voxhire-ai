@@ -107,6 +107,12 @@ test('requestSuggestion: merges into the editor as it is when the reply lands, n
   assert.equal(out.openIndex, 3)
 })
 
+test('requestSuggestion: hands back the onChange of the snapshot it merged into', async () => {
+  const onChange = () => {}
+  const out = await flow({ now: editor(OLD, { onChange }) }, () => ({ questions: NEW }))
+  assert.equal(out.onChange, onChange)
+})
+
 test('requestSuggestion: reads the editor after the wait, not before the request', async () => {
   let reads = 0
   const box = { now: editor(OLD) }

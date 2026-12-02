@@ -36,7 +36,8 @@ export function applySuggestion(latestStructure, suggested, idFactory) {
 // time. Returns {kind: 'stale' | 'empty' | 'locked' | 'added', structure?, openIndex?}; request errors propagate.
 //   stale:  the panel was closed or another phase opened meanwhile (nothing to do)
 //   locked: the questions were locked meanwhile (tell HR nothing was added)
-//   added:  `structure` is the editor's latest structure plus the new questions; open the one at `openIndex`
+//   added:  `structure` is the editor's latest structure plus the new questions (hand it to `onChange`, the one of that same
+//           snapshot); open the question at `openIndex`
 export async function requestSuggestion({ sid, existing, post, getNow, isAlive, idFactory }) {
   const reply = await post(sid, existing)
   const now = getNow()
@@ -45,7 +46,7 @@ export async function requestSuggestion({ sid, existing, post, getNow, isAlive, 
   if (!suggested.length) return { kind: 'empty' } // the backend answers 503 instead, so this is only a guard
   if (now.disabled) return { kind: 'locked' }
   const { structure, openIndex } = applySuggestion(now.structure, suggested, idFactory)
-  return { kind: 'added', structure, openIndex }
+  return { kind: 'added', structure, openIndex, onChange: now.onChange }
 }
 
 // A new tag drops the hidden `competency` (the AI sets one the editor never shows), so the grader falls back to the

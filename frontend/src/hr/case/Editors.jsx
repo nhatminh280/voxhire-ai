@@ -135,7 +135,7 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
         isAlive: () => alive.current,
       })
       if (out.kind === 'locked') toast('The questions are locked now, so the AI suggestions were not added')
-      else if (out.kind === 'added') { latest.current.onChange(out.structure); setOpen(out.openIndex) }
+      else if (out.kind === 'added') { out.onChange(out.structure); setOpen(out.openIndex) }
     } catch (e) {
       if (alive.current) toast(e?.status === 409 || e?.status === 422 ? errText(e) : 'AI could not suggest questions — please write them by hand.', true)
     } finally { if (alive.current) setSuggesting(false) }
