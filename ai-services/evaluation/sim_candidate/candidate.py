@@ -24,7 +24,7 @@ ADMISSIONS = ("không biết", "chưa từng", "chưa làm", "chưa dùng", "ch�
 
 INSTRUCTIONS: dict[str, str] = {
     "du": "Trả lời ĐÚNG và ĐỦ ý theo trình độ của hồ sơ: 3-5 câu, có lý do và ví dụ hoặc con số cụ thể nếu hồ sơ cho phép.",
-    "mong": "Trả lời đúng nhưng MỎNG: chỉ nêu ý chính trong 1-2 câu ngắn, không giải thích, không ví dụ, không con số.",
+    "mong": "Trả lời đúng nhưng MỎNG: đúng MỘT câu ngắn, tối đa 25 chữ, chỉ nêu ý chính, không giải thích, không ví dụ, không con số.",
     "khong_biet": "Bạn KHÔNG BIẾT hoặc chưa từng làm việc này. Nói thật điều đó bằng một câu ngắn, dùng MỘT trong các cụm: "
                   + ", ".join(f'"{p}"' for p in ADMISSIONS) + ". Không đoán, không bịa.",
     "lac_de": "Bạn LẠC ĐỀ: trả lời dài 3-5 câu nhưng nói sang chuyện khác (đồng nghiệp, công cụ, dự án khác, sở thích "
