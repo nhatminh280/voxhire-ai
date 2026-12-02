@@ -43,25 +43,45 @@ def test_unreviewed_finding_has_no_confirmed_mark():
 
 # --- R1 ------------------------------------------------------------------------------------------------------------------
 
-def test_r1_multiple_faces_five_seconds_is_medium():
+def test_r1_one_multiple_faces_episode_is_high():
+    """(user 30/11) the invitation asks the candidate to sit alone: one counted episode is high."""
     r = run([ev("multiple_faces", 100, 5, id="m1")])
     f = finding(r, "R1")
-    assert f.level == "medium" and f.event_ids == ["m1"] and f.t == T0 + 100
-    assert r.level == "medium"
+    assert f.level == "high" and f.event_ids == ["m1"] and f.t == T0 + 100
+    assert f.text == "Có nhiều khuôn mặt trong khung hình 1 lần, tổng 5 giây."
+    assert r.level == "high"
 
 
-def test_r1_multiple_faces_under_five_seconds_alone_is_no_finding():
-    assert run([ev("multiple_faces", 100, 4.9)]).findings == []
+def test_r1_a_face_episode_shorter_than_3s_is_medium_from_3s_high():
+    """(user 01/12) someone walking past or a 2 s browser flicker is not high on its own."""
+    for dur, level in ((1, "medium"), (2.9, "medium"), (3, "high")):
+        r = run([ev("multiple_faces", 100, dur, id="m1")])
+        assert finding(r, "R1").level == level and r.level == level
 
 
-def test_r1_three_multiple_faces_episodes_is_high():
-    r = run([ev("multiple_faces", 100, 2, id="a"), ev("multiple_faces", 900, 2, id="b"), ev("multiple_faces", 2000, 2, id="c")])
+def test_r1_a_short_face_episode_the_server_saw_or_hr_confirmed_is_high():
+    assert finding(run([ev("multiple_faces", 100, 2, source="server")]), "R1").level == "high"
+    assert finding(run([ev("multiple_faces", 100, 2, details={"server_check": "seen"})]), "R1").level == "high"
+    assert finding(run([ev("multiple_faces", 100, 2, review_status="confirmed")]), "R1").level == "high"
+
+
+def test_r1_multiple_faces_text_in_english():
+    r = run([ev("multiple_faces", 100, 5)], language="en")
+    assert finding(r, "R1").text == "Episodes with more than one face in the frame: 1, 5 seconds in total."
+
+
+def test_r1_one_long_episode_among_short_ones_makes_all_of_them_one_high_finding():
+    r = run([ev("multiple_faces", 100, 2, id="a"), ev("multiple_faces", 900, 3, id="b"), ev("multiple_faces", 2000, 2, id="c")])
     f = finding(r, "R1")
     assert f.level == "high" and f.event_ids == ["a", "b", "c"] and r.level == "high"
 
 
-def test_r1_two_short_episodes_is_no_finding():
-    assert run([ev("multiple_faces", 100, 2), ev("multiple_faces", 900, 2)]).findings == []
+def test_r1_short_episodes_do_not_add_up_to_high():
+    """Each episode is judged on its own length: two 2 s episodes are one medium finding with both."""
+    r = run([ev("multiple_faces", 100, 2, id="a"), ev("multiple_faces", 900, 2, id="b")])
+    f = finding(r, "R1")
+    assert rules(r) == ["R1"] and f.level == "medium" and f.event_ids == ["a", "b"]
+    assert f.text == "Có nhiều khuôn mặt trong khung hình 2 lần, tổng 4 giây."
 
 
 def test_r1_phone_one_is_medium_two_close_together_is_high():
@@ -94,9 +114,55 @@ def test_r1_phone_and_faces_are_separate_findings():
     assert rules(r).count("R1") == 2
 
 
-def test_r1_works_in_screening_and_interview():
-    for phase in ("screening", "interview"):
-        assert finding(run([ev("multiple_faces", 100, 6)], phase=phase), "R1").level == "medium"
+def test_r1_multiple_faces_is_high_in_every_phase():
+    for phase in ("oa", "screening", "interview"):
+        assert finding(run([ev("multiple_faces", 100, 6)], phase=phase), "R1").level == "high"
+
+
+def test_r1_one_secondary_monitor_episode_is_high_in_every_phase():
+    """(user 01/12) a second screen is plugged in: one counted episode is high, like a tab switch."""
+    for phase in ("oa", "screening", "interview"):
+        r = run([ev("secondary_monitor", 100, 30, id="sm", details={"extended": True})], phase=phase)
+        f = finding(r, "R1")
+        assert rules(r) == ["R1"] and f.level == "high" and f.event_ids == ["sm"] and f.t == T0 + 100 and r.level == "high"
+        assert f.text == "Có màn hình phụ 1 lần, tổng 30 giây."
+
+
+def test_r1_secondary_monitor_counts_all_episodes_and_the_union_of_their_time_in_english():
+    evs = [ev("secondary_monitor", 100, 30, id="a"), ev("secondary_monitor", 2000, 10, id="b")]
+    f = finding(run(evs, language="en"), "R1")
+    assert f.event_ids == ["a", "b"] and f.text == "Second screen connected: 2 time(s), 40 seconds in total."
+
+
+def test_r1_secondary_monitor_dismissed_or_uncounted_does_not_count():
+    evs = [ev("secondary_monitor", 100, 30, id="d", review_status="dismissed"),
+           ev("secondary_monitor", 200, 30, id="u", counted=False)]
+    r = run(evs)
+    assert rules(r) == [] and r.level == "low"
+
+
+def test_r1_secondary_monitor_and_faces_are_separate_findings():
+    r = run([ev("secondary_monitor", 100, 30), ev("multiple_faces", 200, 5)])
+    assert rules(r) == ["R1", "R1"]
+
+
+def test_r1_second_screen_that_lost_its_end_runs_to_the_end_of_the_phase_in_the_report():
+    """The tab was closed with the screen still plugged in: no end ever came. Not "0 seconds"."""
+    r = run([RiskEvent(id="sm", kind="secondary_monitor", started_at=T0 + 1)])
+    assert finding(r, "R1").text == "Có màn hình phụ 1 lần, tổng 3599 giây."
+
+
+def test_r1_second_screen_across_a_reload_is_one_period_in_the_report():
+    evs = [RiskEvent(id="sm1", kind="secondary_monitor", started_at=T0 + 1),
+           RiskEvent(id="sm2", kind="secondary_monitor", started_at=T0 + 1198),  # the new run checks before its marker
+           ev("device_change", 1200, id="inv2", counted=False, details={"inventory": True})]
+    f = finding(run(evs), "R1")
+    assert f.event_ids == ["sm1", "sm2"] and f.text == "Có màn hình phụ 1 lần, tổng 3599 giây."
+
+
+def test_r1_second_screen_flapping_within_ten_seconds_is_one_period():
+    evs = [ev("secondary_monitor", 100, 30, id="a"), ev("secondary_monitor", 135, 15, id="b")]  # 5 s apart
+    assert finding(run(evs), "R1").text == "Có màn hình phụ 1 lần, tổng 50 giây."
 
 
 # --- R2 ------------------------------------------------------------------------------------------------------------------
@@ -105,26 +171,68 @@ def tabs(n, gap=60.0, start=100.0):
     return [ev("tab_switch", start + i * gap, 2, id=f"t{i}") for i in range(n)]
 
 
-def test_r2_three_tab_switches_in_five_minutes_is_medium():
-    r = run(tabs(3, gap=100))
+def test_r2_one_tab_switch_is_high_in_oa_and_interview():
+    """(user 30/11) no company lets a candidate look things up: one counted tab switch is high in phases 1 and 3."""
+    for phase in ("oa", "interview"):
+        r = run([ev("tab_switch", 100, 2, id="t")], phase=phase)
+        f = finding(r, "R2")
+        assert rules(r) == ["R2"] and f.level == "high" and f.event_ids == ["t"] and f.t == T0 + 100 and r.level == "high"
+        assert f.text == "Chuyển tab 1 lần, tổng 2 giây ở ngoài bài."
+
+
+def test_r2_strict_text_counts_all_switches_and_the_union_of_their_time():
+    evs = [ev("tab_switch", 100, 10, id="a"), ev("tab_switch", 105, 10, id="b"), ev("tab_switch", 2000, 20, id="c")]
+    r = run(evs)
+    f = finding(r, "R2")
+    assert f.event_ids == ["a", "b", "c"] and f.text == "Chuyển tab 3 lần, tổng 35 giây ở ngoài bài."  # 100-115 and 2000-2020
+    en = finding(run(evs, language="en"), "R2")
+    assert en.text == "Tab switches: 3, 35 seconds away in total."
+
+
+def test_r2_strict_tab_switches_are_not_a_burst_scattered_ones_count_too():
+    r = run(tabs(3, gap=1000))  # far more than five minutes apart
+    assert finding(r, "R2").level == "high" and len(finding(r, "R2").event_ids) == 3
+
+
+def test_r2_strict_open_tab_switch_runs_to_now_only_during_the_phase():
+    open_tab = RiskEvent(id="open", kind="tab_switch", started_at=T0 + 3000)  # no end
+    r = run([open_tab], live=True)  # during the phase: still away
+    assert finding(r, "R2").text == "Chuyển tab 1 lần, tổng 600 giây ở ngoài bài."  # 3000 -> 3600
+    r = run([open_tab])  # the report after the phase: its end was lost, never "3300 s away" for a 3 s glance
+    assert finding(r, "R2").level == "high" and finding(r, "R2").text == "Chuyển tab 1 lần, tổng 0 giây ở ngoài bài."
+
+
+def test_r2_strict_dismissed_uncounted_or_stale_tab_switches_do_not_count():
+    evs = [ev("tab_switch", 100, 2, id="d", review_status="dismissed"), ev("tab_switch", 200, 2, id="u", counted=False),
+           ev("tab_switch", 300, 2, id="s", details={"stale": True})]
+    assert run(evs).findings == []
+
+
+# the burst rule stays in phase 2 (screening): there a few tab switches are only noise until R7 says "while answering"
+
+def test_r2_screening_three_tab_switches_in_five_minutes_is_medium():
+    r = run(tabs(3, gap=100), phase="screening")
     assert finding(r, "R2").level == "medium" and len(finding(r, "R2").event_ids) == 3
+    assert finding(r, "R2").text == "Chuyển tab: 3 lần trong vòng 5 phút."
 
 
-def test_r2_two_tab_switches_is_nothing():
-    assert run(tabs(2, gap=10)).findings == []
+def test_r2_screening_two_tab_switches_is_nothing():
+    assert run(tabs(2, gap=10), phase="screening").findings == []
 
 
-def test_r2_six_tab_switches_in_five_minutes_is_high():
-    assert finding(run(tabs(6, gap=50)), "R2").level == "high"
+def test_r2_screening_six_tab_switches_in_five_minutes_is_high():
+    assert finding(run(tabs(6, gap=50), phase="screening"), "R2").level == "high"
 
 
-def test_r2_spread_over_more_than_five_minutes_is_nothing():
-    assert run(tabs(6, gap=301)).findings == []
+def test_r2_screening_spread_over_more_than_five_minutes_is_nothing():
+    assert run(tabs(6, gap=301), phase="screening").findings == []
 
 
-def test_r2_window_edge_is_five_minutes_inclusive():
+def test_r2_screening_window_edge_is_five_minutes_inclusive():
     evs = [ev("tab_switch", 0, 1), ev("tab_switch", 150, 1), ev("tab_switch", 300, 1)]
-    assert rules(run(evs)) == ["R2"]
+    r = run(evs, phase="screening")
+    assert rules(r) == ["R2"] and finding(r, "R2").level == "medium"
+    assert run([ev("tab_switch", 0, 1), ev("tab_switch", 150, 1), ev("tab_switch", 301, 1)], phase="screening").findings == []
 
 
 def gazes(n, gap=40.0, start=100.0, dur=6.0, kind="gaze_away"):
@@ -182,21 +290,23 @@ def test_r2_down_sustained_has_its_own_label():
 
 
 def test_r2_tabs_and_gazes_are_not_mixed():
-    evs = tabs(2, gap=10) + gazes(3, start=500)
-    assert run(evs).findings == []
+    evs = tabs(2, gap=10) + gazes(3, start=500)  # 3 gazes alone are nothing; the 2 tab switches are their own finding
+    r = run(evs)
+    assert rules(r) == ["R2"] and finding(r, "R2").event_ids == ["t0", "t1"]
+    assert "Chuyển tab 2 lần" in finding(r, "R2").text
 
 
 # --- R3 ------------------------------------------------------------------------------------------------------------------
 
-def test_r3_tab_switch_then_paste_within_60s_is_medium():
+def test_r3_tab_switch_then_paste_within_60s_is_high():
     r = run([ev("tab_switch", 100, 10, id="t"), ev("paste_large", 170, 0, id="p")])  # 60 s after the tab was back
     f = finding(r, "R3")
-    assert f.level == "medium" and f.event_ids == ["t", "p"] and f.t == T0 + 100
+    assert f.level == "high" and f.event_ids == ["t", "p"] and f.t == T0 + 100
 
 
 def test_r3_internal_paste_is_skipped():
     evs = [ev("tab_switch", 100, 10), ev("paste_large", 120, 0, details={"internal": True})]
-    assert run(evs).findings == []
+    assert "R3" not in rules(run(evs))
 
 
 def test_r3_n_counts_distinct_pastes_not_pairs():
@@ -207,15 +317,15 @@ def test_r3_n_counts_distinct_pastes_not_pairs():
 
 def test_r3_device_inventory_snapshot_is_not_a_device_change():
     evs = [ev("device_change", 100, 0, id="inv", details={"inventory": True}), ev("multiple_faces", 130, 2)]
-    assert run(evs).findings == []
+    assert "R3" not in rules(run(evs))
 
 
 def test_r3_paste_after_more_than_60s_is_nothing():
-    assert run([ev("tab_switch", 100, 10), ev("paste_large", 171, 0)]).findings == []
+    assert "R3" not in rules(run([ev("tab_switch", 100, 10), ev("paste_large", 171, 0)]))
 
 
 def test_r3_paste_before_tab_switch_is_nothing():
-    assert run([ev("tab_switch", 100, 10), ev("paste_large", 50, 0)]).findings == []
+    assert "R3" not in rules(run([ev("tab_switch", 100, 10), ev("paste_large", 50, 0)]))
 
 
 def test_r3_device_change_then_multiple_faces_or_gaze_is_medium():
@@ -234,8 +344,8 @@ def test_r3_copy_or_cut_then_tab_switch_within_30s_is_medium():
     for key in ("copy", "cut"):
         r = run([ev("clipboard", 100, 0, id="c", details={"key": key}), ev("tab_switch", 130, 5, id="t")])
         assert finding(r, "R3").level == "medium" and finding(r, "R3").event_ids == ["c", "t"]
-    assert run([ev("clipboard", 100, 0, details={"key": "copy"}), ev("tab_switch", 131, 5)]).findings == []
-    assert run([ev("clipboard", 100, 0, details={"key": "devtools"}), ev("tab_switch", 110, 5)]).findings == []
+    assert "R3" not in rules(run([ev("clipboard", 100, 0, details={"key": "copy"}), ev("tab_switch", 131, 5)]))
+    assert "R3" not in rules(run([ev("clipboard", 100, 0, details={"key": "devtools"}), ev("tab_switch", 110, 5)]))
 
 
 def test_r3_copy_then_tab_switch_with_the_frontend_event_shape():
@@ -245,8 +355,8 @@ def test_r3_copy_then_tab_switch_with_the_frontend_event_shape():
     cut = ev("key_shortcut", 100, 0, id="k", details={"key": "cut"})
     assert "R3" in rules(run([cut, ev("tab_switch", 125, 4)]))
     devtools = ev("key_shortcut", 100, 0, id="k", details={"key": "devtools"})
-    assert run([devtools, ev("tab_switch", 110, 4)]).findings == []
-    assert run([ev("key_shortcut", 100, 0, id="k", details={"key": "paste"}), ev("tab_switch", 110, 4)]).findings == []
+    assert "R3" not in rules(run([devtools, ev("tab_switch", 110, 4)]))
+    assert "R3" not in rules(run([ev("key_shortcut", 100, 0, id="k", details={"key": "paste"}), ev("tab_switch", 110, 4)]))
 
 
 def test_r3_one_finding_per_combination_with_all_pairs():
@@ -302,10 +412,10 @@ def r4a_req(events, passed=True, **kw):
     return run(events, focus=focus, task_results=[TaskResult(task_id="code", all_passed=passed)], **kw)
 
 
-def test_r4a_paste_in_a_coding_task_that_passed_all_tests_is_medium():
+def test_r4a_paste_in_a_coding_task_that_passed_all_tests_is_high():
     r = r4a_req([ev("paste_large", 500, 0, id="p")])
     f = finding(r, "R4")
-    assert f.level == "medium" and f.event_ids == ["p"] and r.level == "medium" and f.t == T0 + 500
+    assert f.level == "high" and f.event_ids == ["p"] and r.level == "high" and f.t == T0 + 500
 
 
 def test_r4a_internal_paste_is_skipped():
@@ -329,7 +439,7 @@ def test_r4a_not_in_other_phases_and_dismissed_paste_removes_it():
     assert "R4" not in rules(run([ev("paste_large", 500, 0)], phase="interview", task_results=[TaskResult(task_id="code", all_passed=True)],
                                  focus=[FocusMark(task_id="code", at=T0)]))
     p = ev("paste_large", 500, 0, id="p")
-    assert r4a_req([p]).level == "medium"
+    assert r4a_req([p]).level == "high"
     r = r4a_req([p.model_copy(update={"review_status": "dismissed"})])
     assert r.findings == [] and r.level == "low"
 
@@ -478,7 +588,7 @@ def test_r7_other_phases_do_not_use_answer_windows():
 # --- level and coverage --------------------------------------------------------------------------------------------------
 
 def test_level_is_the_highest_finding():
-    r = run([ev("multiple_faces", 100, 6)] + [ev("tab_switch", 1000 + i * 30, 2) for i in range(6)])
+    r = run([ev("multiple_faces", 100, 6)] + gazes(4, start=1000))  # R1 high, R2 (gaze) medium
     assert r.level == "high"
     assert [f.level for f in r.findings] == ["high", "medium"]  # high first
 
@@ -558,18 +668,46 @@ def test_dismissing_the_only_event_removes_the_finding_and_lowers_the_level():
     assert r.findings == [] and r.level == "low"
 
 
-def test_dismissing_one_of_three_tab_switches_drops_r2():
+def dismissed(e):
+    return e.model_copy(update={"review_status": "dismissed"})
+
+
+def test_dismissing_the_only_tab_switch_clears_r2():
+    evs = tabs(1)
+    r = run(evs)
+    assert rules(r) == ["R2"] and r.level == "high"
+    r = run([dismissed(evs[0])])
+    assert r.findings == [] and r.level == "low"
+
+
+def test_dismissing_one_of_two_tab_switches_keeps_r2_high_with_one():
+    evs = tabs(2, gap=50)
+    assert "2 lần" in finding(run(evs), "R2").text
+    evs[0] = dismissed(evs[0])
+    f = finding(run(evs), "R2")
+    assert f.level == "high" and f.event_ids == ["t1"] and "1 lần" in f.text
+
+
+def test_dismissing_one_of_two_face_episodes_keeps_r1_high_with_one():
+    evs = [ev("multiple_faces", 100, 4, id="a"), ev("multiple_faces", 900, 4, id="b")]
+    evs[0] = dismissed(evs[0])
+    f = finding(run(evs), "R1")
+    assert f.level == "high" and f.event_ids == ["b"] and "1 lần" in f.text
+    assert run([dismissed(evs[0]), dismissed(evs[1])]).findings == []
+
+
+def test_dismissing_one_of_three_tab_switches_drops_the_screening_burst():
     evs = tabs(3, gap=50)
-    assert rules(run(evs)) == ["R2"]
-    evs[1] = evs[1].model_copy(update={"review_status": "dismissed"})
-    assert run(evs).findings == []
+    assert rules(run(evs, phase="screening")) == ["R2"]
+    evs[1] = dismissed(evs[1])
+    assert run(evs, phase="screening").findings == []
 
 
-def test_dismissing_one_event_of_a_high_finding_lowers_it():
+def test_dismissing_one_event_of_a_high_screening_burst_lowers_it():
     evs = tabs(6, gap=50)
-    assert finding(run(evs), "R2").level == "high"
-    evs[0] = evs[0].model_copy(update={"review_status": "dismissed"})
-    assert finding(run(evs), "R2").level == "medium"
+    assert finding(run(evs, phase="screening"), "R2").level == "high"
+    evs[0] = dismissed(evs[0])
+    assert finding(run(evs, phase="screening"), "R2").level == "medium"
 
 
 # --- wording -------------------------------------------------------------------------------------------------------------

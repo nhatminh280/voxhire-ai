@@ -7,7 +7,7 @@ from evaluation.proctor_video.tests.test_cv_tune import video
 def test_components_keep_the_defaults_and_the_one_candidate():
     comps = mf.components()
     assert [len(c.options) for c in comps] == [1, 1, 2, 1]
-    assert comps[2].options[1].label == mf.CANDIDATE and comps[2].options[0].default
+    assert comps[2].options[1].label == mf.CANDIDATE and comps[2].options[0].label == mf.BASELINE
 
 
 def test_compare_reports_both_configurations_per_group_and_the_changed_knob():

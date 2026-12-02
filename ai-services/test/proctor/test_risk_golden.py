@@ -5,15 +5,16 @@ from test.proctor.risk_helpers import HOUR, T0, ev, rules, run
 NO_SERVER = ["server_video"]
 
 
-def long_honest_oa(**kw):
+def long_honest_oa(extra=(), **kw):
     """3-hour OA as the backend stores it: the browser has no up/down, so every glance at the keyboard is a counted
-    ``gaze_away`` (head_turned); a valid second monitor, two tab switches, an uncounted ``face_absent``."""
+    ``gaze_away`` (head_turned); an uncounted ``face_absent``. No tab switch, no other face and no second screen: under
+    the owner's rules (user 30/11, 01/12) one of any is already "high", so an honest candidate has none. ``extra`` adds
+    events."""
     n = 3 * HOUR
     events = [ev("gaze_away", 120 + i * 270, 6, id=f"gd{i}", details={"reason": "head_turned"}) for i in range(38)]
     events += [ev("gaze_away", 900 + i * 1500, 7, id=f"ga{i}", details={"reason": "head_turned"}) for i in range(7)]
-    events += [ev("tab_switch", 2000, 4, id="ts1"), ev("tab_switch", 7000, 3, id="ts2")]
-    events += [ev("secondary_monitor", 5, 0, id="sm", counted=False), ev("face_absent", 3000, 6, id="fa", counted=False)]
-    events += [ev("device_change", 40, 0, id="dc")]
+    events += [ev("face_absent", 3000, 6, id="fa", counted=False)]
+    events += [ev("device_change", 40, 0, id="dc")] + list(extra)
     kw.setdefault("not_checked", ["usb", "window_management"])
     return run(events, started_at=T0, ended_at=T0 + n, recording_parts=[{"started_at": T0, "ended_at": T0 + n}], **kw)
 
@@ -84,6 +85,19 @@ def test_honest_long_oa_with_browser_detectors_only_is_low():
     assert r.level == "low"
 
 
+def test_otherwise_honest_long_oa_with_two_tab_switches_is_high():
+    """(user 30/11) no company lets a candidate look things up: leaving the exam tab at all is high, however long the OA."""
+    r = long_honest_oa(extra=[ev("tab_switch", 2000, 4, id="ts1"), ev("tab_switch", 7000, 3, id="ts2")])
+    assert r.level == "high" and rules(r) == ["R2"]
+    assert r.findings[0].text == "Chuyển tab 2 lần, tổng 7 giây ở ngoài bài."
+    assert r.findings[0].event_ids == ["ts1", "ts2"]
+
+
+def test_otherwise_honest_long_oa_with_one_other_face_episode_is_high():
+    r = long_honest_oa(extra=[ev("multiple_faces", 5000, 3, id="mf")])
+    assert r.level == "high" and rules(r) == ["R1"]
+
+
 def test_honest_p2_looking_away_to_think_is_not_medium():
     windows = [AnswerWindow(question_id=f"q{i}", asked_at=T0 + 600 * i + 10, start=T0 + 600 * i + 20, end=T0 + 600 * i + 120)
                for i in range(5)]
@@ -107,19 +121,34 @@ def test_p2_tab_switch_during_two_answers_is_high():
     assert r.level == "high" and rules(r) == ["R7"]
 
 
-def test_tab_switch_then_pasted_code_is_medium_until_internal_pastes_are_tagged():
-    r = run([ev("tab_switch", 1200, 20, id="t"), ev("paste_large", 1235, 0, id="p", severity="high")])
-    assert r.level == "medium" and "R3" in rules(r)
+def test_tab_switch_then_pasted_code_is_high_now_that_internal_pastes_are_tagged():
+    """The R3 combination is high by itself (user 01/12): in phase 2, where one tab switch is not high, it alone makes
+    the phase high. A paste the FE tagged as the editor's own copy is not counted."""
+    events = [ev("tab_switch", 1200, 20, id="t"), ev("paste_large", 1235, 0, id="p", severity="high")]
+    r = run(events, phase="screening")
+    assert r.level == "high" and rules(r) == ["R3"]
+    r = run(events)  # in the OA the tab switch itself is high (R2) too
+    assert r.level == "high" and rules(r) == ["R2", "R3"]
+    internal = [events[0], ev("paste_large", 1235, 0, id="p", details={"internal": True})]
+    assert run(internal, phase="screening").findings == []
 
 
 def test_dense_tab_switches_are_high():
     r = run([ev("tab_switch", 1000 + i * 25, 3) for i in range(7)])
     assert r.level == "high" and rules(r) == ["R2"]
+    r = run([ev("tab_switch", 1000 + i * 25, 3) for i in range(7)], phase="screening")  # the burst rule of phase 2
+    assert r.level == "high" and rules(r) == ["R2"] and "7 lần trong vòng 5 phút" in r.findings[0].text
 
 
 def test_three_episodes_of_other_faces_are_high():
     r = run([ev("multiple_faces", 300 + i * 900, 3, source="server") for i in range(3)], phase="interview")
     assert r.level == "high"
+
+
+def test_one_episode_of_other_faces_is_high():
+    """(user 30/11) the invitation asks the candidate to sit alone."""
+    r = run([ev("multiple_faces", 300, 3, source="server")], phase="interview")
+    assert r.level == "high" and rules(r) == ["R1"]
 
 
 def test_a_phone_seen_is_medium():
@@ -151,14 +180,14 @@ def test_server_still_checking_is_provisional_and_flagged():
 
 def test_hr_dismissing_the_only_evidence_clears_the_finding():
     e = ev("multiple_faces", 100, 8, id="m")
-    assert run([e]).level == "medium"
+    assert run([e]).level == "high"
     assert run([e.model_copy(update={"review_status": "dismissed"})]).level == "low"
 
 
 def test_hr_confirmed_evidence_is_marked_but_does_not_change_the_level():
     e = ev("multiple_faces", 100, 8, id="m")
     c = run([e.model_copy(update={"review_status": "confirmed"})])
-    assert c.level == run([e]).level == "medium"
+    assert c.level == run([e]).level == "high"
     assert "HR đã xác nhận" in c.findings[0].text
 
 
