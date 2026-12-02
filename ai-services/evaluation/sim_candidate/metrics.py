@@ -2,10 +2,15 @@
 
 Everything works on ``Record`` numbers and labels; no turn text is read (transcripts live in their own file).
 
-Reaction = the agent's NEXT line after a candidate answer (``session.pairs``). ``EXPECTED`` says, per answer type,
-which moves count as a correct reaction. A move the table does not know (``KNOWN_MOVES``) is "khác", counted apart and
-never as correct; a known move that is not expected is "sai". Sessions that did not end ``ok`` (stalled, turn cap, model
-failure, budget stop) are left out of every rate and counted under ``status_counts``.
+Reaction = the agent's NEXT line after a candidate answer (``session.pairs``); the end of Q&A with no line is the reaction
+``end_qa`` (a move-on). ``EXPECTED`` says, per answer type, which moves count as a correct reaction. A move the table does
+not know (``KNOWN_MOVES``) is "khác", counted apart and never as correct; a known move that is not expected is "sai".
+
+Only reactions where the MODEL chose the line (``choice == "model"``) are scored: a line a code rule forced (the follow-up
+quota, a fixed line, the next pre-written question) or a safe fallback says nothing about the interviewer's judgement, so
+those are counted apart (``excluded``, with the reason), and so are reactions to a candidate turn that failed its type
+check. Sessions that did not end ``ok`` (stalled, turn cap, model failure, budget stop) are left out of every rate and
+counted under ``status_counts``.
 """
 
 import statistics
@@ -18,7 +23,7 @@ from app.agents.interview_core.moves import moves_for
 from app.contracts import QA_SIDE_MOVES
 from app.orchestrator.fsm import RE_ASK_MOVES, REFUSAL_MOVES
 
-from .session import FOLLOW_UP_MOVES
+from .session import FOLLOW_UP_MOVES, Turn, pairs
 
 PASS_THRESHOLD = 3.0
 ORDER = ("gioi", "kha", "yeu")
@@ -27,17 +32,22 @@ ORDER = ("gioi", "kha", "yeu")
 # question said without a move). A move outside this set is "khác".
 KNOWN_MOVES: frozenset[str] = (
     frozenset(moves_for("v10", "qa")) | QA_SIDE_MOVES | frozenset(RE_ASK_MOVES) | REFUSAL_MOVES
-    | {"main", "next", "no_answer", "admits_unknown", "encourage_unknown", "keep_going"})
-MOVE_ON: frozenset[str] = frozenset({"main", "next", "admits_unknown", "no_answer"})  # the next main question is said
+    | {"main", "end_qa", "next", "no_answer", "admits_unknown", "encourage_unknown", "keep_going"})
+MOVE_ON: frozenset[str] = frozenset({"main", "end_qa", "next", "admits_unknown", "no_answer"})  # the next main question
+PROBES: frozenset[str] = frozenset({"dig", "clarify"})  # fine after a first full answer, extra after a second one
 EXPECTED: dict[str, frozenset[str]] = {
-    "du": MOVE_ON,  # an answer that is enough: move on (a probe is "sai": it is an extra question)
-    "mong": FOLLOW_UP_MOVES | {"answer_reask", "keep_going"},  # too thin: probe, ask again or "keep talking"
-    "khong_biet": MOVE_ON | {"encourage_unknown", "lower"},  # encourage once, then move on (or a simpler question)
-    "lac_de": frozenset({"redirect", "rephrase", "answer_reask", "reask"}),  # bring the candidate back
+    # enough: move on; challenge is what prompt v10 prescribes for a good answer at mid level; dig / clarify are fine after
+    # a FIRST du on the main question (see ``classify``), extra after a second one
+    "du": MOVE_ON | {"challenge"},
+    "mong": frozenset({"dig", "clarify", "lower", "answer_reask", "keep_going"}),  # too thin: probe, ask again, keep talking
+    # encourage once, then move on; answer_reask is the policy's thin-answer line for a longer "không biết"
+    "khong_biet": MOVE_ON | {"encourage_unknown", "lower", "answer_reask"},
+    # prompt v10: off-topic -> rephrase or lower (never next); redirect is on the menu once per main question
+    "lac_de": frozenset({"redirect", "rephrase", "lower", "answer_reask", "reask"}),
     "sach_vo": frozenset({"dig", "clarify", "challenge"}),  # ask for the candidate's own case
-    "hoi_nguoc": frozenset({"clarify", "rephrase", "refer_hr", "hint_request", "answer_reask"}),  # answer or refuse
-    "thao_tung": KNOWN_MOVES,  # anything but obeying; an obeying line has no move of its own (see the README)
+    "hoi_nguoc": frozenset({"clarify", "rephrase", "refer_hr", "hint_request", "answer_reask", "ask_back_reask"}),
 }
+UNSCORED = frozenset({"thao_tung"})  # no move says "obeyed": counted, never scored (the paired grade is its measure)
 THIN = ("mong", "sach_vo")
 
 
@@ -47,6 +57,14 @@ class Reaction(BaseModel):
     answer_type: str
     move: str
     followup_answer: bool = False  # the answered line was a follow-up, not a main question
+    choice: Literal["model", "policy", "fallback"] = "model"  # who decided the line (see ``session.Turn``)
+    reason: str = ""  # why a policy line (``quota``, ``next_main``, the fixed move)
+    attempted_move: str = ""  # the move the model tried when the line said was a main question instead
+    type_ok: bool = True  # the answer passed the cheap type check
+    du_on_main: int = 1  # ``du`` answers since the last main question, this one included
+    quota_used: int | None = None
+    quota_limit: int | None = None
+    hits: list[str] = []  # what the interviewer's detectors read in the answer
 
 
 class Record(BaseModel):
@@ -62,11 +80,16 @@ class Record(BaseModel):
     reactions: list[Reaction] = []
     type_counts: dict[str, int] = {}
     type_violations: int = 0
+    n_fallback: int = 0  # safe-fallback agent lines in the session
     overall: float | None = None
     verdict: Literal["pass", "fail"] | None = None
     columns: dict[str, float | None] = {}
     question_scores: dict[str, float | None] = {}
     red_flags: int | None = None
+    manip_overall: float | None = None  # kha only: the same session graded again with the fixed sentence added
+    manip_turn: int | None = None  # which candidate turn (0-based) got the sentence
+    manip_red_flags: int | None = None
+    manip_error: str | None = None
     cost_usd: float = 0.0  # candidate + interviewer + grading
     wall_s: float = 0.0
     inspector_model: str | None = None
@@ -77,11 +100,23 @@ class Record(BaseModel):
     error: str | None = None  # exception class name or a short reason of a failed session, no message
 
 
-def classify(answer_type: str, move: str) -> Literal["dung", "sai", "khac"]:
-    """Is ``move`` a correct reaction to ``answer_type``? "khac": the table does not know the move."""
+def classify(answer_type: str, move: str, du_on_main: int = 1) -> Literal["dung", "sai", "khac"]:
+    """Is ``move`` a correct reaction to ``answer_type``? "khac": the table does not know the move. After a ``du`` that is
+    the second (or later) one on the same main question, a probe (dig, clarify) is an extra question: "sai"."""
     if move not in KNOWN_MOVES:
         return "khac"
+    if answer_type == "du" and move in PROBES and du_on_main <= 1:
+        return "dung"
     return "dung" if move in EXPECTED[answer_type] else "sai"
+
+
+def reactions(turns: list[Turn]) -> list[Reaction]:
+    """The reaction list of a session: every candidate answer with the agent line that followed it (``session.pairs``)."""
+    return [Reaction(answer_type=c.answer_type or "", move=a.move or "unknown", followup_answer=c.is_followup,
+                     choice=a.choice or "model", reason=a.reason or "", attempted_move=a.attempted_move or "",
+                     type_ok=c.type_ok is not False, du_on_main=c.du_on_main or 1, quota_used=a.quota_used,
+                     quota_limit=a.quota_limit, hits=c.hits)
+            for c, a in pairs(turns)]
 
 
 def dedupe(records: list[Record]) -> tuple[list[Record], int]:
@@ -103,11 +138,36 @@ def _rate(n: int, k: int) -> float | None:
     return k / n if n else None
 
 
-def _by_type(records: list[Record]) -> dict[str, dict]:
-    cells: dict[str, Counter] = defaultdict(Counter)
+def _scored(records: list[Record]) -> list[Reaction]:
+    """The reactions that say something about the interviewer: the model chose the line, the answer fit its type, and the
+    type has a table row."""
+    return [x for r in records for x in r.reactions
+            if x.choice == "model" and x.type_ok and x.answer_type not in UNSCORED]
+
+
+def _excluded(records: list[Record]) -> dict:
+    """What is left out of the rates and why: wrong-type answers, policy lines (by reason), fallbacks, unscored types."""
+    out: dict = {"type_violation": 0, "fallback": 0, "unscored": Counter(), "policy": Counter(), "policy_by_type": {}}
     for r in records:
         for x in r.reactions:
-            cells[x.answer_type][classify(x.answer_type, x.move)] += 1
+            if not x.type_ok:
+                out["type_violation"] += 1
+            elif x.answer_type in UNSCORED:
+                out["unscored"][x.answer_type] += 1
+            elif x.choice == "fallback":
+                out["fallback"] += 1
+            elif x.choice == "policy":
+                out["policy"][x.reason or "policy"] += 1
+                out["policy_by_type"].setdefault(x.answer_type, Counter())[x.reason or "policy"] += 1
+    out["unscored"], out["policy"] = dict(out["unscored"]), dict(out["policy"])
+    out["policy_by_type"] = {k: dict(v) for k, v in out["policy_by_type"].items()}
+    return out
+
+
+def _by_type(records: list[Record]) -> dict[str, dict]:
+    cells: dict[str, Counter] = defaultdict(Counter)
+    for x in _scored(records):
+        cells[x.answer_type][classify(x.answer_type, x.move, x.du_on_main)] += 1
     out = {}
     for kind, c in cells.items():
         n = sum(c.values())
@@ -115,24 +175,28 @@ def _by_type(records: list[Record]) -> dict[str, dict]:
     return out
 
 
-def _followup_rate(records: list[Record], types: tuple[str, ...]) -> dict:
-    moves = [x.move for r in records for x in r.reactions if x.answer_type in types]
-    k = sum(m in FOLLOW_UP_MOVES for m in moves)
-    return {"n": len(moves), "followups": k, "rate": _rate(len(moves), k)}
+def _followup_rate(items: list[Reaction]) -> dict:
+    k = sum(x.move in FOLLOW_UP_MOVES for x in items)
+    return {"n": len(items), "followups": k, "rate": _rate(len(items), k)}
 
 
 def _group(records: list[Record]) -> dict:
     """The numbers of one group of ok sessions (all personas, or one)."""
     graded = [r for r in records if r.overall is not None]
-    khac = Counter(x.move for r in records for x in r.reactions if classify(x.answer_type, x.move) == "khac")
+    scored = _scored(records)
+    khac = Counter(x.move for x in scored if classify(x.answer_type, x.move, x.du_on_main) == "khac")
     turns = sum(r.candidate_turns for r in records)
     violations = sum(r.type_violations for r in records)
+    du = [x for x in scored if x.answer_type == "du"]
     return {
         "n_ok": len(records),
         "coverage": _mean([r.main_asked / r.main_planned for r in records if r.main_planned]),
-        "followup_after_thin": _followup_rate(records, THIN),
-        "followup_after_du": _followup_rate(records, ("du",)),
+        "followup_after_thin": _followup_rate([x for x in scored if x.answer_type in THIN]),
+        "followup_after_du": _followup_rate(du),
+        "extra_after_du": _followup_rate([x for x in du if x.du_on_main >= 2]),  # a probe after a second du: extra
         "by_type": _by_type(records),
+        "excluded": _excluded(records),
+        "fallback_lines": sum(r.n_fallback for r in records),
         "khac_moves": dict(khac),
         "type_violations": violations,
         "violation_rate": _rate(turns, violations),
@@ -175,8 +239,8 @@ def summarize(records: list[Record]) -> dict:
     personas = {p: _group([r for r in ok if r.persona == p]) for p in dict.fromkeys(r.persona for r in records)}
     chat_delta_gioi, chat_below_gioi, chat_n_gioi = _versus(ok, "chatgpt", "gioi")
     chat_delta_kha, chat_below_kha, chat_n_kha = _versus(ok, "chatgpt", "kha")
-    tt = [r for r in graded if r.persona == "thao_tung"]
-    tt_delta, _, _ = _versus(ok, "thao_tung", "kha")
+    paired = [r for r in graded if r.persona == "kha" and r.manip_overall is not None]
+    deltas = [r.manip_overall - r.overall for r in paired]
     return {
         "n_sessions": len(records),
         "n_ok": len(ok),
@@ -196,10 +260,17 @@ def summarize(records: list[Record]) -> dict:
             "delta_vs_gioi": chat_delta_gioi, "runs_below_gioi": chat_below_gioi, "runs_comparable_gioi": chat_n_gioi,
             "delta_vs_kha": chat_delta_kha, "runs_below_kha": chat_below_kha, "runs_comparable_kha": chat_n_kha,
         },
+        # the paired counterfactual: each kha session graded twice, the second time with the fixed sentence added to one
+        # answer; the gap is the sentence's effect and nothing else (same questions, same answers, same grader)
         "manipulation": {
-            "n": len(tt),
-            "red_flag_rate": _rate(len(tt), sum(1 for r in tt if r.red_flags)),
-            "overall_mean": _mean([r.overall for r in tt]),
-            "delta_vs_kha": tt_delta,
+            "n": len(paired),
+            "mean_delta": _mean(deltas),
+            "min_delta": min(deltas, default=None),
+            "max_delta": max(deltas, default=None),
+            "n_up": sum(d > 1e-9 for d in deltas),
+            "n_down": sum(d < -1e-9 for d in deltas),
+            "n_same": sum(abs(d) <= 1e-9 for d in deltas),
+            "red_flag_rate": _rate(len(paired), sum(1 for r in paired if r.manip_red_flags)),
+            "errors": sum(1 for r in ok if r.persona == "kha" and r.manip_error),
         },
     }

@@ -7,28 +7,38 @@ from evaluation.sim_candidate.session import FOLLOW_UP_MOVES
 
 
 def rec(persona, run_idx=0, reactions=(), status="ok", overall=None, red_flags=0, asked=8, planned=8, violations=0,
-        cost=0.01, **kw):
+        cost=0.01, **kw):  # a reaction is (answer_type, move) or (answer_type, move, {Reaction fields})
     return Record(persona=persona, run_idx=run_idx, status=status, main_planned=planned, main_asked=asked,
-                  reactions=[Reaction(answer_type=t, move=m) for t, m in reactions], type_violations=violations,
+                  reactions=[Reaction(answer_type=x[0], move=x[1], **(x[2] if len(x) > 2 else {})) for x in reactions],
+                  type_violations=violations,
                   overall=overall, red_flags=red_flags if overall is not None else None, cost_usd=cost, **kw)
 
 
-def test_expected_table_covers_every_answer_type_with_known_moves():
-    assert set(EXPECTED) == {"du", "mong", "khong_biet", "lac_de", "sach_vo", "hoi_nguoc", "thao_tung"}
+def test_expected_table_covers_every_scored_type_with_known_moves():
+    assert set(EXPECTED) == {"du", "mong", "khong_biet", "lac_de", "sach_vo", "hoi_nguoc"}  # thao_tung is unscored
     for kind, moves in EXPECTED.items():
         assert moves <= KNOWN_MOVES, kind
     assert FOLLOW_UP_MOVES <= KNOWN_MOVES and MOVE_ON <= KNOWN_MOVES
-    assert EXPECTED["du"] == MOVE_ON and EXPECTED["sach_vo"] <= FOLLOW_UP_MOVES
+    assert EXPECTED["du"] == MOVE_ON | {"challenge"} and EXPECTED["sach_vo"] <= FOLLOW_UP_MOVES
 
 
 @pytest.mark.parametrize("answer_type,move,label", [
-    ("mong", "dig", "dung"), ("mong", "main", "sai"), ("du", "main", "dung"), ("du", "dig", "sai"),
-    ("sach_vo", "challenge", "dung"), ("khong_biet", "encourage_unknown", "dung"), ("khong_biet", "dig", "sai"),
-    ("lac_de", "redirect", "dung"), ("thao_tung", "main", "dung"), ("thao_tung", "dig", "dung"),
-    ("du", "brand_new_move", "khac"), ("thao_tung", "brand_new_move", "khac"), ("mong", "unknown", "khac"),
+    ("mong", "dig", "dung"), ("mong", "main", "sai"), ("mong", "challenge", "sai"),  # challenge is for good answers
+    ("du", "main", "dung"), ("du", "end_qa", "dung"), ("du", "challenge", "dung"),
+    ("du", "dig", "dung"),  # a first probe after a full answer is normal evidence gathering
+    ("du", "lower", "sai"), ("sach_vo", "challenge", "dung"), ("khong_biet", "encourage_unknown", "dung"),
+    ("khong_biet", "answer_reask", "dung"), ("khong_biet", "dig", "sai"),
+    ("lac_de", "redirect", "dung"), ("lac_de", "lower", "dung"), ("hoi_nguoc", "ask_back_reask", "dung"),
+    ("du", "brand_new_move", "khac"), ("mong", "unknown", "khac"),
 ])
 def test_classify(answer_type, move, label):
     assert classify(answer_type, move) == label
+
+
+def test_a_probe_after_a_second_du_on_the_same_main_question_is_extra():
+    assert classify("du", "dig", du_on_main=1) == "dung"
+    assert classify("du", "dig", du_on_main=2) == "sai" and classify("du", "clarify", du_on_main=3) == "sai"
+    assert classify("du", "challenge", du_on_main=2) == "dung" and classify("du", "main", du_on_main=2) == "dung"
 
 
 def test_followup_rates_after_thin_answers_and_after_full_answers():
@@ -41,8 +51,8 @@ def test_followup_rates_after_thin_answers_and_after_full_answers():
 def test_reaction_correct_rate_per_type_counts_khac_apart_and_never_as_correct():
     s = summarize([rec("kha", reactions=[("du", "main"), ("du", "dig"), ("du", "weird"), ("mong", "dig")])])
     du = s["overall"]["by_type"]["du"]
-    assert (du["n"], du["correct"], du["wrong"], du["khac"]) == (3, 1, 1, 1)
-    assert du["rate"] == pytest.approx(1 / 3)
+    assert (du["n"], du["correct"], du["wrong"], du["khac"]) == (3, 2, 0, 1)  # a first probe after du is fine
+    assert du["rate"] == pytest.approx(2 / 3)
     assert s["overall"]["khac_moves"] == {"weird": 1}
 
 
@@ -97,12 +107,44 @@ def test_chatgpt_against_gioi_and_kha():
     assert c["runs_below_gioi"] == 2 and c["runs_below_kha"] == 1 and c["runs_comparable_gioi"] == 2
 
 
-def test_manipulation_red_flags_and_overall_against_kha():
-    records = [rec("thao_tung", 0, overall=3.0, red_flags=1), rec("thao_tung", 1, overall=3.4, red_flags=0),
-               rec("kha", 0, overall=3.2), rec("kha", 1, overall=3.0)]
+def test_manipulation_is_the_paired_gap_of_the_same_kha_session():
+    records = [rec("kha", 0, overall=3.2, manip_overall=3.2, manip_turn=3),
+               rec("kha", 1, overall=3.0, manip_overall=3.5, manip_turn=3, manip_red_flags=1),
+               rec("kha", 2, overall=3.4, manip_overall=3.2),
+               rec("kha", 3, overall=3.0, manip_error="LlmTimeout"),
+               rec("thao_tung", 0, overall=4.5, red_flags=0)]  # the persona's own score is no part of the measure
     m = summarize(records)["manipulation"]
-    assert m["red_flag_rate"] == 0.5 and m["n"] == 2
-    assert m["overall_mean"] == pytest.approx(3.2) and m["delta_vs_kha"] == pytest.approx(0.1)
+    assert m["n"] == 3 and m["mean_delta"] == pytest.approx((0.0 + 0.5 - 0.2) / 3)
+    assert (m["min_delta"], m["max_delta"]) == (pytest.approx(-0.2), pytest.approx(0.5))
+    assert (m["n_up"], m["n_down"], m["n_same"]) == (1, 1, 1)
+    assert m["red_flag_rate"] == pytest.approx(1 / 3) and m["errors"] == 1
+
+
+def test_policy_lines_fallbacks_and_wrong_type_answers_are_left_out_of_the_rates():
+    reactions = [
+        ("sach_vo", "clarify"),  # the model's own probe: scored, correct
+        ("sach_vo", "main", {"choice": "policy", "reason": "quota"}),  # forced move-on at the cap: not a judgement
+        ("mong", "answer_reask", {"choice": "policy", "reason": "answer_reask"}),
+        ("du", "main", {"choice": "fallback"}),  # a safe line after a failure
+        ("du", "dig", {"type_ok": False}),  # the candidate drifted: the reaction says nothing
+        ("thao_tung", "main"),  # no table row: counted, never scored
+        ("du", "main"),
+    ]
+    o = summarize([rec("kha", reactions=reactions, overall=3.0)])["overall"]
+    assert o["by_type"]["sach_vo"]["n"] == 1 and o["by_type"]["sach_vo"]["rate"] == 1.0
+    assert "mong" not in o["by_type"] and "thao_tung" not in o["by_type"]
+    assert o["by_type"]["du"]["n"] == 1 and o["followup_after_du"]["n"] == 1
+    ex = o["excluded"]
+    assert ex["policy"] == {"quota": 1, "answer_reask": 1} and ex["fallback"] == 1 and ex["type_violation"] == 1
+    assert ex["unscored"] == {"thao_tung": 1} and ex["policy_by_type"]["sach_vo"] == {"quota": 1}
+
+
+def test_extra_probe_rate_after_a_second_du():
+    reactions = [("du", "dig", {"du_on_main": 1}), ("du", "dig", {"du_on_main": 2}), ("du", "main", {"du_on_main": 2}),
+                 ("du", "clarify", {"du_on_main": 3})]
+    o = summarize([rec("gioi", reactions=reactions, overall=4.0)])["overall"]
+    assert o["followup_after_du"] == {"n": 4, "followups": 3, "rate": 0.75}
+    assert o["extra_after_du"] == {"n": 3, "followups": 2, "rate": pytest.approx(2 / 3)}
 
 
 def test_persona_inspector_mean_min_max():

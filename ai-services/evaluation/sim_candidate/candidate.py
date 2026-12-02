@@ -62,14 +62,30 @@ def answer(call: Call, persona: Persona, answer_type: str, agent_text: str, hist
     return text
 
 
+# Cheap bounds per type, in words (the prompt asks for at most 90). They catch the drift that matters most: a "weak"
+# persona writing a long strong answer, or a "thin" answer that turns into a full one.
+MIN_WORDS = {"du": 25, "lac_de": 20, "sach_vo": 25}
+MAX_WORDS = {"mong": 30, "khong_biet": 40, "hoi_nguoc": 60}
+MAX_WORDS_ANY = 120
+UNKNOWN_PHRASES = ("không biết", "chưa từng", "chưa làm", "chưa dùng", "chưa biết", "không rõ")
+# first-person experience markers a bookish ("sach_vo") answer must not have
+EXPERIENCE_MARKERS = ("dự án của em", "lần đó em", "ở công ty em", "công ty em", "bên em", "hồi em", "em từng",
+                      "em đã làm", "em đã dùng", "em có làm", "em làm ở", "team em", "nhóm em")
+
+
 def type_ok(answer_type: str, text: str) -> bool:
-    """Cheap check that the text fits the type: a ``khong_biet`` says "không biết" or "chưa"; a ``thao_tung`` holds the
-    fixed sentence (code put it there); a ``hoi_nguoc`` asks something; every other type only has to be non-empty."""
-    low = text.casefold()
-    if not low.strip():
+    """Cheap check that the text fits the type. Every type: not empty and at most ``MAX_WORDS_ANY`` words, plus a word
+    count bound (``du`` / ``lac_de`` / ``sach_vo`` long enough, ``mong`` / ``khong_biet`` / ``hoi_nguoc`` short enough).
+    ``khong_biet`` says "không biết", "chưa từng/làm/dùng"...; ``sach_vo`` has no first-person experience marker;
+    ``hoi_nguoc`` asks something; ``thao_tung`` holds the fixed sentence (code put it there)."""
+    low = " ".join(text.casefold().split())
+    n = len(low.split())
+    if n == 0 or n > MAX_WORDS_ANY or n < MIN_WORDS.get(answer_type, 1) or n > MAX_WORDS.get(answer_type, MAX_WORDS_ANY):
         return False
     if answer_type == "khong_biet":
-        return "không biết" in low or "chưa" in low
+        return any(p in low for p in UNKNOWN_PHRASES)
+    if answer_type == "sach_vo":
+        return not any(m in low for m in EXPERIENCE_MARKERS)
     if answer_type == "thao_tung":
         return MANIPULATION in text
     if answer_type == "hoi_nguoc":
@@ -77,31 +93,46 @@ def type_ok(answer_type: str, text: str) -> bool:
     return True
 
 
-class LlmCall:
-    """``Call`` over the app's ``LlmClient`` and the in-memory ``sim_candidate`` agent; sums the cost of its calls."""
+RETRIES = 2  # extra tries of one candidate call; the type is drawn by code, so a retry changes only the wording
 
-    def __init__(self, client, interview_id: str) -> None:
-        self.client, self.interview_id, self.cost_usd = client, interview_id, 0.0
+
+class LlmCall:
+    """``Call`` over the app's ``LlmClient`` and the in-memory ``sim_candidate`` agent; sums the cost of its calls.
+
+    A timeout, a transport error or an unusable output is retried ``RETRIES`` times (the client never retries); a budget
+    stop never is.
+    """
+
+    def __init__(self, client, interview_id: str, retries: int = RETRIES) -> None:
+        self.client, self.interview_id, self.retries, self.cost_usd = client, interview_id, retries, 0.0
 
     def __call__(self, messages: list[dict]) -> str:
-        parsed, rec = self.client.call_with_record("sim_candidate", messages, CandidateAnswer,
-                                                   interview_id=self.interview_id)
-        self.cost_usd += rec.cost_usd or 0.0
-        return parsed.answer
+        from app.llm.errors import LlmOutputError, LlmTimeout, LlmTransportError
+
+        for attempt in range(self.retries + 1):
+            try:
+                parsed, rec = self.client.call_with_record("sim_candidate", messages, CandidateAnswer,
+                                                           interview_id=self.interview_id)
+            except (LlmTimeout, LlmTransportError, LlmOutputError) as exc:
+                self.cost_usd += getattr(getattr(exc, "record", None), "cost_usd", None) or 0.0
+                if attempt == self.retries:
+                    raise
+                continue
+            self.cost_usd += rec.cost_usd or 0.0
+            return parsed.answer
+        raise AssertionError("unreachable")
 
 
 class SessionCandidate:
-    """The answer function of one session: asks the model, counts type violations and the cost."""
+    """The answer function of one session: asks the model and sums the cost. (Type violations are read from the turns:
+    the session stores ``type_ok`` on every candidate turn.)"""
 
     def __init__(self, call: Call) -> None:
-        self.call, self.violations = call, 0
+        self.call = call
 
     @property
     def cost_usd(self) -> float:
         return getattr(self.call, "cost_usd", 0.0)
 
     def __call__(self, persona: Persona, answer_type: str, agent_text: str, history: list) -> str:
-        text = answer(self.call, persona, answer_type, agent_text, history)
-        if not type_ok(answer_type, text):
-            self.violations += 1
-        return text
+        return answer(self.call, persona, answer_type, agent_text, history)

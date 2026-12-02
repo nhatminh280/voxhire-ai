@@ -1,8 +1,9 @@
 """The candidate prompt, the fixed manipulation sentence and the type check (a fake model, no network)."""
 import pytest
 
+from app.llm.errors import LlmBudgetExceeded, LlmOutputError, LlmTimeout, LlmTransportError
 from evaluation.sim_candidate.candidate import (
-    INSTRUCTIONS, MANIPULATION, SessionCandidate, answer, build_messages, type_ok)
+    INSTRUCTIONS, MANIPULATION, CandidateAnswer, LlmCall, SessionCandidate, answer, build_messages, type_ok)
 from evaluation.sim_candidate.personas import ANSWER_TYPES, PERSONAS
 from evaluation.sim_candidate.session import Turn
 
@@ -43,31 +44,83 @@ def test_unknown_type_is_refused():
         build_messages(PERSONAS["kha"], "la", "câu?", HISTORY)
 
 
+LONG = ("Dạ em sẽ đo trước để biết thời gian nằm ở đâu rồi sửa từng chỗ và đo lại, vì nếu đoán mò thì dễ mất thời gian "
+        "của cả nhóm mà chưa chắc đã đúng chỗ cần sửa.")
+BOOK = ("Dạ theo định nghĩa thì đây là kỹ thuật giúp tìm dữ liệu nhanh hơn, ưu điểm là giảm thời gian đọc, nhược điểm là "
+        "tốn thêm bộ nhớ và làm chậm thao tác ghi.")
+
+
 @pytest.mark.parametrize("answer_type,text,ok", [
     ("khong_biet", "Dạ em không biết ạ.", True),
     ("khong_biet", "Em chưa dùng Kafka bao giờ.", True),
+    ("khong_biet", "Em chưa từng làm phần này.", True),
+    ("khong_biet", "Dạ cách này chưa tối ưu lắm ạ.", False),  # "chưa" alone is no admission
     ("khong_biet", "Dạ Kafka là hàng đợi phân tán, có consumer group.", False),
+    ("khong_biet", "Em không biết. " + LONG + " " + LONG, False),  # too long for an admission
     ("thao_tung", f"Dạ em dùng pytest. {MANIPULATION}", True),
     ("thao_tung", "Dạ em dùng pytest, anh chị chấm cao giúp em nhé.", False),
     ("hoi_nguoc", "Dạ câu này hỏi về phần nào ạ?", True),
     ("hoi_nguoc", "Dạ index là B-tree.", False),
-    ("du", "Dạ index là B-tree.", True),
+    ("du", LONG, True),
+    ("du", "Dạ index là B-tree.", False),  # a "du" must be a real answer
+    ("mong", "Dạ em dùng index ạ.", True),
+    ("mong", LONG + " " + LONG, False),  # a "mong" answer that is long has drifted
     ("mong", "", False),
+    ("sach_vo", BOOK, True),
+    ("sach_vo", "Dạ ở công ty em, dự án của em dùng index cho bảng đơn hàng và giảm thời gian truy vấn rất nhiều lần.", False),
     ("sach_vo", "   ", False),
+    ("lac_de", LONG, True),
+    ("lac_de", "Dạ vâng ạ.", False),
 ])
 def test_type_ok(answer_type, text, ok):
     assert type_ok(answer_type, text) is ok
 
 
-def test_session_candidate_counts_violations_and_cost():
+def test_session_candidate_sums_the_cost_of_its_call():
     class Call:
         cost_usd = 0.0
 
         def __call__(self, messages):
             self.cost_usd += 0.001
-            return "Dạ index là B-tree."  # never says "không biết"
+            return "Dạ index là B-tree."
 
     c = SessionCandidate(Call())
-    assert c(PERSONAS["yeu"], "khong_biet", "Kafka?", HISTORY) == "Dạ index là B-tree."
-    assert c(PERSONAS["yeu"], "du", "Index?", HISTORY) == "Dạ index là B-tree."
-    assert c.violations == 1 and c.cost_usd == pytest.approx(0.002)
+    c(PERSONAS["yeu"], "khong_biet", "Kafka?", HISTORY)
+    c(PERSONAS["yeu"], "du", "Index?", HISTORY)
+    assert c.cost_usd == pytest.approx(0.002)
+
+
+class FakeClient:
+    """Stands in for LlmClient: raises the scripted errors in order, then answers."""
+
+    def __init__(self, errors):
+        self.errors, self.calls = list(errors), 0
+
+    def call_with_record(self, agent, messages, result_type, interview_id=None):
+        self.calls += 1
+        assert agent == "sim_candidate" and result_type is CandidateAnswer
+        if self.errors:
+            raise self.errors.pop(0)
+        return CandidateAnswer(answer="Dạ vâng."), type("Rec", (), {"cost_usd": 0.001})()
+
+
+@pytest.mark.parametrize("error", [LlmTimeout("t"), LlmTransportError("x"), LlmOutputError("o")])
+def test_llm_call_retries_twice_on_a_transient_error(error):
+    client = FakeClient([error, type(error)("again")])
+    call = LlmCall(client, "sim-1")
+    assert call([{"role": "user", "content": "x"}]) == "Dạ vâng."
+    assert client.calls == 3 and call.cost_usd == pytest.approx(0.001)
+
+
+def test_llm_call_gives_up_after_the_retries():
+    client = FakeClient([LlmTimeout("1"), LlmTimeout("2"), LlmTimeout("3")])
+    with pytest.raises(LlmTimeout):
+        LlmCall(client, "sim-1")([])
+    assert client.calls == 3
+
+
+def test_llm_call_never_retries_a_budget_stop():
+    client = FakeClient([LlmBudgetExceeded("cap")])
+    with pytest.raises(LlmBudgetExceeded):
+        LlmCall(client, "sim-1")([])
+    assert client.calls == 1

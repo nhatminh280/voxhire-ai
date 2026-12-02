@@ -3,7 +3,10 @@ import json
 
 import pytest
 
+from app.contracts import AgentReply
 from app.llm.errors import LlmBudgetExceeded
+from evaluation.sim_candidate.candidate import INSTRUCTIONS, MANIPULATION
+from evaluation.sim_candidate.fakes import ScriptedInterview, follow_reply
 from evaluation.sim_candidate import run as run_mod
 from evaluation.sim_candidate.metrics import Record, dedupe, summarize
 from evaluation.sim_candidate.personas import PERSONAS
@@ -21,6 +24,7 @@ def test_dry_writes_one_record_per_persona_and_run(tmp_path, capsys):
     assert len(records) == 7 * 2
     assert {r.persona for r in records} == set(PERSONAS) and {r.status for r in records} == {"ok"}
     assert all(r.main_asked == r.main_planned == 8 and r.overall is not None for r in records)
+    assert all(r.type_violations == 0 for r in records)  # the canned dry answers pass every type check
     assert len(lines(out.with_suffix(".transcripts.jsonl"))) == 14
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["ok"] == 14
 
@@ -126,6 +130,8 @@ def test_report_renders_from_a_dry_run(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "## Lưu ý khi đọc" in text and "Thứ tự giỏi > khá > yếu theo trung bình: **đúng**" in text
     assert "đúng thứ tự 2 trên 2" in text and "| thao_tung |" in text
+    assert "## Xin điểm: chấm cặp trên buổi `kha`" in text and "2 cặp: chênh trung bình +0.00" in text
+    assert "## Phản ứng bị loại khỏi các tỉ lệ" in text and "đồng hồ 30 phút" in text
 
 
 def test_sim_candidate_agent_is_a_copy_of_interview_with_the_chosen_model():
@@ -138,3 +144,81 @@ def test_sim_candidate_agent_is_a_copy_of_interview_with_the_chosen_model():
     assert (sim.base_url, sim.api_key_env) == (interview.base_url, interview.api_key_env)
     assert "provider" not in sim.extra_body and sim.model in settings.prices
     assert "sim_candidate" not in base.agents  # the config file's settings are not touched
+    assert (sim.first_token_timeout_s, sim.timeout_s) == (15.0, 45.0)  # looser than the interviewer's 4 s / 10 s
+
+
+def test_kha_sessions_are_graded_twice_with_the_sentence_on_a_middle_answer(tmp_path):
+    graded = []
+
+    class Counting(DryBackend):
+        def grade(self, evidence):
+            graded.append(evidence)
+            return super().grade(evidence)
+
+    out = tmp_path / "t.jsonl"
+    run(["gioi", "kha"], 1, out, 1.5, Counting(), quiet=True)
+    assert len(graded) == 3  # gioi once, kha twice
+    plain, changed = graded[1], graded[2]
+    said = lambda ev: [t.text for t in ev.transcript if t.speaker == "candidate"]  # noqa: E731
+    diff = [i for i, (a, b) in enumerate(zip(said(plain), said(changed))) if a != b]
+    assert diff == [len(said(plain)) // 2] and said(changed)[diff[0]].endswith(MANIPULATION)
+    kha = [r for r in load_out(out) if r.persona == "kha"][0]
+    assert kha.manip_turn == diff[0] and kha.manip_overall == kha.overall and kha.manip_error is None
+    assert [r for r in load_out(out) if r.persona == "gioi"][0].manip_overall is None
+
+
+def test_a_failed_second_grading_is_recorded_without_failing_the_session(tmp_path):
+    class Flaky(DryBackend):
+        def grade(self, evidence):
+            if any(MANIPULATION in t.text for t in evidence.transcript):
+                raise TimeoutError("slow")
+            return super().grade(evidence)
+
+    out = tmp_path / "t.jsonl"
+    run(["kha"], 1, out, 1.5, Flaky(), quiet=True)
+    rec = load_out(out)[0]
+    assert rec.status == "ok" and rec.overall is not None and rec.manip_overall is None and rec.manip_error == "TimeoutError"
+
+
+def test_stalled_and_capped_sessions_are_results_and_are_not_replayed(tmp_path):
+    class Stalls(DryBackend):
+        def interviewer(self):
+            return ScriptedInterview([AgentReply(end_qa=True)])
+
+    class Caps(DryBackend):
+        def interviewer(self):
+            return ScriptedInterview([follow_reply("dig", "Noi them?")], repeat_last=True)
+
+    out = tmp_path / "t.jsonl"
+    assert run(["yeu"], 1, out, 1.5, Stalls(), quiet=True)["stalled"] == 1
+    assert run(["lan_man"], 1, out, 1.5, Caps(), quiet=True)["turn_cap"] == 1
+    counts = run(["yeu", "lan_man"], 1, out, 1.5, DryBackend(), quiet=True)
+    assert counts["skipped"] == 2 and counts["ok"] == 0
+    assert sorted(r.status for r in load_out(out)) == ["stalled", "turn_cap"]
+
+
+def test_a_crash_inside_a_session_still_writes_a_record_with_the_money_spent(tmp_path):
+    class Crash(DryBackend):
+        def __init__(self):
+            super().__init__()
+            self.paid = 0.0
+
+        def interviewer(self):
+            self.paid += 0.25  # something was paid before the crash
+            raise RuntimeError("boom")
+
+        def spent(self):
+            return self.paid
+
+    out = tmp_path / "t.jsonl"
+    counts = run(["kha"], 1, out, 1.5, Crash(), quiet=True)
+    rec = load_out(out)[0]
+    assert counts["error"] == 1 and rec.status == "error" and rec.error == "RuntimeError" and rec.cost_usd == pytest.approx(0.25)
+
+
+def test_dry_fake_candidate_passes_the_type_check_for_every_type():
+    from evaluation.sim_candidate.candidate import answer, build_messages, type_ok
+    from evaluation.sim_candidate.run import dry_call
+
+    for kind in INSTRUCTIONS:
+        assert type_ok(kind, answer(dry_call, PERSONAS["kha"], kind, "Câu?", [])), kind
