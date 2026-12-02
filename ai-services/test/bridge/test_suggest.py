@@ -135,13 +135,18 @@ def test_suggest_pool_has_room_for_a_few_simultaneous_clicks():
 
 
 def test_the_deadline_counts_from_the_arrival_of_the_request(http, monkeypatch):
-    """One worker, taken for 0.4 s by another job: the request waits in the queue, and the deadline the worker then
-    sees must already be 0.4 s used (it fails if the deadline were set when the worker starts)."""
+    """One worker, held by another job until 1 s after the request arrived: the request waits in the queue, and the
+    deadline the worker then sees must already have that wait used (it fails if the deadline were set when the
+    worker starts)."""
     from concurrent.futures import ThreadPoolExecutor
+    import threading
 
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bridge-suggest")
     monkeypatch.setattr(bridge_router, "_SUGGEST_POOL", pool)
-    pool.submit(time.sleep, 0.4)
+    gate, held = threading.Event(), threading.Event()
+    pool.submit(lambda: (held.set(), gate.wait(10)))
+    assert held.wait(5)  # the worker is taken
+    arrived = []
     seen = []
 
     def fake(sid, req, deadline):
@@ -149,11 +154,20 @@ def test_the_deadline_counts_from_the_arrival_of_the_request(http, monkeypatch):
         return None
 
     monkeypatch.setattr(bridge_router, "suggest_for_session", fake)
+    original = pool.submit
+
+    def submit_then_release(*args, **kwargs):  # the route has queued the request: let the worker go after 1 s
+        arrived.append(time.monotonic())
+        threading.Timer(1.0, gate.set).start()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pool, "submit", submit_then_release)
     try:
         http.post(URL, json=BODY, headers=KEY)
     finally:
+        gate.set()
         pool.shutdown(wait=True)
-    assert 0 < seen[0] <= bridge_router.SUGGEST_DEADLINE_S - 0.3  # the queue time is already spent
+    assert arrived and 0 < seen[0] <= bridge_router.SUGGEST_DEADLINE_S - 0.9  # the 1 s queue time is already spent
     assert bridge_router.SUGGEST_DEADLINE_S < bridge_router.SUGGEST_TIMEOUT_S  # the route cap sits above the deadline
 
 
