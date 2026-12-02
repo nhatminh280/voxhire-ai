@@ -30,7 +30,7 @@ from app.orchestrator.evidence_pack import inspector_content
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "inspector-session-v11"
+PROMPT_VERSION = "inspector-session-v12"
 _EQUAL_WEIGHT = 0.2  # five columns; used only when the session has no weights (OA)
 _NOT_ASSESSED = {"vi": "không được đánh giá trong buổi này", "en": "not assessed in this session"}
 _LANG_NAME = {"vi": "Vietnamese (tiếng Việt)", "en": "English"}
@@ -89,6 +89,10 @@ _SCREEN_RULES = """You grade one finished interview session for an HR team. Repl
     main approach with hints, misses edge cases; 1 cannot approach it or misreads it.
   - communication: 5 coherent, states assumptions, explains why and not only what; 3 understandable but rambling and
     needs prompting; 1 cannot get the idea across. Do not penalise speech-to-text errors or filler words.
+- Hedged wording ("em nghĩ là", "chắc là", "hình như", "em không chắc lắm") is a way of speaking, not content. A correct
+  answer said hesitantly keeps the score its content earns, in its question and in every content column. Hesitancy may
+  cost at most 1 point in communication, for the whole session. Only a wrong statement, a retraction, or a missing
+  part of the answer lowers the content score.
   - collaboration: 5 a concrete situation with the candidate's own role, result and lesson; 3 generic, little personal
     evidence; 1 clear negative signs (attitude, honesty).
 - assessed: if questions for a column were asked, the column IS assessed (assessed true) even when the candidate said

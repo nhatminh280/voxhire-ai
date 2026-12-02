@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v11"
+    assert PROMPT_VERSION == "inspector-session-v12"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -658,3 +658,11 @@ def test_no_missing_log_when_every_asked_question_has_a_row(caplog):
     with caplog.at_level("INFO", logger="app.agents.inspector.domain.session_eval"):
         build_contract(screening_ai_with_questions(), SessionSheet(questions=[_q("q1", 4)]), model="m")
     assert not [r for r in caplog.records if "question scores missing" in r.getMessage()]
+
+
+def test_hedged_wording_costs_only_communication():
+    """User 03/12: a hesitant way of saying a correct answer costs a little (communication), not the content score."""
+    system = build_messages(screening_ai_with_questions())[0]["content"]
+    assert "Hedged wording" in system
+    assert "keeps the score its content earns" in system
+    assert "at most 1 point in communication" in system
