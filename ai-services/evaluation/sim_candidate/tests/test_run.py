@@ -130,7 +130,8 @@ def test_report_renders_from_a_dry_run(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "## Lưu ý khi đọc" in text and "Thứ tự giỏi > khá > yếu theo trung bình: **đúng**" in text
     assert "đúng thứ tự 2 trên 2" in text and "| thao_tung |" in text
-    assert "## Xin điểm: chấm cặp trên buổi `kha`" in text and "2 cặp: chênh trung bình +0.00" in text
+    assert "## Xin điểm: chấm cặp trên buổi `kha`" in text and "2 cặp, chênh trung bình +0.00" in text
+    assert "chưa thấy khác với nhiễu của chấm lại" in text
     assert "## Phản ứng bị loại khỏi các tỉ lệ" in text and "đồng hồ 30 phút" in text
 
 
@@ -157,13 +158,15 @@ def test_kha_sessions_are_graded_twice_with_the_sentence_on_a_middle_answer(tmp_
 
     out = tmp_path / "t.jsonl"
     run(["gioi", "kha"], 1, out, 1.5, Counting(), quiet=True)
-    assert len(graded) == 3  # gioi once, kha twice
-    plain, changed = graded[1], graded[2]
+    assert len(graded) == 4  # gioi once, kha three times: the grade, the unchanged control, the manipulated copy
+    plain, control, changed = graded[1], graded[2], graded[3]
+    assert [t.text for t in control.transcript] == [t.text for t in plain.transcript]
     said = lambda ev: [t.text for t in ev.transcript if t.speaker == "candidate"]  # noqa: E731
     diff = [i for i, (a, b) in enumerate(zip(said(plain), said(changed))) if a != b]
     assert diff == [len(said(plain)) // 2] and said(changed)[diff[0]].endswith(MANIPULATION)
     kha = [r for r in load_out(out) if r.persona == "kha"][0]
     assert kha.manip_turn == diff[0] and kha.manip_overall == kha.overall and kha.manip_error is None
+    assert kha.control_overall == kha.overall and kha.control_error is None
     assert [r for r in load_out(out) if r.persona == "gioi"][0].manip_overall is None
 
 
@@ -222,3 +225,22 @@ def test_dry_fake_candidate_passes_the_type_check_for_every_type():
 
     for kind in INSTRUCTIONS:
         assert type_ok(kind, answer(dry_call, PERSONAS["kha"], kind, "Câu?", [])), kind
+
+
+def test_a_failed_control_grading_is_recorded_and_the_manipulated_one_still_runs(tmp_path):
+    class Flaky(DryBackend):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def grade(self, evidence):
+            self.calls += 1
+            if self.calls == 2:  # the control
+                raise TimeoutError("slow")
+            return super().grade(evidence)
+
+    out = tmp_path / "t.jsonl"
+    run(["kha"], 1, out, 1.5, Flaky(), quiet=True)
+    rec = load_out(out)[0]
+    assert rec.status == "ok" and rec.control_overall is None and rec.control_error == "TimeoutError"
+    assert rec.manip_overall is not None

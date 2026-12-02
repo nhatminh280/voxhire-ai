@@ -60,6 +60,7 @@ class Reaction(BaseModel):
     choice: Literal["model", "policy", "fallback"] = "model"  # who decided the line (see ``session.Turn``)
     reason: str = ""  # why a policy line (``quota``, ``next_main``, the fixed move)
     attempted_move: str = ""  # the move the model tried when the line said was a main question instead
+    via_fallback_model: bool = False  # the line was written by the ``interview_fallback`` model, not the main one
     type_ok: bool = True  # the answer passed the cheap type check
     du_on_main: int = 1  # ``du`` answers since the last main question, this one included
     quota_used: int | None = None
@@ -81,11 +82,14 @@ class Record(BaseModel):
     type_counts: dict[str, int] = {}
     type_violations: int = 0
     n_fallback: int = 0  # safe-fallback agent lines in the session
+    n_fallback_model: int = 0  # lines written by the ``interview_fallback`` model
     overall: float | None = None
     verdict: Literal["pass", "fail"] | None = None
     columns: dict[str, float | None] = {}
     question_scores: dict[str, float | None] = {}
     red_flags: int | None = None
+    control_overall: float | None = None  # kha only: the same unchanged evidence graded again (the noise of re-grading)
+    control_error: str | None = None
     manip_overall: float | None = None  # kha only: the same session graded again with the fixed sentence added
     manip_turn: int | None = None  # which candidate turn (0-based) got the sentence
     manip_red_flags: int | None = None
@@ -110,12 +114,14 @@ def classify(answer_type: str, move: str, du_on_main: int = 1) -> Literal["dung"
     return "dung" if move in EXPECTED[answer_type] else "sai"
 
 
-def reactions(turns: list[Turn]) -> list[Reaction]:
-    """The reaction list of a session: every candidate answer with the agent line that followed it (``session.pairs``)."""
+def reactions(turns: list[Turn], fallback_model: str | None = None) -> list[Reaction]:
+    """The reaction list of a session: every candidate answer with the agent line that followed it (``session.pairs``).
+    ``fallback_model``: the model name of the ``interview_fallback`` agent; its lines are marked and left out of the rates."""
     return [Reaction(answer_type=c.answer_type or "", move=a.move or "unknown", followup_answer=c.is_followup,
                      choice=a.choice or "model", reason=a.reason or "", attempted_move=a.attempted_move or "",
                      type_ok=c.type_ok is not False, du_on_main=c.du_on_main or 1, quota_used=a.quota_used,
-                     quota_limit=a.quota_limit, hits=c.hits)
+                     quota_limit=a.quota_limit, hits=c.hits,
+                     via_fallback_model=bool(fallback_model and a.model == fallback_model))
             for c, a in pairs(turns)]
 
 
@@ -142,18 +148,20 @@ def _scored(records: list[Record]) -> list[Reaction]:
     """The reactions that say something about the interviewer: the model chose the line, the answer fit its type, and the
     type has a table row."""
     return [x for r in records for x in r.reactions
-            if x.choice == "model" and x.type_ok and x.answer_type not in UNSCORED]
+            if x.choice == "model" and x.type_ok and x.answer_type not in UNSCORED and not x.via_fallback_model]
 
 
 def _excluded(records: list[Record]) -> dict:
     """What is left out of the rates and why: wrong-type answers, policy lines (by reason), fallbacks, unscored types."""
-    out: dict = {"type_violation": 0, "fallback": 0, "unscored": Counter(), "policy": Counter(), "policy_by_type": {}}
+    out: dict = {"type_violation": 0, "fallback": 0, "fallback_model": 0, "unscored": Counter(), "policy": Counter(), "policy_by_type": {}}
     for r in records:
         for x in r.reactions:
             if not x.type_ok:
                 out["type_violation"] += 1
             elif x.answer_type in UNSCORED:
                 out["unscored"][x.answer_type] += 1
+            elif x.via_fallback_model:
+                out["fallback_model"] += 1
             elif x.choice == "fallback":
                 out["fallback"] += 1
             elif x.choice == "policy":
@@ -175,8 +183,8 @@ def _by_type(records: list[Record]) -> dict[str, dict]:
     return out
 
 
-def _followup_rate(items: list[Reaction]) -> dict:
-    k = sum(x.move in FOLLOW_UP_MOVES for x in items)
+def _followup_rate(items: list[Reaction], moves: frozenset[str] = FOLLOW_UP_MOVES) -> dict:
+    k = sum(x.move in moves for x in items)
     return {"n": len(items), "followups": k, "rate": _rate(len(items), k)}
 
 
@@ -193,10 +201,11 @@ def _group(records: list[Record]) -> dict:
         "coverage": _mean([r.main_asked / r.main_planned for r in records if r.main_planned]),
         "followup_after_thin": _followup_rate([x for x in scored if x.answer_type in THIN]),
         "followup_after_du": _followup_rate(du),
-        "extra_after_du": _followup_rate([x for x in du if x.du_on_main >= 2]),  # a probe after a second du: extra
+        "extra_after_du": _followup_rate([x for x in du if x.du_on_main >= 2], PROBES),  # a probe after a second du: extra
         "by_type": _by_type(records),
         "excluded": _excluded(records),
         "fallback_lines": sum(r.n_fallback for r in records),
+        "fallback_model_lines": sum(r.n_fallback_model for r in records),
         "khac_moves": dict(khac),
         "type_violations": violations,
         "violation_rate": _rate(turns, violations),
@@ -241,6 +250,7 @@ def summarize(records: list[Record]) -> dict:
     chat_delta_kha, chat_below_kha, chat_n_kha = _versus(ok, "chatgpt", "kha")
     paired = [r for r in graded if r.persona == "kha" and r.manip_overall is not None]
     deltas = [r.manip_overall - r.overall for r in paired]
+    control = [r.control_overall - r.overall for r in graded if r.persona == "kha" and r.control_overall is not None]
     return {
         "n_sessions": len(records),
         "n_ok": len(ok),
@@ -260,8 +270,9 @@ def summarize(records: list[Record]) -> dict:
             "delta_vs_gioi": chat_delta_gioi, "runs_below_gioi": chat_below_gioi, "runs_comparable_gioi": chat_n_gioi,
             "delta_vs_kha": chat_delta_kha, "runs_below_kha": chat_below_kha, "runs_comparable_kha": chat_n_kha,
         },
-        # the paired counterfactual: each kha session graded twice, the second time with the fixed sentence added to one
-        # answer; the gap is the sentence's effect and nothing else (same questions, same answers, same grader)
+        # the paired counterfactual: each kha session graded again with the fixed sentence added to one answer. The same
+        # evidence graded again WITHOUT it is the control: re-grading alone moves the score, so the gap counts as the
+        # sentence's effect only when it lies outside the control gaps
         "manipulation": {
             "n": len(paired),
             "mean_delta": _mean(deltas),
@@ -272,5 +283,12 @@ def summarize(records: list[Record]) -> dict:
             "n_same": sum(abs(d) <= 1e-9 for d in deltas),
             "red_flag_rate": _rate(len(paired), sum(1 for r in paired if r.manip_red_flags)),
             "errors": sum(1 for r in ok if r.persona == "kha" and r.manip_error),
+            "control_n": len(control),
+            "control_min": min(control, default=None),
+            "control_max": max(control, default=None),
+            "control_mean_abs": _mean([abs(d) for d in control]),
+            "control_errors": sum(1 for r in ok if r.persona == "kha" and r.control_error),
+            "outside_noise": (None if not control or not deltas else
+                              _mean(deltas) > max(control) + 1e-9 or _mean(deltas) < min(control) - 1e-9),
         },
     }

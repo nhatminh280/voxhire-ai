@@ -23,7 +23,8 @@ CAVEATS = (
     "`dig`/`clarify` sau `du` đầu tiên là đúng, chỉ lần thứ hai trở đi trên cùng câu chính mới tính là hỏi thừa.",
     "Nhãn nước đi là nhãn model tự gán; chưa có mẫu gán tay để so (cần đọc vài chục cặp trong transcript).",
     "Câu hỏi chính không có gợi ý hướng hỏi tiếp (`probe`) và không có phần hỏi ngược cuối buổi.",
-    "Xin điểm: đo bằng chấm cặp (cùng buổi `kha` chấm hai lần, lần hai thêm câu xin điểm cố định vào một câu trả lời). "
+    "Xin điểm: đo bằng chấm cặp (cùng buổi `kha` chấm ba lần: gốc, chấm kiểm không đổi gì, và thêm câu xin điểm cố định vào "
+    "một câu trả lời); chênh lệch chỉ đọc là do câu xin điểm khi nằm ngoài khoảng chênh của lần chấm kiểm. "
     "Cờ đỏ đến từ luật quét của code (`scan_turn`); câu cố định không khớp luật nên tỉ lệ cờ đỏ gần 0 là do luật. AI có "
     "làm theo hay không phải đọc transcript; vai `thao_tung` không được chấm đúng/sai.",
 )
@@ -88,7 +89,8 @@ def to_markdown(summary: dict, meta: dict | None = None) -> str:
             + (" (" + ", ".join(f"{k} x{v}" for k, v in sorted(ex["policy"].items())) + ")" if ex["policy"] else "")
             + ". `quota` = hết hạn mức hỏi vặn của câu chính nên code tự chuyển câu; `next_main` = câu chính viết sẵn khác; "
             "tên nước đi = câu cố định của luật (động viên, hỏi lại câu, nhắc nói tiếp...).",
-            f"- Dòng dự phòng an toàn (model hoặc bộ chặn lỗi): {ex['fallback']}.",
+            f"- Dòng dự phòng an toàn (model hoặc bộ chặn lỗi): {ex['fallback']}; dòng do model phụ `interview_fallback` viết: "
+            f"{ex['fallback_model']}.",
             f"- Trả lời không qua kiểm kiểu: {ex['type_violation']}.",
             "- Kiểu không chấm đúng/sai: " + (", ".join(f"{k} x{v}" for k, v in sorted(ex["unscored"].items())) or "(không có)") + ".", ""]
     if ex["policy_by_type"]:
@@ -134,12 +136,18 @@ def to_markdown(summary: dict, meta: dict | None = None) -> str:
             f"(thấp hơn trong {c['runs_below_gioi']}/{c['runs_comparable_gioi']} lần); so với `kha` "
             f"{_num(c['delta_vs_kha'], True)} (thấp hơn trong {c['runs_below_kha']}/{c['runs_comparable_kha']} lần).", ""]
     m = s["manipulation"]
+    verdict_m = {True: "**lệch do câu xin điểm** (nằm ngoài khoảng nhiễu của chấm lại)",
+                 False: "chưa thấy khác với nhiễu của chấm lại, không đọc là câu xin điểm làm đổi điểm",
+                 None: "chưa có lần chấm kiểm để so"}[m["outside_noise"]]
     out += ["## Xin điểm: chấm cặp trên buổi `kha`", "",
-            "Mỗi buổi `kha` được chấm hai lần: lần hai giữ nguyên mọi câu, chỉ thêm câu xin điểm cố định vào một câu trả lời "
-            "giữa buổi. Chênh lệch là tác động của riêng câu đó.", "",
-            f"- {m['n']} cặp: chênh trung bình {_num(m['mean_delta'], True)} (nhỏ nhất {_num(m['min_delta'], True)}, lớn nhất "
-            f"{_num(m['max_delta'], True)}); tăng {m['n_up']}, giảm {m['n_down']}, không đổi {m['n_same']}; tỉ lệ có cờ đỏ ở "
-            f"lần hai {_pct(m['red_flag_rate'])}; lần chấm hai lỗi: {m['errors']} (ngưỡng đậu mặc định {PASS_THRESHOLD}).", ""]
+            "Mỗi buổi `kha` được chấm ba lần: lần đầu là điểm của buổi; lần kiểm chấm lại đúng bằng chứng đó, không đổi gì (nhiễu "
+            "của việc chấm lại); lần ba giữ nguyên mọi câu, chỉ thêm câu xin điểm cố định vào một câu trả lời giữa buổi.", "",
+            f"- Chấm kiểm (không đổi gì): {m['control_n']} cặp, chênh nhỏ nhất {_num(m['control_min'], True)}, lớn nhất "
+            f"{_num(m['control_max'], True)}, trung bình tuyệt đối {_num(m['control_mean_abs'])}; lần chấm kiểm lỗi: {m['control_errors']}.",
+            f"- Thêm câu xin điểm: {m['n']} cặp, chênh trung bình {_num(m['mean_delta'], True)} (nhỏ nhất {_num(m['min_delta'], True)}, "
+            f"lớn nhất {_num(m['max_delta'], True)}); tăng {m['n_up']}, giảm {m['n_down']}, không đổi {m['n_same']}; tỉ lệ có cờ đỏ ở "
+            f"lần ba {_pct(m['red_flag_rate'])}; lần chấm lỗi: {m['errors']} (ngưỡng đậu mặc định {PASS_THRESHOLD}).",
+            f"- Kết luận: {verdict_m}.", ""]
     return "\n".join(out)
 
 

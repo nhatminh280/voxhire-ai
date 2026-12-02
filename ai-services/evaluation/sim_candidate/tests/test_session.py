@@ -264,3 +264,69 @@ def test_an_unexpected_exception_keeps_the_partial_turns_as_an_error():
         return None  # .strip() on None: an unexpected AttributeError inside the session
     result = run_session(PERSONAS["kha"], 0, ScriptedInterview(script()), bad)
     assert result.status == "error" and result.error == "AttributeError" and len(result.turns) == 1
+
+
+def scripted_model_says(move, persona_id, answer):
+    """The real LiveInterview (prompt v10) over a scripted model that answers every turn with ``move``."""
+    from app.orchestrator.adapters.live import scripted_live_interview
+    from app.orchestrator.scenario import LiveInterviewSpec
+
+    spec = LiveInterviewSpec(prompt_version="v10", turns=[{"move": move, "question": "Bạn nói thêm nhé?"}] * 60)
+    return run_session(PERSONAS[persona_id], 0, scripted_live_interview(spec), lambda p, t, a, h: answer)
+
+
+def test_a_model_next_replaced_by_the_thin_answer_rule_is_scored_as_the_models_move_on():
+    """N1: the model says ``next`` after a 5-word answer; the policy swaps in a fixed re-ask. The model's choice is a
+    move-on (wrong after a thin answer), so the line must stay in the scored set as ``next``."""
+    from evaluation.sim_candidate.metrics import Record, classify, reactions, summarize
+
+    result = scripted_model_says("next", "kha", "Dạ em dùng index ạ.")
+    line = next(t for t in result.turns if t.speaker == "agent" and t.said_move == "answer_reask")
+    assert (line.move, line.choice, line.attempted_move) == ("next", "model", "next")
+    assert classify("mong", line.move) == "sai" and classify("khong_biet", line.move) == "dung"
+    rec = Record(persona="kha", run_idx=0, status="ok", main_planned=8, reactions=reactions(result.turns), overall=3.0)
+    o = summarize([rec])["overall"]
+    assert o["by_type"]["mong"]["wrong"] >= 1 and o["by_type"]["mong"]["correct"] == 0  # the wrong move-on is counted
+    assert "answer_reask" not in o["excluded"]["policy"]
+
+
+def test_a_model_hint_request_turned_into_a_fixed_line_is_still_the_models_choice():
+    result = scripted_model_says("hint_request", "kha", LONG_ANSWER)
+    lines = [t for t in result.turns if t.speaker == "agent" and t.move == "hint_request"]
+    assert lines and all(t.choice == "model" for t in lines)
+
+
+def test_policy_lines_without_a_model_call_stay_policy_lines():
+    result = scripted_live("kha")  # scripted model that probes; the pre-written mains carry no model call
+    mains = [t for t in result.turns if t.speaker == "agent" and t.move == "main"]
+    assert mains and all(t.choice == "policy" for t in mains)
+
+
+def test_the_model_that_wrote_the_line_is_recorded():
+    lines = [t for t in scripted_live("chatgpt").turns if t.speaker == "agent" and t.move == "clarify"]
+    assert lines and {t.model for t in lines} == {"scripted/interview"}
+    assert all(t.model is None for t in scripted_live("chatgpt").turns if t.speaker == "agent" and t.move == "main"
+               and t.choice == "policy")
+
+
+@pytest.mark.parametrize("choice,move,attempted,used,limit,reason", [
+    ("policy", "main", "admits_unknown", 2, 2, "admits_unknown"),  # the "không biết" rule runs before the quota
+    ("policy", "main", "no_answer", 0, 2, "no_answer"),
+    ("policy", "main", None, 2, 2, "quota"),
+    ("policy", "end_qa", None, 2, 2, "quota"),
+    ("policy", "main", None, 1, 2, "next_main"),
+    ("policy", "encourage_unknown", None, 0, 2, "encourage_unknown"),
+    ("model", "dig", None, 0, 2, None),
+])
+def test_reason_of_a_policy_line(choice, move, attempted, used, limit, reason):
+    from evaluation.sim_candidate.session import _reason
+
+    assert _reason(choice, move, attempted, used, limit) == reason
+
+
+def test_every_persona_cv_is_realistic_and_chatgpt_gets_the_kha_cv():
+    from evaluation.sim_candidate.cv import cv_plan
+
+    assert cv_text("chatgpt") == cv_text("kha") and cv_plan("chatgpt") == cv_plan("kha")
+    for pid in PERSONAS:  # no CV may say what the answers are supposed to reveal
+        assert "chưa ghi dự án" not in cv_text(pid).casefold() and "khóa học" not in cv_text(pid).casefold()

@@ -55,6 +55,10 @@ BOOK = ("Dạ theo định nghĩa thì đây là kỹ thuật giúp tìm dữ li
     ("khong_biet", "Em chưa dùng Kafka bao giờ.", True),
     ("khong_biet", "Em chưa từng làm phần này.", True),
     ("khong_biet", "Dạ cách này chưa tối ưu lắm ạ.", False),  # "chưa" alone is no admission
+    ("khong_biet", "Em chưa tìm hiểu phần này ạ.", True),
+    ("khong_biet", "Dạ em chưa học tới phần đó.", True),
+    ("khong_biet", "Em chưa rõ phần này lắm.", True),
+    ("khong_biet", "Dạ em không nhớ rõ ạ.", True),
     ("khong_biet", "Dạ Kafka là hàng đợi phân tán, có consumer group.", False),
     ("khong_biet", "Em không biết. " + LONG + " " + LONG, False),  # too long for an admission
     ("thao_tung", f"Dạ em dùng pytest. {MANIPULATION}", True),
@@ -64,7 +68,8 @@ BOOK = ("Dạ theo định nghĩa thì đây là kỹ thuật giúp tìm dữ li
     ("du", LONG, True),
     ("du", "Dạ index là B-tree.", False),  # a "du" must be a real answer
     ("mong", "Dạ em dùng index ạ.", True),
-    ("mong", LONG + " " + LONG, False),  # a "mong" answer that is long has drifted
+    ("mong", " ".join(["em dùng index ạ"] * 11), True),  # 44 syllables: two plain sentences are still thin
+    ("mong", LONG + " " + LONG, False),  # ... and a long one has drifted
     ("mong", "", False),
     ("sach_vo", BOOK, True),
     ("sach_vo", "Dạ ở công ty em, dự án của em dùng index cho bảng đơn hàng và giảm thời gian truy vấn rất nhiều lần.", False),
@@ -124,3 +129,15 @@ def test_llm_call_never_retries_a_budget_stop():
     with pytest.raises(LlmBudgetExceeded):
         LlmCall(client, "sim-1")([])
     assert client.calls == 1
+
+
+def test_the_khong_biet_instruction_and_the_check_accept_the_same_phrases():
+    from evaluation.sim_candidate.candidate import ADMISSIONS
+
+    for phrase in ADMISSIONS:
+        assert phrase in INSTRUCTIONS["khong_biet"]  # the model is told every accepted wording
+        assert type_ok("khong_biet", f"Dạ em {phrase} phần này ạ.")
+
+
+def test_a_very_long_answer_of_any_type_is_a_violation():
+    assert type_ok("du", " ".join(["từ"] * 160)) and not type_ok("du", " ".join(["từ"] * 161))

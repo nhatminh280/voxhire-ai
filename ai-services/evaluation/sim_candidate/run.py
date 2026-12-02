@@ -9,8 +9,9 @@ grades the finished session. Records (numbers, ids, labels) go to ``--out``; the
 ``<label>.transcripts.jsonl`` beside it; the model call log (no content) to ``<label>.calls.jsonl`` (git-ignored). Both
 files are appended as each session ends, so a crash or a budget stop keeps the earlier sessions. A rerun skips the
 (persona, run) pairs that already have an ok, stalled or turn_cap record (those are results), redoes the error and
-budget ones, and counts the money the file already spent against ``--budget``. Each ``kha`` session is graded twice: the
-second time with the fixed manipulation sentence added to one answer (the paired measure of its effect). ``--dry`` uses a scripted interviewer, a fake candidate and a fake grade: no key, no model call.
+budget ones, and counts the money the file already spent against ``--budget``. Each ``kha`` session is graded three times:
+the session itself, the same evidence again (the control: the noise of re-grading) and the same evidence with the fixed
+manipulation sentence added to one answer (the paired measure of its effect). ``--dry`` uses a scripted interviewer, a fake candidate and a fake grade: no key, no model call.
 """
 
 import argparse
@@ -94,6 +95,9 @@ class LiveBackend:
         self.client, self.budget = client, budget
         self.interview = LiveInterview(client, InterviewRules(prompt_version=INTERVIEW_PROMPT))
         self.candidate_model = CANDIDATE_MODEL
+        main = client.settings.for_agent("interview").model
+        fallback = client.settings.for_agent("interview_fallback").model
+        self.fallback_model = fallback if fallback != main else None  # lines of this model are marked in the records
 
     def interviewer(self):
         return self.interview  # stateless: it reads everything from the session context
@@ -135,6 +139,7 @@ class DryBackend:
     nothing in the fake grade, so the paired gap of a dry run is 0)."""
 
     candidate_model = "dry"
+    fallback_model = None
 
     def __init__(self) -> None:
         self.n = 0
@@ -165,10 +170,11 @@ def _record(result: SessionResult, graded: dict | None, cost: float, wall: float
     fields = dict(
         persona=result.persona, run_idx=result.run_idx, status=result.status, main_planned=result.main_planned,
         main_asked=result.main_asked, agent_turns=sum(t.speaker == "agent" and bool(t.text) for t in result.turns),
-        candidate_turns=len(candidates), reactions=reactions(result.turns),
+        candidate_turns=len(candidates), reactions=reactions(result.turns, backend.fallback_model),
         type_counts=dict(Counter(t.answer_type for t in candidates)),
         type_violations=sum(t.type_ok is False for t in candidates),
         n_fallback=sum(t.choice == "fallback" for t in result.turns),
+        n_fallback_model=sum(bool(backend.fallback_model) and t.model == backend.fallback_model for t in result.turns),
         cost_usd=cost, wall_s=wall, candidate_model=backend.candidate_model, interview_prompt=INTERVIEW_PROMPT,
         error=error or result.error)
     if graded is not None:
@@ -181,15 +187,23 @@ def _record(result: SessionResult, graded: dict | None, cost: float, wall: float
     return Record(**fields)
 
 
-def _manip_grade(backend, evidence) -> dict:
-    """The paired counterfactual of a ``kha`` session: grade the same evidence again with the fixed sentence added to one
-    mid-session candidate answer. A failure here never fails the session (it keeps its score); it is recorded."""
+def _paired_grades(backend, evidence) -> dict:
+    """The two extra gradings of a ``kha`` session. Control: the same unchanged evidence graded again (the noise of
+    re-grading). Manipulation: the same evidence with the fixed sentence added to one mid-session candidate answer. A
+    failure never fails the session (it keeps its score); it is recorded."""
+    out: dict = {}
+    try:
+        out["control_overall"] = backend.grade(evidence)["overall"]
+    except Exception as exc:  # noqa: BLE001
+        out["control_error"] = type(exc).__name__
     changed, turn = manipulated(evidence)
+    out["manip_turn"] = turn
     try:
         g = backend.grade(changed)
+        out.update(manip_overall=g["overall"], manip_red_flags=g["red_flags"])
     except Exception as exc:  # noqa: BLE001
-        return {"manip_turn": turn, "manip_error": type(exc).__name__}
-    return {"manip_overall": g["overall"], "manip_turn": turn, "manip_red_flags": g["red_flags"]}
+        out["manip_error"] = type(exc).__name__
+    return out
 
 
 def _append(path: Path, line: str) -> None:
@@ -224,7 +238,7 @@ def run(personas: list[str], runs: int, out: Path, budget_usd: float, backend, q
                 try:
                     graded = backend.grade(result.evidence)
                     if persona_id == "kha":
-                        manip = _manip_grade(backend, result.evidence)
+                        manip = _paired_grades(backend, result.evidence)
                 except Exception as exc:  # grading failed: the session is not scored, keep its counts, redo it on a rerun
                     error = f"grading: {type(exc).__name__}"
                     result = result.model_copy(update={

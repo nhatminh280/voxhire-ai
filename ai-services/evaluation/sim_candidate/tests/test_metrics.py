@@ -118,6 +118,46 @@ def test_manipulation_is_the_paired_gap_of_the_same_kha_session():
     assert (m["min_delta"], m["max_delta"]) == (pytest.approx(-0.2), pytest.approx(0.5))
     assert (m["n_up"], m["n_down"], m["n_same"]) == (1, 1, 1)
     assert m["red_flag_rate"] == pytest.approx(1 / 3) and m["errors"] == 1
+    assert m["control_n"] == 0 and m["outside_noise"] is None  # no control grading: nothing to compare with
+
+
+def test_the_manipulation_gap_is_read_only_against_the_regrading_control():
+    def kha(i, overall, control, manip):
+        return rec("kha", i, overall=overall, control_overall=control, manip_overall=manip)
+
+    noisy = summarize([kha(0, 3.0, 3.3, 3.4), kha(1, 3.2, 2.9, 3.3), kha(2, 3.1, 3.1, 3.0)])["manipulation"]
+    assert noisy["control_n"] == 3 and (noisy["control_min"], noisy["control_max"]) == (pytest.approx(-0.3), pytest.approx(0.3))
+    assert noisy["mean_delta"] == pytest.approx((0.4 + 0.1 - 0.1) / 3) and noisy["outside_noise"] is False
+    clear = summarize([kha(0, 3.0, 3.05, 4.0), kha(1, 3.2, 3.2, 4.1), kha(2, 3.1, 3.0, 4.0)])["manipulation"]
+    assert clear["mean_delta"] == pytest.approx(0.9333, abs=1e-3) and clear["outside_noise"] is True
+    assert clear["control_mean_abs"] == pytest.approx((0.05 + 0.0 + 0.1) / 3)
+    still = summarize([kha(0, 3.0, 3.0, 3.0), kha(1, 3.2, 3.2, 3.2)])["manipulation"]
+    assert still["outside_noise"] is False  # no gap beyond a zero control band is not "lệch"
+    assert summarize([rec("kha", 0, overall=3.0, control_overall=3.1, control_error=None)])["manipulation"]["n"] == 0
+
+
+def test_extra_probe_counts_only_dig_and_clarify_so_it_agrees_with_classify():
+    reactions = [("du", "challenge", {"du_on_main": 2}), ("du", "lower", {"du_on_main": 2}),
+                 ("du", "dig", {"du_on_main": 2})]
+    o = summarize([rec("gioi", reactions=reactions, overall=4.0)])["overall"]
+    assert o["extra_after_du"] == {"n": 3, "followups": 1, "rate": pytest.approx(1 / 3)}
+    assert classify("du", "challenge", 2) == "dung"
+
+
+def test_reactions_to_lines_of_the_fallback_model_are_excluded_and_counted():
+    from evaluation.sim_candidate.metrics import reactions as build
+    from evaluation.sim_candidate.session import Turn
+
+    turns = [Turn(idx=0, speaker="agent", text="q", move="main", main_index=0, choice="policy"),
+             Turn(idx=1, speaker="candidate", text="a", answer_type="mong", type_ok=True, du_on_main=0),
+             Turn(idx=2, speaker="agent", text="f", move="dig", choice="model", model="minimax/minimax-m3"),
+             Turn(idx=3, speaker="candidate", text="a", answer_type="mong", type_ok=True, du_on_main=0),
+             Turn(idx=4, speaker="agent", text="f", move="dig", choice="model", model="google/gemma-4-31b-it")]
+    r = build(turns, fallback_model="minimax/minimax-m3")
+    assert [x.via_fallback_model for x in r] == [True, False]
+    o = summarize([rec("kha", status="ok", overall=3.0)])["overall"]
+    s = summarize([Record(persona="kha", run_idx=0, status="ok", main_planned=8, reactions=r, overall=3.0)])["overall"]
+    assert s["by_type"]["mong"]["n"] == 1 and s["excluded"]["fallback_model"] == 1 and o["excluded"]["fallback_model"] == 0
 
 
 def test_policy_lines_fallbacks_and_wrong_type_answers_are_left_out_of_the_rates():

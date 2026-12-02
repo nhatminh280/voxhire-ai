@@ -73,7 +73,9 @@ class Turn(BaseModel):
     move-on) whatever move the model chose (that is kept in ``attempted_move``); the end of Q&A with no line is
     ``end_qa`` with an empty ``text``. ``choice`` says who decided the line: ``model`` (the model's own pick, including
     its ``next``), ``policy`` (a code rule: the follow-up quota, a fixed line, the next pre-written main question) or
-    ``fallback`` (a safe line after the model or the guard failed). ``quota_used`` / ``quota_limit``: follow-ups already
+    ``fallback`` (a safe line after the model or the guard failed). A fixed line that carries the model's call ids and no error
+    is the model's own choice that a rule rewrote (the thin-answer re-ask replacing its ``next``; its ``hint_request``): it
+    stays ``model``; for the re-ask ``move`` is ``next`` (what the model chose) and ``said_move`` the spoken ``answer_reask``. ``quota_used`` / ``quota_limit``: follow-ups already
     counted under the current main question when the agent was asked, and its limit. ``reason`` explains a policy line.
 
     ``is_followup``: for an agent line, it probes the previous answer (dig, clarify, challenge, lower); for a candidate
@@ -90,6 +92,8 @@ class Turn(BaseModel):
     is_followup: bool = False
     main_index: int | None = None  # agent only: set when the line is a main question
     attempted_move: str | None = None
+    said_move: str | None = None  # a model ``next`` that a code rule replaced by a fixed line: the line's own move
+    model: str | None = None  # the model that wrote the line (``QuestionDraft.model``), None for a code line
     final_source: str | None = None
     choice: Literal["model", "policy", "fallback"] | None = None
     reason: str | None = None
@@ -155,8 +159,28 @@ FALLBACK_SOURCES = frozenset({"safe_fallback", "fixed_fallback", "silent_fallbac
 
 
 def _choice(log) -> str:
-    source = log.final_source if log is not None else ""
-    return "model" if source in MODEL_SOURCES else "fallback" if source in FALLBACK_SOURCES else "policy"
+    """Who decided the line. A line with a model call behind it and no error is the model's, even when a rule then wrote
+    it as a fixed line (``QuestionDraft.llm_call_ids`` are copied onto the thin-answer re-ask and the hint refusal)."""
+    if log is None:
+        return "policy"
+    if log.final_source in FALLBACK_SOURCES:
+        return "fallback"
+    if log.final_source in MODEL_SOURCES or (log.llm_call_ids and not log.llm_error):
+        return "model"
+    return "policy"
+
+
+def _reason(choice: str, move: str, attempted: str | None, used: int | None, limit: int | None) -> str | None:
+    """Why a policy line was said: the rule that fired. A move-on says the move it carries (``admits_unknown``,
+    ``no_answer``: those rules run before the quota check), else ``quota`` when the follow-up limit is used up, else the
+    next pre-written main question."""
+    if choice != "policy":
+        return None
+    if move in ("main", "end_qa"):
+        if attempted:
+            return attempted
+        return "quota" if used is not None and limit is not None and used >= limit else "next_main"
+    return move
 
 
 def _label(log, text: str) -> tuple[str, str | None]:
@@ -208,15 +232,14 @@ def _agent_line(driver: Driver, job: SlowJob, now: float, turns: list[Turn]) -> 
         return None
     move, attempted = _label(log, spoken)
     choice = _choice(log)
-    main_like = move in ("main", "end_qa")
-    reason = None
-    if choice == "policy":
-        reason = "quota" if main_like and used is not None and limit is not None and used >= limit \
-            else (attempted or move if move not in ("main", "end_qa") else "next_main")
+    said = None
+    if choice == "model" and move == "answer_reask":  # the thin-answer rule replaced the model's ``next`` (agent.py)
+        said, move, attempted = move, "next", "next"
     return Turn(idx=len(turns), speaker="agent", text=spoken, move=move, is_followup=move in FOLLOW_UP_MOVES,
-                main_index=log.main_index if log is not None else None, attempted_move=attempted,
-                final_source=log.final_source if log is not None else None, choice=choice, reason=reason,
-                quota_used=used, quota_limit=limit)
+                main_index=log.main_index if log is not None else None, attempted_move=attempted, said_move=said,
+                model=(log.model or None) if log is not None else None,
+                final_source=log.final_source if log is not None else None, choice=choice,
+                reason=_reason(choice, move, attempted, used, limit), quota_used=used, quota_limit=limit)
 
 
 def _du_on_main(turns: list[Turn], answer_type: str) -> int:
