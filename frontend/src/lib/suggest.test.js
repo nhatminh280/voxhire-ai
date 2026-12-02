@@ -1,14 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appendSuggested, applySuggestion, changeTag, existingTexts, requestSuggestion } from './suggest.js'
+import { NEED_JD_OR_CV, SUGGEST_FAILED, appendSuggested, applySuggestion, changeTag, existingTexts, requestSuggestion, suggestErrorText } from './suggest.js'
 
 const OLD = [
   { id: 'q1', text: 'Tell me about yourself', tag: 'behavioral', must_ask: true },
   { id: 'q2', text: '  What is a mutex?  ', tag: 'qa', must_ask: true },
 ]
 const NEW = [
-  { text: 'Explain a race condition', tag: 'qa', expected: 'shared state', competency: 'problem_solving', must_ask: true, followup: 'auto', est_minutes: 3 },
-  { text: 'A time you disagreed with a lead', tag: 'behavioral', expected: 'STAR', competency: 'collaboration', must_ask: true, followup: 'auto', est_minutes: 3 },
+  { text: 'Explain a race condition', tag: 'qa', expected: 'shared state', competency: 'problem_solving', must_ask: false, followup: 'auto', est_minutes: 3 },
+  { text: 'A time you disagreed with a lead', tag: 'behavioral', expected: 'STAR', competency: 'collaboration', must_ask: false, followup: 'auto', est_minutes: 3 },
 ]
 
 test('appends at the end and leaves existing questions untouched', () => {
@@ -32,7 +32,7 @@ test('keeps every field the server returned, including competency', () => {
   const [a] = appendSuggested([], NEW)
   assert.equal(a.competency, 'problem_solving')
   assert.equal(a.expected, 'shared state')
-  assert.equal(a.must_ask, true)
+  assert.equal(a.must_ask, false) // AI suggestions are not must-ask until HR ticks them (03/12)
   assert.equal(a.followup, 'auto')
   assert.equal(a.est_minutes, 3)
   assert.equal(a.tag, 'qa')
@@ -155,4 +155,24 @@ test('requestSuggestion: sends the sid and the existing texts to the request', a
     getNow: () => editor(OLD), isAlive: () => true,
   })
   assert.deepEqual(seen, [['s1', ['a?']]])
+})
+
+test('suggestErrorText: no JD and no CV gets its own message; other errors keep theirs', () => {
+  const errText = (e) => `text:${e.detail}`
+  const err = (status, detail) => Object.assign(new Error('x'), { status, detail })
+  assert.equal(suggestErrorText(err(422, 'need_jd_or_cv'), errText), NEED_JD_OR_CV)
+  assert.equal(NEED_JD_OR_CV, 'Add a JD or CV to the case first so the AI can suggest questions')
+  assert.equal(suggestErrorText(err(422, 'not_screening'), errText), 'text:not_screening')
+  assert.equal(suggestErrorText(err(409, 'content_locked'), errText), 'text:content_locked')
+  assert.equal(suggestErrorText(err(503, 'ai_unavailable'), errText), SUGGEST_FAILED)
+  assert.equal(suggestErrorText(err(409, 'need_jd_or_cv'), errText), 'text:need_jd_or_cv') // only the 422 is the new case
+  assert.equal(suggestErrorText(new TypeError('network'), errText), SUGGEST_FAILED)
+  assert.equal(suggestErrorText(undefined, errText), SUGGEST_FAILED)
+})
+
+test('requestSuggestion: the need_jd_or_cv error propagates and maps to the new toast', async () => {
+  const err = Object.assign(new Error('need_jd_or_cv'), { status: 422, detail: 'need_jd_or_cv' })
+  await assert.rejects(requestSuggestion({
+    sid: 's1', existing: [], post: async () => { throw err }, getNow: () => editor(OLD), isAlive: () => true,
+  }), (e) => suggestErrorText(e, String) === NEED_JD_OR_CV)
 })

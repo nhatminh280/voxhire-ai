@@ -49,6 +49,15 @@ export async function requestSuggestion({ sid, existing, post, getNow, isAlive, 
   return { kind: 'added', structure, openIndex, onChange: now.onChange }
 }
 
+// The toast for a failed request. Only the errors HR can act on say why (a locked or non-screening session, a case with
+// no JD and no CV); anything else is the generic "write them by hand". `errText` turns a detail into words.
+export const NEED_JD_OR_CV = 'Add a JD or CV to the case first so the AI can suggest questions'
+export const SUGGEST_FAILED = 'AI could not suggest questions — please write them by hand.'
+export function suggestErrorText(e, errText) {
+  if (e?.status === 422 && e?.detail === 'need_jd_or_cv') return NEED_JD_OR_CV
+  return e?.status === 409 || e?.status === 422 ? errText(e) : SUGGEST_FAILED
+}
+
 // A new tag drops the hidden `competency` (the AI sets one the editor never shows), so the grader falls back to the
 // column of the tag HR can see. The same tag returns the very same question.
 export function changeTag(question, tag) {

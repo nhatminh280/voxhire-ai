@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../../lib/api.js'
-import { changeTag, existingTexts, requestSuggestion } from '../../lib/suggest.js'
+import { changeTag, existingTexts, requestSuggestion, suggestErrorText } from '../../lib/suggest.js'
 import { LANG_LABEL } from '../../lib/format.js'
 import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch, useToast } from '../../components/ui.jsx'
 
@@ -137,7 +137,7 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
       if (out.kind === 'locked') toast('The questions are locked now, so the AI suggestions were not added')
       else if (out.kind === 'added') { out.onChange(out.structure); setOpen(out.openIndex) }
     } catch (e) {
-      if (alive.current) toast(e?.status === 409 || e?.status === 422 ? errText(e) : 'AI could not suggest questions — please write them by hand.', true)
+      if (alive.current) toast(suggestErrorText(e, errText), true)
     } finally { if (alive.current) setSuggesting(false) }
   }
   const total = sc.questions.reduce((n, q) => n + (+q.est_minutes || 0), 0)
