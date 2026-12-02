@@ -6,8 +6,8 @@ or a failed step still gives questions, from the JD alone. Step 2 is one model c
 shapes gemma was seen to return. The call is repeated ONCE when no question was kept and at least one item had no usable
 tag or text (a shape problem; an empty answer also counts). When every item was usable but all duplicated HR's questions,
 there is no retry. The client's deadline bounds the retry. Code then drops empty and
-duplicate questions, cuts the text, and falls back to a default competency. Suggestions are ``must_ask`` like HR's
-"+ Add". Any failure returns ``None`` and never raises: HR keeps typing by hand. Logs carry ids and counts only.
+duplicate questions, cuts the text, and falls back to a default competency. Suggestions are NOT ``must_ask`` (user
+decision 03/12): HR ticks the ones that must be asked. Any failure returns ``None`` and never raises: HR keeps typing by hand. Logs carry ids and counts only.
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ class SuggestedQuestion(BaseModel):
     tag: Literal["qa", "behavioral"]
     expected: str  # the points joined with "; " (the backend's coverage check splits on ";")
     competency: ScoreColumn
-    must_ask: bool = True  # the same default as HR's "+ Add": HR expects the suggestions to be asked and can untick
+    must_ask: bool = False  # user decision 03/12: a suggestion is optional until HR ticks it (HR's "+ Add" is must-ask)
     followup: Literal["auto", "off"] = "auto"
     est_minutes: int = _EST_MINUTES
 

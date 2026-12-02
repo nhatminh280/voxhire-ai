@@ -56,7 +56,7 @@ def test_good_key_returns_the_questions_in_the_stored_shape(http, monkeypatch):
     assert all(set(q) == QUESTION_KEYS for q in got["questions"])
     assert [q["tag"] for q in got["questions"]] == ["qa"] * 3 + ["behavioral"] * 2
     first = got["questions"][0]
-    assert first["must_ask"] is True and first["followup"] == "auto" and first["est_minutes"] == 3
+    assert first["must_ask"] is False and first["followup"] == "auto" and first["est_minutes"] == 3
     assert first["competency"] == "technical_depth" and first["expected"] == "ý một; ý hai"
     assert all(c[2] == "suggest-s-123" for c in fake.calls)  # the call log is keyed by the session
     assert "- Giới thiệu về bản thân?" in fake.calls[-1][1][1]["content"]  # `existing` reached the prompt
@@ -72,6 +72,24 @@ def test_language_level_and_cv_are_optional(http, monkeypatch):
 def test_a_missing_required_field_is_422(http, missing):
     body = {k: v for k, v in BODY.items() if k != missing}
     assert http.post(URL, json=body, headers=KEY).status_code == 422
+
+
+@pytest.mark.parametrize("jd, cv", [("", ""), ("   ", "\n\t "), ("", "  ")], ids=["empty", "blank", "blank_cv"])
+def test_no_jd_and_no_cv_is_422_without_any_model_call(http, monkeypatch, caplog, jd, cv):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(bridge_suggest, "_client", lambda deadline: pytest.fail("the LLM client was built"))
+    monkeypatch.setattr(bridge_router, "suggest_for_session", lambda *a: pytest.fail("the suggestion ran"))
+    r = http.post(URL, json={**BODY, "jd": jd, "cv": cv}, headers=KEY)
+    assert r.status_code == 422 and r.json() == {"detail": "need_jd_or_cv"}  # not the 503 of a failure
+    assert "s-123" in caplog.text
+
+
+@pytest.mark.parametrize("jd, cv", [("Python", ""), ("", "Xây dựng pipeline RAG"), ("  ", "x")])
+def test_a_jd_or_a_cv_alone_is_enough(http, monkeypatch, jd, cv):
+    fake = _Fake()
+    monkeypatch.setattr(bridge_suggest, "_client", lambda deadline: fake)
+    assert http.post(URL, json={**BODY, "jd": jd, "cv": cv}, headers=KEY).status_code == 200
+    assert fake.calls
 
 
 def test_model_failure_is_503_and_the_log_has_no_candidate_text(http, monkeypatch, caplog):

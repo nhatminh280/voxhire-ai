@@ -166,14 +166,19 @@ class SuggestQuestionsOut(BaseModel):
 @router.post("/suggest-questions", response_model=SuggestQuestionsOut)
 async def suggest_questions_route(body: SuggestQuestionsIn) -> SuggestQuestionsOut:
     """3 technical (`qa`) and 2 behavioral questions for the P2 editor, from the CV and JD, each in the shape the
-    backend stores (no `id`): `{text, tag, expected, competency, must_ask: true, followup: "auto", est_minutes: 3}`.
+    backend stores (no `id`): `{text, tag, expected, competency, must_ask: false, followup: "auto", est_minutes: 3}`
+    (a suggestion is not must-ask until HR ticks it; user decision 03/12).
     Body: `{session_id, position, jd, cv, language ("vi"|"en"), level?, existing: [text]}`; `existing` questions are not
     repeated. Fewer than five questions can come back (checks drop duplicates and empty ones).
 
-    200 `{questions}`; 503 (`suggest_unavailable`) on any failure, no question left, after `SUGGEST_TIMEOUT_S`, and always
+    200 `{questions}`; 422 (`need_jd_or_cv`) when `jd` and `cv` are both empty or only whitespace (no model call; the
+    backend already checks this, so it is a second guard); 503 (`suggest_unavailable`) on any failure, no question left, after `SUGGEST_TIMEOUT_S`, and always
     under `LLM_PROVIDER=mock` (no paid call from a mock stack, like `/evaluate`). Limits (422 above): `session_id` 100 chars, `position` 200, `jd`/`cv` 100000 chars each, `language` and `level` 20 chars,
     `existing` 40 items of 1000 chars.
     Logs carry ids, counts and the error type only, never CV, JD or question text."""
+    if not (body.jd.strip() or body.cv.strip()):
+        logger.info("bridge suggest: no jd or cv session=%s", body.session_id[:MAX_ID_CHARS])
+        raise HTTPException(status_code=422, detail="need_jd_or_cv")
     deadline = time.monotonic() + SUGGEST_DEADLINE_S
     try:
         questions = await asyncio.wait_for(

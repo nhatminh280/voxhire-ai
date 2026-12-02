@@ -97,7 +97,7 @@ def test_three_technical_and_two_behavioral_in_the_stored_shape():
     dumped = got[0].model_dump(mode="json")
     assert dumped == {
         "text": "Bạn đã đo chất lượng truy xuất của pipeline RAG thế nào?", "tag": "qa", "expected": "ý một; ý hai",
-        "competency": "technical_depth", "must_ask": True, "followup": "auto", "est_minutes": 3,
+        "competency": "technical_depth", "must_ask": False, "followup": "auto", "est_minutes": 3,
     }
     assert "id" not in dumped
     assert fake.agents() == ["cv_analysis", "suggest_questions"]  # one call each, no retry
@@ -414,9 +414,9 @@ def test_log_normalized_is_zero_for_correct_items(caplog):
     assert "normalized=0" in caplog.text
 
 
-def test_suggestions_are_must_ask_like_the_add_button():
+def test_suggestions_are_not_must_ask_until_hr_ticks_them():  # user decision 03/12
     got = _run(_Seq([_five()]))[1]
-    assert all(q.must_ask is True for q in got)
+    assert got and all(q.must_ask is False for q in got)
 
 
 def test_prompt_rules_language_of_expected_level_facts_and_behavioral_variety():
