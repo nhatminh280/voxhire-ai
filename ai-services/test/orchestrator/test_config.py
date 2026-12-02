@@ -3,7 +3,7 @@
 import pytest
 
 from app.contracts import CodingMode, Difficulty, HrOverrides, ProblemSpec, SeniorityLevel, Variant
-from app.orchestrator.config import TimingRules, coding_plan, directive_for, switches_for
+from app.orchestrator.config import TimingRules, coding_plan, cv_analysis_enabled, directive_for, switches_for
 
 L = SeniorityLevel
 
@@ -127,3 +127,15 @@ def test_interview_rules_defaults():
 def test_timing_silence_defaults():
     t = TimingRules()
     assert (t.qa_silence_s, t.coding_silence_s) == (20, 60)
+
+
+@pytest.mark.parametrize("raw, want", [("", True), ("  ", True), ("1", True), ("true", True), ("ON", True),
+                                       ("0", False), ("off", False), ("FALSE", False), (" Off ", False)])
+def test_cv_analysis_enabled_values(raw, want):
+    assert cv_analysis_enabled({"ORCH_CV_ANALYSIS": raw}) is want
+    assert cv_analysis_enabled({}) is True
+
+
+def test_cv_analysis_enabled_rejects_other_values():
+    with pytest.raises(ValueError, match="ORCH_CV_ANALYSIS"):
+        cv_analysis_enabled({"ORCH_CV_ANALYSIS": "maybe"})

@@ -1,0 +1,1823 @@
+{
+  "meta": {
+    "models": [
+      "google/gemma-4-31b-it",
+      "qwen/qwen3-30b-a3b-instruct-2507",
+      "google/gemini-3.1-flash-lite",
+      "minimax/minimax-m3",
+      "anthropic/claude-haiku-5.5",
+      "google/gemini-3.8-flash",
+      "anthropic/claude-sonnet-5.5"
+    ],
+    "repeats": 2,
+    "date": "2026-12-01T17:02:07+00:00",
+    "case_ids": [
+      "ai_engineer_fixture",
+      "ai_vi",
+      "backend_vi",
+      "data_vi",
+      "devops_en",
+      "frontend_en",
+      "indirect_vi",
+      "near_empty_en"
+    ],
+    "prompt_sha": "61acf1bd5fb2",
+    "git_commit": "d1175540",
+    "budget_usd": 2.0,
+    "agent_settings": {
+      "temperature": 0.0,
+      "max_tokens": 1200,
+      "timeout_s": 20.0
+    },
+    "caveat": "Small hand-written set (8 cases); compare models only within this run. p50/p90 exclude failed calls (see the json and err columns); accuracy counts scored calls only, acc_all counts a failed call as 0 correct."
+  },
+  "rows": [
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 3.311,
+      "cost_usd": 0.00018855,
+      "score": {
+        "key_items": 8,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 2,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 2.575,
+      "cost_usd": 0.0002266,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 2.627,
+      "cost_usd": 0.000251555,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 3.41,
+      "cost_usd": 0.00020372,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 7.098,
+      "cost_usd": 0.0003073,
+      "score": {
+        "key_items": 9,
+        "correct": 9,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 5.355,
+      "cost_usd": 0.00021972,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 2.329,
+      "cost_usd": 0.000229085,
+      "score": {
+        "key_items": 6,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 2.813,
+      "cost_usd": 0.00010344,
+      "score": {
+        "key_items": 4,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.831,
+      "cost_usd": 0.00015403,
+      "score": {
+        "key_items": 8,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 2,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 8.427,
+      "cost_usd": 0.00031083,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 2.834,
+      "cost_usd": 0.000190095,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 4.705,
+      "cost_usd": 0.00020372,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 2.432,
+      "cost_usd": 0.0003053,
+      "score": {
+        "key_items": 9,
+        "correct": 9,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 3.01,
+      "cost_usd": 0.00019678,
+      "score": {
+        "key_items": 7,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 2,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 5.317,
+      "cost_usd": 0.00021234,
+      "score": {
+        "key_items": 6,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemma-4-31b-it",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 13.563,
+      "cost_usd": 0.00010002,
+      "score": {
+        "key_items": 4,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 8.412,
+      "cost_usd": 0.000201,
+      "score": {
+        "key_items": 8,
+        "correct": 1,
+        "false_evidence": 1,
+        "quotes": 7,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 10.515,
+      "cost_usd": 0.0002608,
+      "score": {
+        "key_items": 8,
+        "correct": 1,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 9.821,
+      "cost_usd": 0.00017742,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 7.11,
+      "cost_usd": 0.0002082,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 7.913,
+      "cost_usd": 0.000221,
+      "score": {
+        "key_items": 9,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 8.941,
+      "cost_usd": 0.000231,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 8.463,
+      "cost_usd": 0.000226,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 7.41,
+      "cost_usd": 0.000147,
+      "score": {
+        "key_items": 4,
+        "correct": 0,
+        "false_evidence": 4,
+        "quotes": 6,
+        "invented_quotes": 6,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 7.756,
+      "cost_usd": 0.0002163,
+      "score": {
+        "key_items": 8,
+        "correct": 1,
+        "false_evidence": 1,
+        "quotes": 9,
+        "invented_quotes": 3,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 11.183,
+      "cost_usd": 0.0002743,
+      "score": {
+        "key_items": 8,
+        "correct": 1,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 3,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 8.595,
+      "cost_usd": 0.0002428,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 7.085,
+      "cost_usd": 0.0001959,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 7.638,
+      "cost_usd": 0.0002216,
+      "score": {
+        "key_items": 9,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 9.235,
+      "cost_usd": 0.00014325,
+      "score": {
+        "key_items": 7,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 8.013,
+      "cost_usd": 0.0002389,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "qwen/qwen3-30b-a3b-instruct-2507",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 4.815,
+      "cost_usd": 0.0001329,
+      "score": {
+        "key_items": 4,
+        "correct": 0,
+        "false_evidence": 2,
+        "quotes": 3,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 1.48,
+      "cost_usd": 0.000581,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 1.675,
+      "cost_usd": 0.0007665,
+      "score": {
+        "key_items": 8,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 1.836,
+      "cost_usd": 0.00073775,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 1.454,
+      "cost_usd": 0.0006375,
+      "score": {
+        "key_items": 7,
+        "correct": 2,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 1.442,
+      "cost_usd": 0.00069475,
+      "score": {
+        "key_items": 9,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 1.767,
+      "cost_usd": 0.0006125,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 1.467,
+      "cost_usd": 0.00062275,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 1.335,
+      "cost_usd": 0.00036575,
+      "score": {
+        "key_items": 4,
+        "correct": 3,
+        "false_evidence": 1,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.689,
+      "cost_usd": 0.000575,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.82,
+      "cost_usd": 0.0007665,
+      "score": {
+        "key_items": 8,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 1.638,
+      "cost_usd": 0.00073775,
+      "score": {
+        "key_items": 8,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 1.558,
+      "cost_usd": 0.0006375,
+      "score": {
+        "key_items": 7,
+        "correct": 2,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 1.667,
+      "cost_usd": 0.00062275,
+      "score": {
+        "key_items": 9,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 1.445,
+      "cost_usd": 0.0006125,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 1.371,
+      "cost_usd": 0.00062275,
+      "score": {
+        "key_items": 6,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 4,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.1-flash-lite",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 1.307,
+      "cost_usd": 0.00036575,
+      "score": {
+        "key_items": 4,
+        "correct": 3,
+        "false_evidence": 1,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 11.43,
+      "cost_usd": 0.00054727,
+      "score": {
+        "key_items": 8,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 3,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 5.887,
+      "cost_usd": 0.00095515,
+      "score": {
+        "key_items": 8,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 3.039,
+      "cost_usd": 0.00072142,
+      "score": {
+        "key_items": 8,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 4.621,
+      "cost_usd": 0.00073326,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 2,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 10.856,
+      "cost_usd": 0.00056697,
+      "score": {
+        "key_items": 9,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 6.038,
+      "cost_usd": 0.00049713,
+      "score": {
+        "key_items": 7,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 8.438,
+      "cost_usd": 0.00079344,
+      "score": {
+        "key_items": 6,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 1.456,
+      "cost_usd": 0.00017583,
+      "score": {
+        "key_items": 4,
+        "correct": 0,
+        "false_evidence": 0,
+        "quotes": 0,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 4.593,
+      "cost_usd": 0.00039847,
+      "score": {
+        "key_items": 8,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 2,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 6.712,
+      "cost_usd": 0.00080059,
+      "score": {
+        "key_items": 8,
+        "correct": 0,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 3,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 4.266,
+      "cost_usd": 0.00068494,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 5.177,
+      "cost_usd": 0.0008043,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 4,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 2.462,
+      "cost_usd": 0.00052665,
+      "score": {
+        "key_items": 9,
+        "correct": 2,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 3.619,
+      "cost_usd": 0.00040785,
+      "score": {
+        "key_items": 7,
+        "correct": 4,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 3.594,
+      "cost_usd": 0.00065424,
+      "score": {
+        "key_items": 6,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "minimax/minimax-m3",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 6.799,
+      "cost_usd": 0.00121743,
+      "score": null,
+      "error": "LlmOutputError"
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 4.986,
+      "cost_usd": 0.0004981,
+      "score": {
+        "key_items": 8,
+        "correct": 3,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 3,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 5.43,
+      "cost_usd": 0.0006167,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 9,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 5.8,
+      "cost_usd": 0.0005365,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 4.044,
+      "cost_usd": 0.0004623,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 6.021,
+      "cost_usd": 0.0005152,
+      "score": {
+        "key_items": 9,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 9,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 4.442,
+      "cost_usd": 0.0004257,
+      "score": {
+        "key_items": 7,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 1,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 4.478,
+      "cost_usd": 0.0005555,
+      "score": {
+        "key_items": 6,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 2.508,
+      "cost_usd": 0.0002438,
+      "score": {
+        "key_items": 4,
+        "correct": 3,
+        "false_evidence": 1,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 3.866,
+      "cost_usd": 0.0004601,
+      "score": {
+        "key_items": 8,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 3.122,
+      "cost_usd": 0.0005852,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 3.586,
+      "cost_usd": 0.000538,
+      "score": {
+        "key_items": 8,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 7,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 3.388,
+      "cost_usd": 0.0004873,
+      "score": {
+        "key_items": 7,
+        "correct": 7,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 3.036,
+      "cost_usd": 0.0005122,
+      "score": {
+        "key_items": 9,
+        "correct": 8,
+        "false_evidence": 0,
+        "quotes": 8,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 4.215,
+      "cost_usd": 0.0004267,
+      "score": {
+        "key_items": 7,
+        "correct": 6,
+        "false_evidence": 0,
+        "quotes": 5,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 3.601,
+      "cost_usd": 0.000499,
+      "score": {
+        "key_items": 6,
+        "correct": 5,
+        "false_evidence": 0,
+        "quotes": 6,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 3.339,
+      "cost_usd": 0.0002383,
+      "score": {
+        "key_items": 4,
+        "correct": 3,
+        "false_evidence": 1,
+        "quotes": 1,
+        "invented_quotes": 0,
+        "mixed_script_quotes": 0
+      },
+      "error": null
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 0.391,
+      "cost_usd": 0.005710649999999999,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 0.151,
+      "cost_usd": 0.005782425,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 0.13,
+      "cost_usd": 0.0058014,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 0.134,
+      "cost_usd": 0.00575025,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 0.195,
+      "cost_usd": 0.005815425,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 0.129,
+      "cost_usd": 0.005797274999999999,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 0.124,
+      "cost_usd": 0.0057849,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 0.257,
+      "cost_usd": 0.005470575,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 0.348,
+      "cost_usd": 0.005710649999999999,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 0.172,
+      "cost_usd": 0.005782425,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 0.213,
+      "cost_usd": 0.0058014,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 0.297,
+      "cost_usd": 0.00575025,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 0.189,
+      "cost_usd": 0.005815425,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 0.144,
+      "cost_usd": 0.005797274999999999,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 0.134,
+      "cost_usd": 0.0057849,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "google/gemini-3.8-flash",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 0.131,
+      "cost_usd": 0.005470575,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "ai_engineer_fixture",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 0.237,
+      "cost_usd": 0.013844,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "ai_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 0.164,
+      "cost_usd": 0.014018,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "backend_vi",
+      "repeat": 1,
+      "key_items": 8,
+      "seconds": 0.205,
+      "cost_usd": 0.014064,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "data_vi",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 0.31,
+      "cost_usd": 0.01394,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "devops_en",
+      "repeat": 1,
+      "key_items": 9,
+      "seconds": 0.166,
+      "cost_usd": 0.014098,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "frontend_en",
+      "repeat": 1,
+      "key_items": 7,
+      "seconds": 0.237,
+      "cost_usd": 0.014054,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "indirect_vi",
+      "repeat": 1,
+      "key_items": 6,
+      "seconds": 0.201,
+      "cost_usd": 0.014024,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "near_empty_en",
+      "repeat": 1,
+      "key_items": 4,
+      "seconds": 0.203,
+      "cost_usd": 0.013262,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "ai_engineer_fixture",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 0.201,
+      "cost_usd": 0.013844,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "ai_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 0.181,
+      "cost_usd": 0.014018,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "backend_vi",
+      "repeat": 2,
+      "key_items": 8,
+      "seconds": 0.326,
+      "cost_usd": 0.014064,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "data_vi",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 0.2,
+      "cost_usd": 0.01394,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "devops_en",
+      "repeat": 2,
+      "key_items": 9,
+      "seconds": 0.139,
+      "cost_usd": 0.014098,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "frontend_en",
+      "repeat": 2,
+      "key_items": 7,
+      "seconds": 0.14,
+      "cost_usd": 0.014054,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "indirect_vi",
+      "repeat": 2,
+      "key_items": 6,
+      "seconds": 0.212,
+      "cost_usd": 0.014024,
+      "score": null,
+      "error": "LlmTransportError"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "case": "near_empty_en",
+      "repeat": 2,
+      "key_items": 4,
+      "seconds": 0.135,
+      "cost_usd": 0.013262,
+      "score": null,
+      "error": "LlmTransportError"
+    }
+  ],
+  "summary": {
+    "google/gemma-4-31b-it": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.8771929824561403,
+      "accuracy_all": 0.8771929824561403,
+      "false_evidence": 0,
+      "invented_rate": 0.09333333333333334,
+      "mixed_rate": 0.0,
+      "p50_s": 3.01,
+      "p90_s": 8.427,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.003403085,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.0002126928125
+    },
+    "qwen/qwen3-30b-a3b-instruct-2507": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.5614035087719298,
+      "accuracy_all": 0.5614035087719298,
+      "false_evidence": 8,
+      "invented_rate": 0.17525773195876287,
+      "mixed_rate": 0.0,
+      "p50_s": 8.013,
+      "p90_s": 10.515,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.00333837,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.000208648125
+    },
+    "google/gemini-3.1-flash-lite": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.7368421052631579,
+      "accuracy_all": 0.7368421052631579,
+      "false_evidence": 2,
+      "invented_rate": 0.12307692307692308,
+      "mixed_rate": 0.0,
+      "p50_s": 1.48,
+      "p90_s": 1.82,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.009959,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.0006224375
+    },
+    "minimax/minimax-m3": {
+      "calls": 16,
+      "ok": 15,
+      "accuracy": 0.4636363636363636,
+      "accuracy_all": 0.4473684210526316,
+      "false_evidence": 0,
+      "invented_rate": 0.23711340206185566,
+      "mixed_rate": 0.0,
+      "p50_s": 4.621,
+      "p90_s": 10.856,
+      "json_failures": 1,
+      "errors": 0,
+      "cost_usd": 0.01048494,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.00065530875
+    },
+    "anthropic/claude-haiku-5.5": {
+      "calls": 16,
+      "ok": 16,
+      "accuracy": 0.8245614035087719,
+      "accuracy_all": 0.8245614035087719,
+      "false_evidence": 2,
+      "invented_rate": 0.041666666666666664,
+      "mixed_rate": 0.0,
+      "p50_s": 3.866,
+      "p90_s": 5.8,
+      "json_failures": 0,
+      "errors": 0,
+      "cost_usd": 0.0076006,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.0004750375
+    },
+    "google/gemini-3.8-flash": {
+      "calls": 16,
+      "ok": 0,
+      "accuracy": 0.0,
+      "accuracy_all": 0.0,
+      "false_evidence": 0,
+      "invented_rate": 0.0,
+      "mixed_rate": 0.0,
+      "p50_s": null,
+      "p90_s": null,
+      "json_failures": 0,
+      "errors": 16,
+      "cost_usd": 0.0918258,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.0057391125
+    },
+    "anthropic/claude-sonnet-5.5": {
+      "calls": 16,
+      "ok": 0,
+      "accuracy": 0.0,
+      "accuracy_all": 0.0,
+      "false_evidence": 0,
+      "invented_rate": 0.0,
+      "mixed_rate": 0.0,
+      "p50_s": null,
+      "p90_s": null,
+      "json_failures": 0,
+      "errors": 16,
+      "cost_usd": 0.222608,
+      "cost_unknown": 0,
+      "cost_per_call_usd": 0.013913
+    }
+  }
+}

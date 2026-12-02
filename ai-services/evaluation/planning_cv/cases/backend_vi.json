@@ -1,0 +1,80 @@
+{
+  "id": "backend_vi",
+  "lang": "vi",
+  "position": "Backend Engineer (Java)",
+  "level": "mid",
+  "jd": "# Backend Engineer (Java) - Công ty Cổ phần Phần mềm Sao Việt (giả định)\n\n## Về vị trí\nBạn sẽ tham gia đội phát triển nền tảng thanh toán nội bộ, xây dựng và vận hành các dịch vụ REST phục vụ ứng dụng di động và web.\n\n## Trách nhiệm\n- Thiết kế và phát triển dịch vụ backend bằng Java 17 và Spring Boot.\n- Thiết kế schema, tối ưu truy vấn trên PostgreSQL; dùng Redis để cache dữ liệu nóng.\n- Đóng gói bằng Docker, triển khai lên cụm Kubernetes cùng đội DevOps.\n- Giao tiếp giữa các dịch vụ bằng gRPC; viết REST API rõ ràng, có tài liệu.\n- Viết test tự động, tham gia review code.\n\n## Yêu cầu\n- Từ 3 năm kinh nghiệm backend, thành thạo Java và Spring Boot.\n- Hiểu biết tốt về PostgreSQL và Redis.\n- Đã làm việc với Docker; biết Kubernetes là một lợi thế lớn.\n- Có kinh nghiệm với dịch vụ trên đám mây (AWS hoặc tương đương).\n- Giao tiếp tốt, chủ động trao đổi trong nhóm.\n",
+  "cv": "Trần Quốc Bảo\nBackend Developer | bao.tran@example.com | 0900 000 111\n\nTÓM TẮT\nKỹ sư backend 4 năm kinh nghiệm, tập trung vào dịch vụ web cho thương mại điện tử.\n\nKINH NGHIỆM\nCông ty TNHH Giải pháp Hải Đăng (giả định) — Backend Developer (06/2021 - nay)\n- Xây dựng 6 dịch vụ REST bằng Java 11 và Spring Boot cho hệ thống đặt hàng, xử lý khoảng 40.000 đơn mỗi ngày.\n- Tối ưu các truy vấn chậm trên PostgreSQL, giảm thời gian phản hồi trang danh sách đơn từ 1,8 giây xuống 400 ms.\n- Dùng Redis để cache giỏ hàng và danh mục sản phẩm, giảm 60% số truy vấn vào cơ sở dữ liệu.\n- Đóng gói dịch vụ bằng Docker và viết pipeline build trên Jenkins.\n- Viết unit test với JUnit 5, giữ độ phủ trên 75%.\n\nCông ty Phần mềm Lạc Hồng (giả định) — Thực tập sinh (01/2021 - 05/2021)\n- Sửa lỗi và viết API nhỏ bằng Spring MVC cho hệ thống quản lý kho.\n\nHỌC VẤN\nCử nhân Công nghệ thông tin, Đại học Công nghệ Đông Á (giả định), 2017 - 2021\n\nKỸ NĂNG\nJava, Spring Boot, PostgreSQL, Redis, Docker, Jenkins, Git, REST API\n",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Bạn đã tối ưu truy vấn PostgreSQL chậm như thế nào? Hãy kể một ví dụ cụ thể.",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "Bạn dùng Redis để cache dữ liệu nào và xử lý việc cache hết hạn ra sao?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q3",
+      "text": "Kể về một lần hệ thống gặp sự cố trên môi trường chạy thật và cách bạn xử lý.",
+      "competency": "problem_solving"
+    },
+    {
+      "id": "q4",
+      "text": "Bạn trao đổi thế nào với đội di động khi cần thay đổi hợp đồng API?",
+      "competency": "communication"
+    }
+  ],
+  "key": {
+    "evidenced": [
+      {
+        "skill": "Java",
+        "aliases": [
+          "Java 11"
+        ]
+      },
+      {
+        "skill": "Spring Boot",
+        "aliases": [
+          "Spring",
+          "Spring MVC"
+        ]
+      },
+      {
+        "skill": "PostgreSQL",
+        "aliases": [
+          "Postgres"
+        ]
+      },
+      {
+        "skill": "Redis",
+        "aliases": []
+      },
+      {
+        "skill": "Docker",
+        "aliases": []
+      }
+    ],
+    "gaps": [
+      {
+        "skill": "Kubernetes",
+        "aliases": [
+          "k8s"
+        ]
+      },
+      {
+        "skill": "gRPC",
+        "aliases": []
+      },
+      {
+        "skill": "AWS",
+        "aliases": [
+          "đám mây",
+          "cloud"
+        ]
+      }
+    ]
+  }
+}

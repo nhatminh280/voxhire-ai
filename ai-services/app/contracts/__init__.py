@@ -203,6 +203,7 @@ from app.contracts.events import (  # noqa: F401
     WorkerDegraded,
     WorkerLost,
     JobLost,
+    CvPlanReady,
     ProctorCheckpoints,
     WorkerClosed,
     TranscriptRevised,

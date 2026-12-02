@@ -7,7 +7,10 @@ Pure: no I/O, no clock ("now" is ``ctx.turn_requested_at``), the context is neve
 
 from __future__ import annotations
 
-from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewState, QuestionLog, SessionPhase, TranscriptTurn
+import re
+import unicodedata
+
+from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewState, QaQuestion, QuestionLog, SessionPhase, TranscriptTurn
 from app.agents.interview_core.detect import detect
 from app.agents.interview_core.moves import has_kinds
 from app.agents.interview_core.policy import counted_followups, followup_limit
@@ -51,11 +54,9 @@ def _left(seconds: float) -> str:
 def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     p = qa_progress(ctx)
     planned = planned_qa(ctx)  # B11: the HR-approved set when there is one (same list as qa_progress)
-    skill = p.current_main.skill if p.current_main else None
     head = [f"- **Vị trí:** {ctx.request.position}. JD: "
             f"{', '.join(s.name for s in ctx.plan.jd_skills) if ctx.plan else ''}."]
-    # M4: a must-ask question's skill is "HR"; its competency names the CV evidence to show
-    cv = _cv(ctx, (p.current_main.competency or skill) if p.current_main else None)
+    cv = _cv(ctx, p.current_main)
     if cv:
         head.append(f"- **CV:** {cv}")
     parts = []
@@ -90,11 +91,36 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     return render()
 
 
-def _cv(ctx: InterviewContext, skill: str | None) -> str:
-    if skill and ctx.plan:
-        found = [e.evidence for e in ctx.plan.skill_evidence if e.name.casefold() == skill.casefold()]
+def _fold(text: str) -> str:
+    """Strip + NFC + casefold: the key two skill or competency names are compared by."""
+    return unicodedata.normalize("NFC", text.strip()).casefold()
+
+
+def _names(text: str, name: str) -> bool:
+    """``name`` appears in ``text`` as a whole word: no letter or digit right before or after (so "Java" is not in
+    "JavaScript", while "C++", ".NET", "CI/CD" and "Node.js" still match; ``\\b`` fails on a name edged by a symbol).
+    A ``++`` or ``#`` right after also counts as part of the word, so the skill "C" is not in "C++" or "C#" (a single
+    ``+`` does not: "Java+Spring" has Java)."""
+    text, name = unicodedata.normalize("NFC", text), unicodedata.normalize("NFC", name.strip())
+    if not name:  # a blank name would match every question
+        return False
+    return re.search(rf"(?<![^\W_]){re.escape(name)}(?![^\W_]|\+\+|#)", text, re.IGNORECASE) is not None
+
+
+def _cv(ctx: InterviewContext, question: QaQuestion | None) -> str:
+    """The CV line: evidence of the skill the current question names, else of its competency, else a summary."""
+    evidence = [e for e in ctx.plan.skill_evidence if e.name.strip()] if ctx.plan else []
+    if question and evidence:
+        named = [e.evidence for e in evidence if _names(question.text, e.name)]
+        if named:
+            return "; ".join(named)[:_CV_FALLBACK_CHARS]
+        # M4: a must-ask question's skill is "HR"; its competency names the CV evidence to show
+        key = _fold(question.competency or question.skill or "")
+        found = [e.evidence for e in evidence if _fold(e.name) == key]
         if found:
-            return "; ".join(found)
+            return "; ".join(found)[:_CV_FALLBACK_CHARS]
+    if evidence:
+        return "; ".join(f"{e.name}: {e.evidence}" for e in evidence)[:_CV_FALLBACK_CHARS]
     return " ".join(ctx.request.cv.split())[:_CV_FALLBACK_CHARS]
 
 

@@ -1,8 +1,8 @@
 """v2: build the ``scheduled`` InterviewContext from a validated session body (spec 4.1).
 
-No port is called here: v2 has no Planning, no Assignment agent and no link, so the body is
-mapped straight onto the contracts the FSM already reads (``request.overrides``, ``directive``,
-``assignment``).
+No port is called here: v2 has no Assignment agent and no link, and the plan is not built here
+(it arrives later through the ``cv_plan_ready`` event), so the body is mapped straight onto the
+contracts the FSM already reads (``request.overrides``, ``directive``, ``assignment``).
 """
 
 from __future__ import annotations

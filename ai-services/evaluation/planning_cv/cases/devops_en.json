@@ -1,0 +1,93 @@
+{
+  "id": "devops_en",
+  "lang": "en",
+  "position": "DevOps Engineer",
+  "level": "senior",
+  "jd": "# Senior DevOps Engineer - Harborlight Payments (fictional)\n\n## About the role\nOwn the delivery platform for a payments product that runs on AWS and must stay up around the clock.\n\n## Responsibilities\n- Run and improve our Kubernetes clusters on AWS.\n- Define infrastructure as code with Terraform.\n- Build and maintain CI/CD pipelines for about thirty services.\n- Operate observability: metrics, dashboards and alerting with Prometheus and Grafana.\n- Automate server configuration with Ansible.\n- Move deployments to a GitOps model with ArgoCD.\n- Manage secrets with HashiCorp Vault.\n\n## Requirements\n- 5+ years in DevOps or SRE; strong Linux skills.\n- Production experience with Kubernetes, Terraform and AWS.\n- Mentor engineers and lead incident reviews.\n",
+  "cv": "Marcus Oyelaran\nSenior DevOps Engineer - marcus.o@example.com - Manchester, UK\n\nPROFILE\nSeven years in infrastructure and reliability, the last four running the platform of a mid-size SaaS company.\n\nEXPERIENCE\nTessellate Cloud Ltd (fictional) - Senior DevOps Engineer, 2021 - present\n- Operate six Kubernetes clusters on AWS (EKS) serving 25 microservices; led the upgrade from 1.21 to 1.27 with no customer downtime.\n- Wrote the whole network and cluster layer as Terraform modules, replacing 400 lines of hand-run scripts.\n- Rebuilt the CI/CD pipelines in GitHub Actions; median build time fell from 19 to 7 minutes.\n- Set up Prometheus and Grafana dashboards and on-call alerts; mean time to detect incidents dropped from 14 to 4 minutes.\n- Ran blameless post-incident reviews and mentored three junior engineers.\n\nCalloway Hosting (fictional) - Systems Administrator, 2018 - 2021\n- Managed 120 Linux servers (Ubuntu, CentOS), patching and backups, and wrote shell scripts for routine tasks.\n\nEDUCATION\nBSc Computer Networks, Northern Peaks University (fictional), 2018\n\nSKILLS\nKubernetes, AWS, Terraform, GitHub Actions, Prometheus, Grafana, Linux, Bash\n",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Walk me through how you upgraded the Kubernetes clusters without customer downtime.",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q2",
+      "text": "How do you structure Terraform modules so that several teams can share them safely?",
+      "competency": "technical_depth"
+    },
+    {
+      "id": "q3",
+      "text": "Describe the hardest production incident you handled and what changed afterwards.",
+      "competency": "problem_solving"
+    },
+    {
+      "id": "q4",
+      "text": "How do you run an incident review so that people speak openly?",
+      "competency": "communication"
+    }
+  ],
+  "key": {
+    "evidenced": [
+      {
+        "skill": "Kubernetes",
+        "aliases": [
+          "k8s"
+        ]
+      },
+      {
+        "skill": "AWS",
+        "aliases": [
+          "Amazon Web Services",
+          "EKS"
+        ]
+      },
+      {
+        "skill": "Terraform",
+        "aliases": [
+          "infrastructure as code",
+          "IaC"
+        ]
+      },
+      {
+        "skill": "CI/CD",
+        "aliases": [
+          "GitHub Actions",
+          "continuous integration"
+        ]
+      },
+      {
+        "skill": "Prometheus",
+        "aliases": [
+          "Grafana",
+          "observability",
+          "monitoring"
+        ]
+      },
+      {
+        "skill": "Linux",
+        "aliases": []
+      }
+    ],
+    "gaps": [
+      {
+        "skill": "Ansible",
+        "aliases": []
+      },
+      {
+        "skill": "ArgoCD",
+        "aliases": [
+          "Argo CD",
+          "GitOps"
+        ]
+      },
+      {
+        "skill": "HashiCorp Vault",
+        "aliases": [
+          "Vault",
+          "secrets management"
+        ]
+      }
+    ]
+  }
+}
