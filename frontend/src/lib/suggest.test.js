@@ -161,7 +161,7 @@ test('suggestErrorText: no JD and no CV gets its own message; other errors keep 
   const errText = (e) => `text:${e.detail}`
   const err = (status, detail) => Object.assign(new Error('x'), { status, detail })
   assert.equal(suggestErrorText(err(422, 'need_jd_or_cv'), errText), NEED_JD_OR_CV)
-  assert.equal(NEED_JD_OR_CV, 'Add a JD or CV to the case first so the AI can suggest questions')
+  assert.equal(NEED_JD_OR_CV, 'Add and save a JD or CV in the case first so the AI can suggest questions')
   assert.equal(suggestErrorText(err(422, 'not_screening'), errText), 'text:not_screening')
   assert.equal(suggestErrorText(err(409, 'content_locked'), errText), 'text:content_locked')
   assert.equal(suggestErrorText(err(503, 'ai_unavailable'), errText), SUGGEST_FAILED)
