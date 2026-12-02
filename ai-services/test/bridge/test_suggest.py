@@ -24,6 +24,12 @@ BODY = {
 QUESTION_KEYS = {"text", "tag", "expected", "competency", "must_ask", "followup", "est_minutes"}
 
 
+@pytest.fixture(autouse=True)
+def _real_path(monkeypatch):
+    """A machine with LLM_PROVIDER=mock must not switch the suggestion to its mock path."""
+    monkeypatch.setattr(bridge_suggest, "get_agent_runner", lambda agent: None)
+
+
 @pytest.fixture
 def http(monkeypatch):
     app = FastAPI()
@@ -129,6 +135,13 @@ def test_suggest_pool_has_room_for_a_few_simultaneous_clicks():
 
 
 def test_the_deadline_counts_from_the_arrival_of_the_request(http, monkeypatch):
+    """One worker, taken for 0.4 s by another job: the request waits in the queue, and the deadline the worker then
+    sees must already be 0.4 s used (it fails if the deadline were set when the worker starts)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bridge-suggest")
+    monkeypatch.setattr(bridge_router, "_SUGGEST_POOL", pool)
+    pool.submit(time.sleep, 0.4)
     seen = []
 
     def fake(sid, req, deadline):
@@ -136,9 +149,20 @@ def test_the_deadline_counts_from_the_arrival_of_the_request(http, monkeypatch):
         return None
 
     monkeypatch.setattr(bridge_router, "suggest_for_session", fake)
-    http.post(URL, json=BODY, headers=KEY)
-    assert 0 < seen[0] <= bridge_router.SUGGEST_DEADLINE_S
+    try:
+        http.post(URL, json=BODY, headers=KEY)
+    finally:
+        pool.shutdown(wait=True)
+    assert 0 < seen[0] <= bridge_router.SUGGEST_DEADLINE_S - 0.3  # the queue time is already spent
     assert bridge_router.SUGGEST_DEADLINE_S < bridge_router.SUGGEST_TIMEOUT_S  # the route cap sits above the deadline
+
+
+def test_mock_provider_makes_no_call_and_the_route_answers_503(http, monkeypatch):
+    monkeypatch.setattr(bridge_suggest, "get_agent_runner", lambda agent: object())  # LLM_PROVIDER=mock
+    monkeypatch.setattr(bridge_suggest, "_client", lambda deadline: pytest.fail("the LLM client was built"))
+    assert bridge_suggest.suggest_for_session("s", SuggestRequest(position="P", jd="j"), time.monotonic() + 30) is None
+    r = http.post(URL, json=BODY, headers=KEY)
+    assert r.status_code == 503 and r.json() == {"detail": "suggest_unavailable"}
 
 
 def test_a_request_whose_deadline_passed_in_the_queue_makes_no_call(monkeypatch):

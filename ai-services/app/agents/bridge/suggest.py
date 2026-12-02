@@ -5,7 +5,7 @@ model call only the time left: the call's timeout is cut to it and a first-token
 streams, and without that guard the wait for response headers can last the full timeout again). The CV analysis is
 skipped (the suggestion then runs on the JD alone) when it would leave the question call less than ``RESERVE_S``; the
 question call runs with whatever is left, and no call starts with less than ``MIN_CALL_S``. A request that waited so long
-in the queue that nothing is left makes no call at all.
+in the queue that nothing is left makes no call at all. Under ``LLM_PROVIDER=mock`` no call is made either.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.agents.planning.suggest import SuggestedQuestion, SuggestRequest, suggest_questions
+from app.infra.llm import get_agent_runner
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
 from app.llm.errors import LlmTimeout
@@ -81,6 +82,8 @@ def suggest_for_session(session_id: str, req: SuggestRequest, deadline: float) -
         if deadline - time.monotonic() < MIN_CALL_S:
             logger.warning("bridge suggest: deadline passed before start session=%s", session_id[:MAX_ID_CHARS])
             return None
+        if get_agent_runner("planning") is not None:
+            return None  # LLM_PROVIDER=mock: no paid call from a mock stack (like /evaluate); the backend answers 503
         return suggest_questions(req, _client(deadline), interview_id=_ID_PREFIX + session_id[:MAX_ID_CHARS])
     except Exception as exc:  # noqa: BLE001 - the backend answers 503 and HR types by hand
         logger.warning("bridge suggest: not run session=%s error=%s", session_id[:MAX_ID_CHARS], type(exc).__name__)
