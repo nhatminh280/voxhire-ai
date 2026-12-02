@@ -8,6 +8,7 @@ Tables: candidates (rw) · cases (rw) · sessions (rw) · participants (rw) · r
   PUT schedule (Change timeline) ─▶ link_version + 1 ─▶ mails ─▶ request accepted
 """
 import asyncio
+import logging
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
-from .. import bank, config, events, normalize, security
+from .. import bank, config, evaluator, events, normalize, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
@@ -23,6 +24,7 @@ from ..entities import (Activity, Candidate, Case, IntegrityEvent, Participant, 
                       QuestionSet, RescheduleRequest, User, log, now)
 from ..security import Actor, require_hr
 
+logger = logging.getLogger("hr")
 router = APIRouter(prefix="/api", tags=["hr"], dependencies=[Depends(require_hr)])
 DEFAULT_MINUTES = {"oa": 60, "screening": 30, "interview": 60}
 INTRO_SET = {"en": "00000000-0000-4000-8000-000000034001", "vi": "00000000-0000-4000-8000-000000034002"}
@@ -247,6 +249,8 @@ def put_structure(sid: str, body: StructureIn, db=Depends(get_db)):
             q.setdefault("id", f"q{i + 1}")
             q["followup"] = q.get("followup") if q.get("followup") in ("auto", "off") else "auto"
             q["tag"] = q.get("tag") if q.get("tag") in ("qa", "behavioral") else "qa"
+            if q.get("competency") not in orch.COLUMNS:
+                q.pop("competency", None)  # only the 5 scored columns; the grader falls back to the tag's default
         st["screening"] = sc
         if s.mode == "ai_led":
             st["ai_assist"] = True  # the AI is the interviewer: cannot be switched off
@@ -262,6 +266,83 @@ def put_structure(sid: str, body: StructureIn, db=Depends(get_db)):
     log(db, "structure_saved", s.case_id, s.id)
     db.commit()
     return sv.session_dict(db, s)
+
+
+SUGGEST_BRIDGE_TIMEOUT = 40  # seconds: above the AI route's own 35 s cap, so the route answers 503 before this gives up
+SUGGEST_MAX_QUESTIONS = 5    # 3 technical + 2 behavioral; the AI never sends more
+SUGGEST_LIMITS = {"position": 200, "jd": 100000, "cv": 100000, "session_id": 100, "existing": 40, "existing_text": 1000}
+
+
+def _suggest_payload(s: PhaseSession, existing: list[str] | None = None) -> dict:
+    """The AI route's body, cut to its limits (a longer value would make it answer 422). `existing` is the editor's current
+    list when it sent one (also when empty), else the saved questions. `level` is the one the live interview uses
+    (`orch._level(position)`), so the questions come at the depth the candidate will be asked at."""
+    case, lim = s.case, SUGGEST_LIMITS
+    if existing is None:
+        existing = [q.get("text") for q in ((s.structure or {}).get("screening") or {}).get("questions") or []
+                    if isinstance(q, dict)]
+    texts = []
+    for text in existing:
+        if isinstance(text, str) and text.strip():
+            texts.append(text.strip()[:lim["existing_text"]])
+            if len(texts) == lim["existing"]:
+                break
+    return {"session_id": s.id[:lim["session_id"]], "position": (case.position or "")[:lim["position"]],
+            "jd": (case.jd_text or "")[:lim["jd"]], "cv": (case.cv_text or "")[:lim["cv"]],
+            "language": "vi" if case.language == "vi" else "en", "level": orch._level(case.position or ""), "existing": texts}
+
+
+def _suggested(data: dict | None) -> list[dict]:
+    """The AI reply as question dicts the editor can append: known keys only, the same coercions as `put_structure`,
+    `competency` kept only when it is one of the 5 columns. Items without text are skipped; no `id` (the editor adds it)."""
+    raw = (data or {}).get("questions")
+    out = []
+    for q in raw if isinstance(raw, list) else []:
+        text = q.get("text") if isinstance(q, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            continue
+        item = {"text": text.strip()[:1000],
+                "tag": q.get("tag") if q.get("tag") in ("qa", "behavioral") else "qa",
+                "expected": q.get("expected").strip()[:2000] if isinstance(q.get("expected"), str) else "",
+                "must_ask": q.get("must_ask") is True,
+                "followup": q.get("followup") if q.get("followup") in ("auto", "off") else "auto",
+                "est_minutes": q["est_minutes"] if type(q.get("est_minutes")) is int and 1 <= q["est_minutes"] <= 60 else 3}
+        if q.get("competency") in orch.COLUMNS:
+            item["competency"] = q["competency"]
+        out.append(item)
+        if len(out) == SUGGEST_MAX_QUESTIONS:
+            break
+    return out
+
+
+class SuggestIn(BaseModel):
+    existing: list[str] | None = None  # the editor's current question texts (saved or not); none: the saved questions
+
+
+@router.post("/sessions/{sid}/suggest-questions")
+def suggest_questions(sid: str, body: SuggestIn | None = None, db=Depends(get_db)):
+    """The "AI suggest" button of the Phase 2 editor: up to 3 technical + 2 behavioral questions from the case's JD / CV.
+    Same lock rule as `put_structure`. A case with neither a JD nor a CV (both empty or only whitespace) answers 422
+    `need_jd_or_cv` and the AI is not called. The suggestions come as sent by the AI (`must_ask` false: HR ticks the
+    ones that must be asked); nothing is changed here. Optional body `{existing: [text]}`: the editor's current list, which may hold
+    unsaved questions (default: the saved ones). Nothing is written: the editor appends the questions and HR saves them."""
+    s = get_session(db, sid)
+    if s.type != "screening":
+        raise HTTPException(422, "not_screening")
+    sv.ensure_case_open(s.case)
+    if s.status not in ("draft", "canceled") and sv.phase_state(db, s) != "expired":
+        raise HTTPException(409, "content_locked")
+    payload = _suggest_payload(s, body.existing if body else None)
+    if not (payload["jd"].strip() or payload["cv"].strip()):  # user decision 03/12: nothing to ground on, no paid call
+        logger.info("suggest-questions session=%s no jd or cv", sid)
+        raise HTTPException(422, "need_jd_or_cv")
+    db.rollback()  # a read only: hand the connection back before the wait (up to 40 s)
+    data, _ = evaluator._bridge("/suggest-questions", payload, SUGGEST_BRIDGE_TIMEOUT)
+    questions = _suggested(data)
+    logger.info("suggest-questions session=%s existing=%d suggested=%d", sid, len(payload["existing"]), len(questions))
+    if not questions:
+        raise HTTPException(503, "ai_unavailable")
+    return {"questions": questions}
 
 
 class ModeIn(BaseModel):

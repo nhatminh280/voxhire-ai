@@ -323,7 +323,7 @@ export default function PhasePanel({ s, caseData, reload, onScheduleNext }) {
       </div>
 
       {s.type === 'oa' && <OaEditor structure={structure} onChange={change} disabled={!canEdit} />}
-      {s.type === 'screening' && <ScreeningEditor structure={structure} onChange={change} disabled={!canEdit} mode={s.mode} language={caseData.language} proctoring={profileEditable(s)} />}
+      {s.type === 'screening' && <ScreeningEditor structure={structure} onChange={change} disabled={!canEdit} mode={s.mode} language={caseData.language} proctoring={profileEditable(s)} sid={s.id} />}
       {s.type === 'interview' && <InterviewInfo structure={structure} onChange={change} disabled={!canEdit} />}
       {canEdit && <div className="row"><span className="spacer" />{dirty && <span className="label-mono-sm warn-text">unsaved changes</span>}<Button size="sm" disabled={!dirty} onClick={() => saveContent()}>Save content</Button></div>}
       {!canEdit && editable(s) === false && ['invited'].includes(s.state) && <div className="muted-2 small">Content is locked after the invite. To change it, cancel and invite again.</div>}
