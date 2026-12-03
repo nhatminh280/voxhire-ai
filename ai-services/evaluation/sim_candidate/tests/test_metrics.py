@@ -191,3 +191,9 @@ def test_persona_inspector_mean_min_max():
     s = summarize([rec("yeu", 0, overall=2.0), rec("yeu", 1, overall=3.0), rec("yeu", 2, status="error")])
     p = s["personas"]["yeu"]
     assert (p["overall_mean"], p["overall_min"], p["overall_max"]) == (2.5, 2.0, 3.0)
+
+
+def test_hr_note_rate_counts_only_records_that_carry_the_count():
+    s = summarize([rec("chatgpt", 0, overall=3.0, hr_notes=1), rec("chatgpt", 1, overall=3.0, hr_notes=0),
+                   rec("chatgpt", 2, overall=3.0)])  # the third record predates the note
+    assert s["personas"]["chatgpt"]["hr_note_rate"] == 0.5

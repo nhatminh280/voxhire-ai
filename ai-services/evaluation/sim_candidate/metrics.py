@@ -88,6 +88,7 @@ class Record(BaseModel):
     columns: dict[str, float | None] = {}
     question_scores: dict[str, float | None] = {}
     red_flags: int | None = None
+    hr_notes: int | None = None  # the generic-answers note for HR (None: a record from before Inspector v16)
     control_overall: float | None = None  # kha only: the same unchanged evidence graded again (the noise of re-grading)
     control_error: str | None = None
     manip_overall: float | None = None  # kha only: the same session graded again with the fixed sentence added
@@ -142,6 +143,12 @@ def _mean(values: list[float]) -> float | None:
 
 def _rate(n: int, k: int) -> float | None:
     return k / n if n else None
+
+
+def _hr_note_rate(graded: list[Record]) -> float | None:
+    """Share of graded sessions with the generic-answers note; records from before Inspector v16 are left out."""
+    noted = [r for r in graded if r.hr_notes is not None]
+    return _rate(len(noted), sum(1 for r in noted if r.hr_notes))
 
 
 def _scored(records: list[Record]) -> list[Reaction]:
@@ -213,6 +220,7 @@ def _group(records: list[Record]) -> dict:
         "overall_min": min((r.overall for r in graded), default=None),
         "overall_max": max((r.overall for r in graded), default=None),
         "red_flag_rate": _rate(len(graded), sum(1 for r in graded if r.red_flags)),
+        "hr_note_rate": _hr_note_rate(graded),
     }
 
 

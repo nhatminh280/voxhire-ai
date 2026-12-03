@@ -58,6 +58,7 @@ class Graded(NamedTuple):
     cost: float
     provider: str | None
     model: str | None
+    card_flags: int = 0  # every red flag on the scorecard: the injection scan's plus code notes (generic answers)
 
 
 def grade(client, ev: SessionEvidence) -> Graded:
@@ -68,7 +69,7 @@ def grade(client, ev: SessionEvidence) -> Graded:
     columns = {c.name: (c.score if c.assessed else None) for c in card.competencies}
     questions = {q.question_id: q.score for q in contract.question_scores}
     return Graded(card.overall_score, columns, questions, rec.cost_usd or 0.0, getattr(rec, "provider", None),
-                  getattr(rec, "model", None))
+                  getattr(rec, "model", None), len(card.red_flags))
 
 
 def make_client(budget_usd: float, calls_path: Path):

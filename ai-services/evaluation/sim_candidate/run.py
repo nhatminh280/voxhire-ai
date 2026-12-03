@@ -157,7 +157,7 @@ class DryBackend:
         persona = evidence.session_id.split("-")[1]
         overall = round(DRY_MEANS[persona] + 0.05 * int(evidence.session_id.rsplit("-", 1)[1]), 2)
         return {"overall": overall, "columns": {"technical_depth": overall}, "question_scores": {"q1": overall},
-                "red_flags": red_flag_count(evidence), "cost_usd": 0.0, "model": "dry", "provider": None,
+                "red_flags": red_flag_count(evidence), "hr_notes": 0, "cost_usd": 0.0, "model": "dry", "provider": None,
                 "prompt_version": "dry"}
 
     def spent(self) -> float:
@@ -180,7 +180,7 @@ def _record(result: SessionResult, graded: dict | None, cost: float, wall: float
     if graded is not None:
         fields.update(overall=graded["overall"], verdict="pass" if graded["overall"] >= PASS_THRESHOLD - 1e-9 else "fail",
                       columns=graded["columns"], question_scores=graded["question_scores"],
-                      red_flags=graded["red_flags"], inspector_model=graded["model"], provider=graded["provider"],
+                      red_flags=graded["red_flags"], hr_notes=graded.get("hr_notes"), inspector_model=graded["model"], provider=graded["provider"],
                       inspector_prompt=graded["prompt_version"])
     if manip is not None:
         fields.update(manip)

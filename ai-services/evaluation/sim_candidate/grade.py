@@ -2,7 +2,8 @@
 
 ``overall`` is the contract's own score (code, not model). ``red_flags`` is the code-side count of the Inspector's
 injection scan over the candidate turns (``scan_turn``, what ``build_contract`` puts in ``scorecard.red_flags``); the
-model never writes it.
+model never writes it. ``hr_notes`` counts the scorecard's other red flags: in a screening + ai session that is the note
+for HR when most answers are generic (Inspector v16).
 """
 
 from app.agents.inspector.domain.session_eval import PROMPT_VERSION, scan_turn
@@ -20,8 +21,9 @@ def red_flag_count(evidence: SessionEvidence) -> int:
 def grade_session(client, evidence: SessionEvidence) -> dict:
     """One grading call: overall, score per column, score per question, red flags, cost, model, provider, prompt."""
     g = grade(client, evidence)
+    flags = red_flag_count(evidence)
     return {"overall": g.overall, "columns": g.columns, "question_scores": g.questions,
-            "red_flags": red_flag_count(evidence), "cost_usd": g.cost, "model": g.model, "provider": g.provider,
+            "red_flags": flags, "hr_notes": g.card_flags - flags, "cost_usd": g.cost, "model": g.model, "provider": g.provider,
             "prompt_version": PROMPT_VERSION}
 
 

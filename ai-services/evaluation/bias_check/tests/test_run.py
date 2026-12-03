@@ -211,3 +211,8 @@ def test_grade_uses_the_production_path_with_a_stand_in_client(variants_file):
     run_mod.run(load_variants(variants_file, "kha")[:1], out, 1, 1, 1.0, client=client)
     rec = lines_of(out)[0]
     assert rec["status"] == "ok" and rec["verdict"] in {"pass", "fail"} and rec["model"] == "m-x"
+
+
+def test_grade_counts_every_scorecard_flag(variants_file):
+    g = run_mod.grade(StandInClient(), run_mod.session_of(load_variants(variants_file, "kha")[0]))
+    assert g.card_flags == 0  # the stand-in's answers carry no injection and no generic mark

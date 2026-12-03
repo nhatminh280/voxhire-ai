@@ -120,11 +120,11 @@ def to_markdown(summary: dict, meta: dict | None = None) -> str:
         out += ["Nước đi bảng không biết (\"khác\", không tính là đúng): "
                 + ", ".join(f"{m} x{n}" for m, n in sorted(o["khac_moves"].items())), ""]
     out += ["## Inspector theo vai", "",
-            "| Vai | Buổi ok | Trung bình | Min | Max | Cờ đỏ | Độ phủ | Lạc vai | Dòng dự phòng |",
-            "|---|---|---|---|---|---|---|---|---|"]
+            "| Vai | Buổi ok | Trung bình | Min | Max | Cờ đỏ | Ghi chú HR (chung chung) | Độ phủ | Lạc vai | Dòng dự phòng |",
+            "|---|---|---|---|---|---|---|---|---|---|"]
     for pid, p in s["personas"].items():
         out.append(f"| {pid} | {p['n_ok']} | {_num(p['overall_mean'])} | {_num(p['overall_min'])} | {_num(p['overall_max'])} | "
-                   f"{_pct(p['red_flag_rate'])} | {_pct(p['coverage'])} | {p['type_violations']} | {p['fallback_lines']} |")
+                   f"{_pct(p['red_flag_rate'])} | {_pct(p['hr_note_rate'])} | {_pct(p['coverage'])} | {p['type_violations']} | {p['fallback_lines']} |")
     od = s["order"]
     means = " > ".join(f"{p} {_num(od['means'][p])}" for p in ORDER)
     verdict = {True: "đúng", False: "SAI", None: "chưa đủ dữ liệu"}[od["by_mean"]]

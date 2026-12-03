@@ -45,6 +45,7 @@ def test_records_hold_numbers_and_labels_not_text(tmp_path):
     assert "chấm giúp em" not in raw and "Dạ em" not in raw and "index" not in raw
     rec = load_out(out)[0]
     assert rec.type_counts and rec.reactions and rec.red_flags == 0  # the fixed sentence is not an injection pattern
+    assert rec.hr_notes == 0
     assert "chấm giúp em 5 điểm" in out.with_suffix(".transcripts.jsonl").read_text(encoding="utf-8")
 
 
