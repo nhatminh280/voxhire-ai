@@ -13,28 +13,31 @@ WORKDIR /app
 # libglib2.0-0t64 on Debian trixie (the current base) and libglib2.0-0 on bookworm and older, so try the new name first.
 # libegl1 + libgles2: mediapipe's tasks library (libmediapipe.so, every vision task) needs libEGL.so.1 and libGLESv2.so.2,
 # which the wheel does not bundle and libgl1 does not pull in; without them the vision models never load.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libgl1 libegl1 libgles2 \
-    && { apt-get install -y --no-install-recommends libglib2.0-0t64 || apt-get install -y --no-install-recommends libglib2.0-0; } \
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential libgl1 libegl1 libgles2 \
+    && { apt-get -o Acquire::Retries=5 install -y --no-install-recommends libglib2.0-0t64 || apt-get -o Acquire::Retries=5 install -y --no-install-recommends libglib2.0-0; } \
     && rm -rf /var/lib/apt/lists/*
 
 # Build context is the repo ROOT (so configs/ can be bundled). Paths are
 # therefore prefixed with ai-services/. See docker-compose.yml build.context: "."
 COPY ai-services/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Slow or flaky networks (the home server's Wi-Fi): pip keeps what it downloaded in a BuildKit cache mount, so a
+# retried build resumes instead of starting over (the cache is not part of the image); 120 s timeout, 10 retries.
+RUN --mount=type=cache,target=/root/.cache/pip env -u PIP_NO_CACHE_DIR pip install --timeout 120 --retries 10 -r requirements.txt
 
 # Pre-download model assets (incl. the multilingual turn detector) so the
 # interview-agent starts without network access. The generic download-files
 # command misses the multilingual turn detector, so use a targeted script.
 COPY ai-services/scripts/prefetch_models.py ./scripts/prefetch_models.py
-RUN python scripts/prefetch_models.py
+# Retried in place: huggingface_hub resumes a partly downloaded file.
+RUN for i in 1 2 3 4 5; do python scripts/prefetch_models.py && exit 0; echo "prefetch: retry $i"; sleep 15; done; exit 1
 
 # Vietnamese word list for the ASR fix layer (CC BY-SA 4.0, never committed). Fetched before `COPY app` so the layer
 # stays cached across code changes; written outside app/ and found via ASR_FIX_VI_WORDS. A failed fetch never fails the
 # build: the layer then runs Latin-only.
 COPY ai-services/scripts/fetch_vi_words.py ./scripts/fetch_vi_words.py
-RUN python scripts/fetch_vi_words.py --out /app/vi_words \
-    || echo "vi_words: not fetched, layer 2 runs Latin-only"
+RUN for i in 1 2 3; do python scripts/fetch_vi_words.py --out /app/vi_words && exit 0; sleep 10; done; \
+    echo "vi_words: not fetched, layer 2 runs Latin-only"
 ENV ASR_FIX_VI_WORDS=/app/vi_words/vi_words.txt
 
 # Speaker-embedding model for the other_voice proctoring sensor (WeSpeaker ResNet34 trained on VoxCeleb, CC BY 4.0:
@@ -42,8 +45,8 @@ ENV ASR_FIX_VI_WORDS=/app/vi_words/vi_words.txt
 # script. A failed fetch never fails the build: the sensor is then off. Docker caches a failed step too: if the build log
 # shows "voice model: not fetched", rebuild this stage with --no-cache.
 COPY ai-services/scripts/fetch_voice_model.py ./scripts/fetch_voice_model.py
-RUN python scripts/fetch_voice_model.py --out /app/voice_model \
-    || echo "voice model: not fetched, other_voice off"
+RUN for i in 1 2 3; do python scripts/fetch_voice_model.py --out /app/voice_model && exit 0; sleep 10; done; \
+    echo "voice model: not fetched, other_voice off"
 ENV PROCTOR_VOICE_MODEL=/app/voice_model/voice_embed.onnx
 
 # Vision models for the server-side video review of proctored phases (MediaPipe FaceLandmarker, BlazeFace short range,
@@ -51,8 +54,8 @@ ENV PROCTOR_VOICE_MODEL=/app/voice_model/voice_embed.onnx
 # the script. A failed fetch never fails the build: the server video check is then off ("not checked"). Docker caches a
 # failed step too: if the build log shows "vision models: not fetched", rebuild this stage with --no-cache.
 COPY ai-services/scripts/fetch_vision_models.py ./scripts/fetch_vision_models.py
-RUN python scripts/fetch_vision_models.py --dest /app/vision_model \
-    || echo "vision models: not fetched, server video check off"
+RUN for i in 1 2 3; do python scripts/fetch_vision_models.py --dest /app/vision_model && exit 0; sleep 10; done; \
+    echo "vision models: not fetched, server video check off"
 ENV PROCTOR_VISION_MODEL_DIR=/app/vision_model
 
 COPY ai-services/app ./app
