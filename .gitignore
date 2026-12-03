@@ -38,3 +38,9 @@ tmp/
 ai-services/logs/
 ai-services/.venv
 ai-services/evaluation/qa_flow/out/
+
+# bias check: call logs (no content, but local only)
+ai-services/evaluation/bias_check/**/*.calls.jsonl
+
+# sim candidate: call logs (no content, but local only)
+ai-services/evaluation/sim_candidate/**/*.calls.jsonl

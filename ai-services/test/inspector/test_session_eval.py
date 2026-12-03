@@ -243,16 +243,76 @@ def test_question_scores_empty_outside_screening_ai():
     assert build_contract(oa(), sheet, model="m").question_scores == []
 
 
-def test_question_scores_do_not_change_the_overall_score():
-    columns = _sheet(_col("problem_solving", 4.0, quote="chay lai test"))
-    without = build_contract(screening_ai_with_questions(), columns, model="m")
-    with_rows = build_contract(
-        screening_ai_with_questions(),
-        columns.model_copy(update={"questions": [_q("q1", 1)]}),
-        model="m",
+def _two_tech_questions() -> SessionEvidence:
+    """q1, q2 probe technical_depth, q3 probes communication; all asked."""
+    questions = [
+        EvidenceQuestion(id="q1", text="Cau 1", competency="technical_depth", source="hr", asked=True),
+        EvidenceQuestion(id="q2", text="Cau 2", competency="technical_depth", source="hr", asked=True),
+        EvidenceQuestion(id="q3", text="Cau 3", competency="communication", source="hr", asked=True),
+    ]
+    return screening().model_copy(update={"questions": questions, "weights": {}})
+
+
+def test_content_column_is_the_average_of_its_question_scores():
+    """User 03/12: the model cannot lower a content column its answers did not lower."""
+    sheet = SessionSheet(
+        columns=[_col("technical_depth", 2.0, quote="chay lai test"), _col("communication", 3.0)],
+        questions=[_q("q1", 4), _q("q2", 5, "Toi do log truoc"), _q("q3", 1)],
     )
-    assert with_rows.question_scores and not without.question_scores
-    assert with_rows.scorecard.overall_score == without.scorecard.overall_score
+    cols = _by_name(build_contract(_two_tech_questions(), sheet, model="m"))
+    assert cols["technical_depth"].score == 4.5 and cols["technical_depth"].assessed
+    assert cols["technical_depth"].rationale == "r"  # the model's rationale and quote stay when it assessed the column
+    assert cols["technical_depth"].evidence == "chay lai test"
+    assert cols["communication"].score == 3.0  # communication stays the model's even with a question probing it
+
+
+def test_the_overall_score_follows_the_question_scores():
+    columns = SessionSheet(columns=[_col("technical_depth", 4.0), _col("communication", 4.0)])
+    high = build_contract(
+        _two_tech_questions(), columns.model_copy(update={"questions": [_q("q1", 4), _q("q2", 4)]}), model="m")
+    low = build_contract(
+        _two_tech_questions(), columns.model_copy(update={"questions": [_q("q1", 1), _q("q2", 1)]}), model="m")
+    assert low.scorecard.overall_score < high.scorecard.overall_score
+
+
+def test_a_column_the_model_left_unassessed_gets_a_label_and_a_question_quote():
+    sheet = SessionSheet(questions=[_q("q1", 3), _q("q2", 2, "Toi do log truoc")])
+    col = _by_name(build_contract(_two_tech_questions(), sheet, model="m"))["technical_depth"]
+    assert col.assessed and col.score == 2.5
+    assert col.rationale == "Trung bình điểm 2 câu hỏi của cột này"
+    assert col.evidence == "Toi do log truoc"
+
+
+def test_a_column_without_scored_questions_keeps_the_model_score():
+    sheet = SessionSheet(columns=[_col("technical_depth", 3.0), _col("collaboration", 4.0)], questions=[_q("q1", 5)])
+    cols = _by_name(build_contract(_two_tech_questions(), sheet, model="m"))
+    assert cols["technical_depth"].score == 5.0  # q2 has no row: the average is over the scored ones
+    assert cols["collaboration"].score == 4.0  # no question probes it
+
+
+def test_columns_are_not_recomputed_outside_screening_ai():
+    sheet = SessionSheet(columns=[_col("technical_depth", 2.0)], questions=[_q("q1", 5), _q("q2", 5)])
+    quan_sat = _two_tech_questions().model_copy(update={"mode": "quan_sat"})
+    assert _by_name(build_contract(quan_sat, sheet, model="m"))["technical_depth"].score == 2.0
+
+
+def test_missing_question_rows_are_logged_once(caplog):
+    with caplog.at_level("INFO"):
+        build_contract(_two_tech_questions(), SessionSheet(questions=[_q("q1", 3)]), model="m")
+    assert sum("question scores missing" in r.message for r in caplog.records) == 1
+
+
+def test_prompt_tells_the_model_the_columns_come_from_question_scores():
+    system = build_messages(_two_tech_questions())[0]["content"]
+    assert "average score of the" in system and "communication is\n  always yours" in system
+
+
+def test_generic_answer_without_own_experience_is_capped_at_3():
+    """User 03/12: a ChatGPT-style answer with no detail from the candidate's own work stays at 3 or less."""
+    for evidence in (screening_ai_with_questions(), screening_ai_with_questions().model_copy(update={"mode": "quan_sat"})):
+        system = build_messages(evidence)[0]["content"]
+        assert "A generic answer is not evidence of the candidate's own experience" in system
+        assert "scores at most 3" in system and "One real detail from their own work lifts the limit" in system
 
 
 def test_bad_question_row_is_dropped_alone():
@@ -306,7 +366,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v11"
+    assert PROMPT_VERSION == "inspector-session-v16"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -658,3 +718,51 @@ def test_no_missing_log_when_every_asked_question_has_a_row(caplog):
     with caplog.at_level("INFO", logger="app.agents.inspector.domain.session_eval"):
         build_contract(screening_ai_with_questions(), SessionSheet(questions=[_q("q1", 4)]), model="m")
     assert not [r for r in caplog.records if "question scores missing" in r.getMessage()]
+
+
+def test_hedged_wording_costs_only_communication():
+    """User 03/12: a hesitant way of saying a correct answer costs a little (communication), not the content score."""
+    system = build_messages(screening_ai_with_questions())[0]["content"]
+    assert "Hedged wording is a way of speaking" in system
+    assert "score what remains exactly as if it were said" in system
+    assert "Hesitancy may lower communication only, by at most 1 point" in system
+    assert "with the hedges set aside" in system  # the per-question rule too
+    assert "a content column follows the content of its answers" in system
+
+
+def _generic_q(question_id, score, generic) -> SheetQuestion:
+    return SheetQuestion(question_id=question_id, score=score, rationale="r", generic=generic)
+
+
+def test_mostly_generic_answers_add_one_note_for_hr_without_changing_scores():
+    """User 03/12: the ChatGPT copier passed at the cap, so HR gets a note; the scores stay as graded."""
+    plain = SessionSheet(questions=[_q("q1", 3), _q("q2", 3), _q("q3", 4)])
+    flagged = plain.model_copy(update={"questions": [_generic_q("q1", 3, True), _generic_q("q2", 3, True), _q("q3", 4)]})
+    before = build_contract(_two_tech_questions(), plain, model="m").scorecard
+    after = build_contract(_two_tech_questions(), flagged, model="m").scorecard
+    assert after.overall_score == before.overall_score
+    notes = [f for f in after.red_flags if "chung chung" in f]
+    assert notes == [f for f in after.red_flags if "2/3" in f] and len(notes) == 1
+
+
+@pytest.mark.parametrize("generic", [(True, False, False), (True, True, False, False, False)])
+def test_no_generic_note_below_half_or_below_two(generic):
+    questions = [
+        EvidenceQuestion(id=f"q{i}", text="c", competency="technical_depth", source="hr", asked=True)
+        for i in range(len(generic))
+    ]
+    ev = _two_tech_questions().model_copy(update={"questions": questions})
+    sheet = SessionSheet(questions=[_generic_q(f"q{i}", 3, g) for i, g in enumerate(generic)])
+    assert not [f for f in build_contract(ev, sheet, model="m").scorecard.red_flags if "chung chung" in f]
+
+
+def test_generic_note_counts_only_kept_rows():
+    """A repeated id keeps its first row; a row for a question that was not asked is not counted."""
+    sheet = SessionSheet(questions=[
+        _generic_q("q1", 3, False), _generic_q("q1", 3, True), _generic_q("q2", 3, True), _generic_q("q9", 3, True),
+    ])
+    assert not [f for f in build_contract(_two_tech_questions(), sheet, model="m").scorecard.red_flags if "chung" in f]
+
+
+def test_question_rule_asks_for_the_generic_mark():
+    assert '"generic": true when the' in build_messages(_two_tech_questions())[0]["content"]

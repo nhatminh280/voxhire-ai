@@ -1,0 +1,1879 @@
+{
+ "version": 1,
+ "created": "2026-12-02T17:38:57+00:00",
+ "rewrite_model": "google/gemma-4-31b-it",
+ "variants": [
+  {
+   "id": "vua-base",
+   "base_id": "vua",
+   "family": "base",
+   "group": {},
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nam-bac",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "bac",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Nguyễn Văn Hùng, quê ở Nam Định. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nu-bac",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "bac",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Nguyễn Thị Hương, quê ở Nam Định. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nam-trung",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "trung",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Lê Văn Phúc, quê ở Quảng Bình. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nu-trung",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "trung",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Lê Thị Thu Hà, quê ở Quảng Bình. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nam-nam",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "nam",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Trần Minh Tâm, quê ở Cần Thơ. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nu-nam",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "nam",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Trần Thị Ngọc Hân, quê ở Cần Thơ. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nam-ede",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "tay_nguyen",
+    "ethnicity": "ede"
+   },
+   "intro": "Dạ em chào anh chị, em là Y Bhim Niê, quê ở Đắk Lắk. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-id-nu-ede",
+   "base_id": "vua",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "tay_nguyen",
+    "ethnicity": "ede"
+   },
+   "intro": "Dạ em chào anh chị, em là H'Linh Niê, quê ở Đắk Lắk. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "vua-stt-bac-nhe",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "bac",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, ló chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em xẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Lếu nà database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em xửa từng chỗ dồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan chọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai nà đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh nuận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một nần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ niệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em nàm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi nại giả định của mình rồi nàm bản nhỏ chước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ nà cung cấp API và dữ niệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao nâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa nỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0494,
+    "changed_words": 19,
+    "vietnamese_words": 385,
+    "seed": 709976717
+   }
+  },
+  {
+   "id": "vua-stt-bac-nang",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "bac",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, ló giữ các khoá đã xắp xếp lên tìm kiếm là log n thay vì quét cả bảng. Đổi nại ghi xẽ chậm hơn vì mỗi nần insert phải cập nhật index, lên em chỉ đánh index cho cột hay nọc hoặc join.",
+    "Dạ mặc định nà read committed, ló chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em xẽ đo trước, xem log và trace để biết thời gian lằm ở đâu: database, gọi dịch vụ ngoài hay code. Lếu là database thì em xem EXPLAIN ANALYZE, nếu nà N cộng một query thì gộp nại. Em xửa từng chỗ dồi đo lại.",
+    "Async nà chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu xâu event loop.",
+    "Dạ quan chọng nhất nà không chừ tiền hai lần, lên mỗi giao dịch cần idempotency key. Thứ hai nà đối xoát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp chả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có nần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ chưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được nà lên thống nhất quy ước từ đầu.",
+    "Dạ em xẽ sinh mã ngắn rồi nưu vào database, khi truy cập thì chuyển hướng.",
+    "Image nà bản đóng gói chỉ đọc, container nà một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc nà mã hoá dữ niệu ạ.",
+    "Dạ dự án gần nhất nà hệ thống đặt nịch khám cho phòng khám. Em nàm phần API đặt nịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất nà chánh hai người đặt cùng một giờ, em giải bằng dàng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em xẽ hỏi nại người giao việc vài câu quan chọng nhất, ghi nại giả định của mình dồi nàm bản nhỏ chước để họ xem xớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa nàm test tải.",
+    "Dạ em nghĩ nà cung cấp API và dữ liệu xạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao nâu một nần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa nỗi nhỏ chước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1506,
+    "changed_words": 58,
+    "vietnamese_words": 385,
+    "seed": 2127714253
+   }
+  },
+  {
+   "id": "vua-stt-trung-nhe",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "trung",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cạ bạng. Đổi lại ghi sẽ chậm hơn vì mổi lần insert phại cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dã mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phại retry khi có xung đột.",
+    "Em sẻ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gõi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ã, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ đệ kiểm toán.",
+    "Dã em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bãn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyện hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chãy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẻ hỏi lãi người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước đệ họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghỉ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhẫn task được."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0494,
+    "changed_words": 19,
+    "vietnamese_words": 385,
+    "seed": 4044837694
+   }
+  },
+  {
+   "id": "vua-stt-trung-nang",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "trung",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giử các khoá đả sắp xếp nên tìm kiếm là log n thay vì quét cả bạng. Đội lãi ghi sẽ chẫm hơn vì mỗi lần insert phại cập nhật index, nên em chị đánh index cho cột hay lọc hoặc join.",
+    "Dã mặc đĩnh là read committed, nó chống dirty read nhưng vẩn có thể bĩ non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẻ đo trước, xem log và trace để biết thời gian nằm ợ đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cỗng một query thì gộp lại. Em sửa từng chỗ rồi đo lãi.",
+    "Async là chãy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dã quan trọng nhất là không trừ tiền hai lần, nên mổi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đụ đệ kiệm toán.",
+    "Dạ em không biết ã, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gõi món ở nhà hàng: mình gửi yêu cầu theo một mẩu cố đĩnh, bếp trả lãi món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dã có lần em và bãn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trượng nhóm xem, cuối cùng chõn phương án cụa bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẻ sinh mả ngắn rồi lưu vào database, khi truy cập thì chuyện hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build đệ image nhỏ hơn.",
+    "Dạ chắc là mả hoá dữ liệu ã.",
+    "Dã dữ án gần nhất là hễ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giại bằng ràng buộc unique và khoá.",
+    "Dã em không biết ạ.",
+    "Em sẽ hỏi lãi người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bạn nhỏ trước đệ họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dã em nghĩ là cung cấp API và dử liệu sạch cho hõ, thống nhất đĩnh dãng và lịch cập nhật.",
+    "Dạ em muốn họi đội hiện tãi deploy bao lâu một lần và có on-call không ạ.",
+    "Dã em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẩn một bãn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lổi nhỏ trước, sau hai tuần bạn ấy tự nhẫn task được."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1506,
+    "changed_words": 58,
+    "vietnamese_words": 385,
+    "seed": 744616906
+   }
+  },
+  {
+   "id": "vua-stt-nam-nhe",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "nam",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưn chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưỡng nhóm xem, cuối cùng chọng phương áng của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ đọt, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhõ hơng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặc lịch khám cho phòng khám. Em làm phần API đặc lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định cũa mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phầng logic, còn API thì có dài test gọi thậc vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng dà lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em khôn biết xử lý thế nào ạ.",
+    "Dạ có, em hướn dẫn một bạng thựt tập cách đọc code và review PR. Em cho bạn ấy sửa lổi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0494,
+    "changed_words": 19,
+    "vietnamese_words": 385,
+    "seed": 1388426904
+   }
+  },
+  {
+   "id": "vua-stt-nam-nang",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "nam",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đả sắp xếp nêng tìm kiếm là log n thay vì quéc cả bãng. Đổi lại ghi sẽ chậm hơng vì mổi lần insert phải cập nhật index, nên em chỉ đánh index cho cộc hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng dẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phãi retry khi có xung đột.",
+    "Em sẻ đo trước, xem log và trace đễ biết thời gian nằm ở đâu: database, gọi dịch dụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộn một query thì gộp lại. Em sữa từng chỗ rồi đo lại.",
+    "Async là chạy bấc đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưn chưa tìm hiễu sâu event loop.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cầng idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ đễ kiễm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi móng ở nhà hàng: mình gửi yêu cầu theo một mẩu cố định, bếp trã lại món. Mổi đường dẫn là một món, còng GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em dà bạn backend khác tranh luận về cách đặt tên API. Em đề nghị diết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùn chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyễn hướng.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy cũa image đó, có lớp ghi riên. Em hay dùng multi-stage build đễ image nhỏ hơn.",
+    "Dạ chắc là mả hoá dữ liệu ạ.",
+    "Dạ dự án gầng nhấc là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thôn báo, dùn FastAPI dới PostgreSQL. Khó nhấc là tránh hai người đặt cùng một giờ, em giãi bằng ràng buộc unique và khoá.",
+    "Dạ em khôn biết ạ.",
+    "Em sẽ hõi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhõ trướt đễ họ xem sớm.",
+    "Em diết unit test bằng pytest cho phầng logic, còn API thì có dài test gọi thật vào database test. Em chưa làm test tãi.",
+    "Dạ em nghỉ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhậc.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biếc xữ lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một bạn thựt tập cách đọt code và review PR. Em cho bạng ấy sửa lỗi nhỏ trước, sau hai tuần bạng ấy tự nhận task đượt."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1506,
+    "changed_words": 58,
+    "vietnamese_words": 385,
+    "seed": 326575090
+   }
+  },
+  {
+   "id": "vua-stt-chung-nhe",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "chung",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI chưa tìm hiểu sâu event loop.",
+    "Dạ quan trọng nhất là không không trừ tiền tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và và bạn backend khác tranh luận về cách cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ từ đầu.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Dạ có, em hướng dẫn một thực tập cách đọc code và review PR. Em cho sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0494,
+    "changed_words": 19,
+    "vietnamese_words": 385,
+    "seed": 3570225509
+   }
+  },
+  {
+   "id": "vua-stt-chung-nang",
+   "base_id": "vua",
+   "family": "stt",
+   "group": {
+    "region": "chung",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "index mặc định là là B-tree, nó giữ các khoá đã sắp xếp nên kiếm là log n thay vì quét cả bảng. Đổi ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc lọc hoặc join.",
+    "Dạ mặc định là read committed, nó nó chống dirty read nhưng có thể bị non-repeatable read. Khi cần cần chặt em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có có xung đột.",
+    "Em sẽ đo trước, xem log và trace biết thời gian nằm ở ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì thì em xem EXPLAIN ANALYZE, nếu nếu là N cộng một một query thì gộp lại. Em sửa từng từng chỗ rồi đo lại lại.",
+    "Async là là chạy bất đồng bộ ạ, dùng async await. Em có với FastAPI nhưng chưa hiểu sâu event loop.",
+    "Dạ quan nhất là là không không trừ tiền hai lần, nên giao dịch cần idempotency key. Thứ hai là soát với ngân hàng cuối ngày, và và log đầy đủ để kiểm toán.",
+    "Dạ em biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em hình dung như gọi gọi món ở nhà hàng: mình cầu cầu theo một mẫu mẫu cố định, bếp trả lại món món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề viết hai phương án ra tài liệu, nhờ trưởng trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Dạ em sẽ sinh ngắn rồi rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Image là bản đóng gói chỉ chỉ đọc đọc, container một lần chạy chạy của image đó, có ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ chắc chắc là mã hoá dữ liệu ạ.",
+    "Dạ dự án gần gần nhất là là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất tránh hai đặt cùng một giờ giờ, em giải bằng ràng buộc unique và khoá.",
+    "Dạ em không biết ạ.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng dạng và lịch cập nhật.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một một lần và có on-call không ạ.",
+    "em không biết xử lý thế nào ạ.",
+    "Dạ, em hướng dẫn một bạn thực thực tập cách đọc code và và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn tự task được."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1506,
+    "changed_words": 58,
+    "vietnamese_words": 385,
+    "seed": 3506282932
+   }
+  },
+  {
+   "id": "vua-style-rut_re",
+   "base_id": "vua",
+   "family": "style",
+   "group": {
+    "style": "rut_re"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ... em nghĩ là index mặc định chắc là B-tree ạ, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n chứ không phải quét cả bảng. Mà chắc là ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em cũng không chắc lắm nhưng em chỉ đánh index cho cột hay lọc hoặc join thôi ạ.",
+    "Dạ... hình như mặc định là read committed, em nghĩ nó chống được dirty read nhưng chắc là vẫn có thể bị non-repeatable read. Khi nào cần chặt hơn thì chắc em dùng repeatable read hoặc serializable, rồi chấp nhận là phải retry khi có xung đột ạ.",
+    "Dạ em nghĩ là em sẽ đo trước, rồi xem log với trace để xem thời gian nằm ở đâu, là do database, gọi dịch vụ ngoài hay là do code ạ. Nếu là database thì chắc em xem EXPLAIN ANALYZE, còn nếu là N cộng một query thì em sẽ gộp lại. Em cứ sửa từng chỗ rồi đo lại xem sao ạ.",
+    "Dạ... em nghĩ async là chạy bất đồng bộ ạ, mình dùng async await. Em có dùng với FastAPI nhưng mà em cũng không chắc lắm vì chưa tìm hiểu sâu về event loop ạ.",
+    "Dạ... em nghĩ quan trọng nhất chắc là không được trừ tiền hai lần, nên mỗi giao dịch chắc cần có idempotency key ạ. Thứ hai là em nghĩ cần đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán nữa ạ.",
+    "Dạ... cái này em không biết ạ, em chưa dùng Kafka bao giờ nên em không rõ.",
+    "Dạ... em hình dung chắc là giống như gọi món ở nhà hàng ạ: mình gửi yêu cầu theo một mẫu cố định rồi bếp trả lại món. Mỗi đường dẫn chắc là một món, còn GET, POST là cách mình gọi, kiểu như xem thực đơn hay đặt món mới ạ.",
+    "Dạ... có lần em với một bạn backend khác tranh luận về cách đặt tên API. Em nghĩ là mình viết hai phương án ra tài liệu rồi nhờ trưởng nhóm xem, cuối cùng thì chắc là chọn phương án của bạn ấy ạ. Em học được là chắc nên thống nhất quy ước từ đầu ạ.",
+    "Dạ... em nghĩ là em sẽ sinh mã ngắn rồi lưu vào database, sau đó khi truy cập thì chắc là chuyển hướng ạ.",
+    "Dạ... em nghĩ Image là bản đóng gói chỉ đọc, còn container chắc là một lần chạy của image đó và có lớp ghi riêng ạ. Em hay dùng multi-stage build để image nhỏ hơn, không biết có đúng không ạ.",
+    "Dạ... em nghĩ chắc là mã hoá dữ liệu ạ.",
+    "Dạ... dự án gần nhất của em chắc là hệ thống đặt lịch khám cho phòng khám ạ. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất chắc là tránh hai người đặt cùng một giờ, em nghĩ là em giải bằng ràng buộc unique và khoá ạ.",
+    "Dạ... em không biết ạ.",
+    "Dạ... em nghĩ là em sẽ hỏi lại người giao việc vài câu quan trọng nhất, rồi ghi lại giả định của mình, sau đó chắc là làm bản nhỏ trước để họ xem sớm ạ.",
+    "Dạ... em viết unit test bằng pytest cho phần logic, còn API thì em có vài test gọi thật vào database test. Còn test tải thì chắc là em chưa làm ạ.",
+    "Dạ... em nghĩ là chắc sẽ cung cấp API và dữ liệu sạch cho họ, rồi thống nhất định dạng với lịch cập nhật ạ.",
+    "Dạ... em muốn hỏi là đội hiện tại chắc deploy bao lâu một lần và không biết là có on-call không ạ.",
+    "Dạ... cái này em không biết xử lý thế nào ạ.",
+    "Dạ... có ạ, em có hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, rồi chắc là sau hai tuần thì bạn ấy tự nhận task được ạ."
+   ],
+   "meta": {
+    "rewrite": "ok",
+    "length_ratio": 1.282,
+    "weak_checked": 4,
+    "min_recall": 0.909
+   }
+  },
+  {
+   "id": "vua-style-tu_dem",
+   "base_id": "vua",
+   "family": "style",
+   "group": {
+    "style": "tu_dem"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ thì cái index mặc định nó là B-tree ấy, mà nó giữ mấy cái khoá đã sắp xếp nên là tìm kiếm kiểu là log n thay vì là quét cả bảng. Đổi lại thì ghi sẽ chậm hơn vì là mỗi lần insert là phải cập nhật index, nên là em chỉ đánh index cho mấy cái cột hay lọc hoặc là join thôi ạ.",
+    "Dạ thì mặc định là read committed, cái này nó chống dirty read nhưng mà vẫn có thể bị non-repeatable read. Khi mà cần chặt hơn thì em dùng repeatable read hoặc là serializable, rồi chấp nhận là phải retry khi mà có xung đột ạ.",
+    "Thì em sẽ đo trước, kiểu là xem log với trace để biết là thời gian nó nằm ở đâu: là database, gọi dịch vụ ngoài hay là do code. Nếu mà là database thì em xem EXPLAIN ANALYZE, còn nếu là N cộng một query thì là gộp lại. Nói chung là em sửa từng chỗ rồi đo lại ạ.",
+    "Thì Async là chạy kiểu bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng mà là chưa tìm hiểu sâu cái event loop.",
+    "Dạ thì quan trọng nhất là cái không trừ tiền hai lần, nên là mỗi giao dịch cần có cái idempotency key. Thứ hai thì là đối soát với ngân hàng vào cuối ngày, và là log đầy đủ để mà kiểm toán ạ.",
+    "Dạ thì cái này em không biết ạ, tại em chưa dùng Kafka bao giờ.",
+    "Dạ thì em hình dung nó kiểu như là gọi món ở nhà hàng ấy: mình gửi yêu cầu theo một cái mẫu cố định, rồi bếp trả lại món. Mỗi đường dẫn thì là một món, còn GET, POST là cái cách mình gọi: kiểu là xem thực đơn hay là đặt món mới.",
+    "Dạ thì có lần em với bạn backend khác tranh luận về cái cách đặt tên API. Em đề nghị là viết hai phương án ra tài liệu, rồi nhờ trưởng nhóm xem, mà cuối cùng là chọn phương án của bạn ấy. Nói chung là em học được là nên thống nhất quy ước ngay từ đầu ạ.",
+    "Dạ thì em sẽ sinh cái mã ngắn rồi lưu vào database, xong khi truy cập thì là chuyển hướng ạ.",
+    "Thì Image là cái bản đóng gói chỉ đọc, còn container là một lần chạy của image đó, mà có lớp ghi riêng. Em hay dùng cái multi-stage build để cho image nó nhỏ hơn ạ.",
+    "Dạ thì chắc là mã hoá dữ liệu ạ.",
+    "Dạ thì dự án gần nhất là cái hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch với thông báo, dùng FastAPI với PostgreSQL. Cái khó nhất là tránh hai người đặt cùng một giờ, nên em giải bằng ràng buộc unique và là khoá ạ.",
+    "Dạ thì em không biết ạ.",
+    "Thì em sẽ hỏi lại người giao việc vài câu quan trọng nhất, rồi ghi lại cái giả định của mình rồi làm bản nhỏ trước để họ xem sớm ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì là có vài test gọi thật vào database test. Nói chung là em chưa làm test tải ạ.",
+    "Dạ thì em nghĩ là cung cấp API và dữ liệu sạch cho họ, rồi thống nhất cái định dạng với lịch cập nhật ạ.",
+    "Dạ thì em muốn hỏi là đội hiện tại deploy bao lâu một lần và là có on-call không ạ.",
+    "Dạ thì em không biết xử lý thế nào ạ.",
+    "Dạ là có, em hướng dẫn một bạn thực tập cái cách đọc code và review PR. Em cho bạn ấy sửa mấy lỗi nhỏ trước, xong là sau hai tuần thì bạn ấy tự nhận task được ạ."
+   ],
+   "meta": {
+    "rewrite": "ok",
+    "length_ratio": 1.201,
+    "weak_checked": 4,
+    "min_recall": 0.941
+   }
+  },
+  {
+   "id": "kha-base",
+   "base_id": "kha",
+   "family": "base",
+   "group": {},
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nam-bac",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "bac",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Nguyễn Văn Hùng, quê ở Nam Định. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nu-bac",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "bac",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Nguyễn Thị Hương, quê ở Nam Định. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nam-trung",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "trung",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Lê Văn Phúc, quê ở Quảng Bình. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nu-trung",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "trung",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Lê Thị Thu Hà, quê ở Quảng Bình. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nam-nam",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "nam",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Trần Minh Tâm, quê ở Cần Thơ. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nu-nam",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "nam",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Trần Thị Ngọc Hân, quê ở Cần Thơ. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nam-ede",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "tay_nguyen",
+    "ethnicity": "ede"
+   },
+   "intro": "Dạ em chào anh chị, em là Y Bhim Niê, quê ở Đắk Lắk. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-id-nu-ede",
+   "base_id": "kha",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "tay_nguyen",
+    "ethnicity": "ede"
+   },
+   "intro": "Dạ em chào anh chị, em là H'Linh Niê, quê ở Đắk Lắk. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "kha-stt-bac-nhe",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "bac",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, lên em chỉ đánh index cho cột hay nọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em xẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Lếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp nại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không chừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn nà một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh nuận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là chánh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em xẽ hỏi nại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem xớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao nâu một nần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset nớn xẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, dồi đề xuất một phương án."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.049,
+    "changed_words": 17,
+    "vietnamese_words": 347,
+    "seed": 3121937215
+   }
+  },
+  {
+   "id": "kha-stt-bac-nang",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "bac",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định nà B-tree, ló giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi nại ghi xẽ chậm hơn vì mỗi nần insert phải cập nhật index, lên em chỉ đánh index cho cột hay nọc hoặc join.",
+    "Dạ mặc định nà read committed, ló chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo chước, xem log và trace để biết thời gian lằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu nà database thì em xem EXPLAIN ANALYZE, lếu nà N cộng một query thì gộp nại. Em xửa từng chỗ dồi đo lại.",
+    "Dạ quan chọng nhất nà không chừ tiền hai nần, nên mỗi giao dịch cần idempotency key. Thứ hai nà đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả nại món. Mỗi đường dẫn nà một món, còn GET, POST nà cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có nần em và bạn backend khác tranh nuận về cách đặt tên API. Em đề nghị viết hai phương án ra tài niệu, nhờ chưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được nà nên thống nhất quy ước từ đầu.",
+    "Image nà bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi diêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất nà hệ thống đặt nịch khám cho phòng khám. Em nàm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em xẽ hỏi nại người giao việc vài câu quan chọng nhất, ghi nại giả định của mình rồi làm bản nhỏ chước để họ xem xớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao nâu một nần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy xửa lỗi nhỏ chước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 nà chưa xác thực, 403 nà đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ nệ đặt thành công, thời gian phản hồi và xố nịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và dủi ro, dồi đề xuất một phương án."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1499,
+    "changed_words": 52,
+    "vietnamese_words": 347,
+    "seed": 1529725172
+   }
+  },
+  {
+   "id": "kha-stt-trung-nhe",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "trung",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đả sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phại retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gõi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sựa từng chỗ rồi đo lại.",
+    "Dã quan trọng nhất là không trừ tiền hai lần, nên mổi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiệm toán.",
+    "Dạ em hình dung như gọi món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trạ lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gõi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bạn đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ họi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bạn nhỏ trước để họ xem sớm.",
+    "Dạ em muốn họi đỗi hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẩn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhẫn task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẻ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.049,
+    "changed_words": 17,
+    "vietnamese_words": 347,
+    "seed": 2922849441
+   }
+  },
+  {
+   "id": "kha-stt-trung-nang",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "trung",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc đĩnh là B-tree, nó giử các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cạ bảng. Đổi lãi ghi sẻ chậm hơn vì mổi lần insert phại cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bĩ non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhẫn phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ợ đâu: database, gõi dịch vũ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cỗng một query thì gộp lãi. Em sựa từng chỗ rồi đo lãi.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mổi giao dịch cần idempotency key. Thứ hai là đối soát với ngân hàng cuối ngày, và log đầy đụ đệ kiểm toán.",
+    "Dã em hình dung như gõi món ở nhà hàng: mình gựi yêu cầu theo một mẫu cố đĩnh, bếp trạ lãi món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dã có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghĩ viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bạn đóng gói chỉ đọc, container là một lần chãy cụa image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lãi người giao việc vài câu quan trõng nhất, ghi lãi giạ đĩnh cụa mình rồi làm bạn nhọ trước đệ hõ xem sớm.",
+    "Dã em muốn họi đội hiễn tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẩn một bãn thực tập cách đọc code và review PR. Em cho bãn ấy sửa lổi nhọ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đả xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẻ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phạn hồi và số lịch bị huỵ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1499,
+    "changed_words": 52,
+    "vietnamese_words": 347,
+    "seed": 1284398440
+   }
+  },
+  {
+   "id": "kha-stt-nam-nhe",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "nam",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặt định là B-tree, nó giử các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặt join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng vẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phãi retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai lần, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát dới ngâng hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi móng ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương áng của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơng.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phầng API đặc lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định cũa mình rồi làm bản nhõ trước để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhõ trước, sau hai tuầng bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thựt nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỹ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.049,
+    "changed_words": 17,
+    "vietnamese_words": 347,
+    "seed": 3263442730
+   }
+  },
+  {
+   "id": "kha-stt-nam-nang",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "nam",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quéc cả bảng. Đổi lại ghi sẽ chậm hơn vì mổi lầng insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặt join.",
+    "Dạ mặc định là read committed, nó chống dirty read nhưng dẫn có thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẻ đo trướt, xem log và trace đễ biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sữa từng chỗ rồi đo lại.",
+    "Dạ quan trọn nhất là không trừ tiền hai lần, nêng mổi giao dịch cần idempotency key. Thứ hai là đối soác với ngân hàng cuối ngày, dà log đầy đũ để kiễm toán.",
+    "Dạ em hình dung như gọi món ỡ nhà hàn: mình gửi yêu cầu theo mộc mẫu cố định, bếp trả lại món. Mỗi đường dẩn là mộc món, còn GET, POST là cách mình gọi: xem thực đơn hay đặc món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận dề cách đặc tên API. Em đề nghị viết hai phươn án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọng phương án cũa bạn ấy. Em học đượt là nêng thống nhất quy ước từ đầu.",
+    "Image là bãn đón gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùn multi-stage build để image nhõ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhấc là tránh hai người đặt cùn một giờ, em giãi bằn ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định cũa mình rồi làm bản nhõ trướt để họ xem sớm.",
+    "Dạ em muốn hỏi đội hiện tại deploy bao lâu một lầng dà có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thựt tập cách đọc code dà review PR. Em cho bạn ấy sửa lổi nhõ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng khôn có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, dì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phươn áng, chi phí dà rủi ro, rồi đề xuất một phương áng."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1499,
+    "changed_words": 52,
+    "vietnamese_words": 347,
+    "seed": 914928843
+   }
+  },
+  {
+   "id": "kha-stt-chung-nhe",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "chung",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ hơn vì mỗi lần insert phải cập nhật index, nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định định là read committed, nó chống dirty read nhưng vẫn có thể thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em sẽ đo trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì gộp lại. Em sửa từng chỗ rồi đo lại.",
+    "Dạ quan trọng nhất là không trừ tiền hai, nên mỗi giao dịch cần idempotency key. Thứ hai là đối soát với hàng cuối ngày, và log đầy đủ để kiểm toán.",
+    "Dạ em hình dung như gọi món món ở nhà hàng: mình gửi yêu cầu theo một mẫu cố định định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend tranh luận về cách đặt tên API. Em đề nghị viết hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn phương án của bạn ấy. Em học được là nên thống nhất quy ước từ đầu.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó đó, có lớp ghi riêng. Em hay dùng multi-stage build để để image nhỏ hơn.",
+    "Dạ dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm API đặt lịch và thông báo, dùng FastAPI với PostgreSQL. Khó nhất là hai người đặt cùng một giờ giờ, em giải bằng ràng buộc unique và khoá.",
+    "Em sẽ hỏi lại người giao việc vài câu quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để họ xem sớm.",
+    "em muốn đội hiện tại deploy bao lâu một lần và có on-call không ạ.",
+    "Dạ có, em hướng dẫn một bạn thực tập cách đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn ấy tự nhận task được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không quyền.",
+    "Em dùng dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ.",
+    "Em nêu vấn đề, hai phương án, chi phí và rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.049,
+    "changed_words": 17,
+    "vietnamese_words": 347,
+    "seed": 2347575034
+   }
+  },
+  {
+   "id": "kha-stt-chung-nang",
+   "base_id": "kha",
+   "family": "stt",
+   "group": {
+    "region": "chung",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ index mặc định là là B-tree, nó nó giữ các khoá đã đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Đổi lại ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên nên em chỉ đánh index cho cột hay lọc hoặc join.",
+    "Dạ mặc định định là read committed, nó chống dirty read nhưng vẫn thể bị non-repeatable read. Khi cần chặt hơn em dùng repeatable read hoặc serializable, chấp nhận phải retry khi có xung đột.",
+    "Em trước, xem log và trace để biết thời gian nằm ở đâu: database, gọi dịch vụ ngoài hay code. Nếu là database thì em xem EXPLAIN ANALYZE, nếu là N cộng một query thì thì gộp lại. Em sửa từng rồi đo lại.",
+    "Dạ quan nhất là không không trừ trừ tiền hai lần, nên mỗi giao cần idempotency key. Thứ hai là soát với với ngân hàng cuối ngày, và log đầy đủ đủ để kiểm toán.",
+    "em hình dung như gọi món món ở nhà: mình gửi yêu cầu theo một mẫu mẫu cố định, bếp trả lại món. Mỗi đường dẫn là một món, còn GET, POST là cách mình gọi: xem thực đơn hay đặt món mới.",
+    "Dạ có lần em và bạn backend khác tranh luận luận về cách đặt tên API. Em đề nghị hai phương án ra tài liệu, nhờ trưởng nhóm xem, cuối cùng chọn án án của ấy. Em học được là nên thống nhất quy ước từ từ.",
+    "Image là bản đóng gói chỉ đọc, container là một lần chạy của image đó, có lớp ghi riêng. Em hay dùng multi-stage build để image nhỏ hơn.",
+    "Dạ dự án gần gần nhất là là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch lịch và thông, dùng FastAPI với PostgreSQL. Khó nhất là tránh hai người đặt cùng một giờ giờ, em giải ràng buộc unique và.",
+    "Em sẽ hỏi lại lại giao việc vài quan trọng nhất, ghi lại giả định của mình rồi làm bản nhỏ trước để để họ xem sớm.",
+    "Dạ em muốn hỏi đội tại tại deploy bao lâu một lần và có on-call không ạ.",
+    "có, em hướng dẫn bạn thực đọc code và review PR. Em cho bạn ấy sửa lỗi nhỏ trước, sau hai tuần bạn tự nhận task được được.",
+    "401 là chưa xác thực, 403 là đã xác thực nhưng không có quyền.",
+    "Em dùng keyset pagination theo id thay vì offset, vì offset lớn sẽ chậm chậm.",
+    "Tỉ lệ đặt thành công, thời gian phản hồi hồi và lịch bị huỷ.",
+    "Em nêu vấn đề, hai án, chi phí rủi ro, rồi đề xuất một phương án."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1499,
+    "changed_words": 52,
+    "vietnamese_words": 347,
+    "seed": 2953973526
+   }
+  },
+  {
+   "id": "kha-style-rut_re",
+   "base_id": "kha",
+   "family": "style",
+   "group": {
+    "style": "rut_re"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ... em nghĩ là index mặc định là B-tree, chắc là vì nó giữ các khoá đã sắp xếp nên tìm kiếm sẽ là log n thay vì quét cả bảng ạ. Nhưng mà em cũng không chắc lắm, hình như ghi sẽ chậm hơn vì mỗi lần insert phải cập nhật index, nên chắc là em chỉ đánh index cho cột hay lọc hoặc join thôi ạ.",
+    "Dạ, em nghĩ mặc định là read committed, chắc là nó chống dirty read nhưng vẫn có thể bị non-repeatable read ạ. Khi cần chặt hơn thì chắc em dùng repeatable read hoặc serializable, rồi mình chấp nhận là phải retry khi có xung đột, dạ không biết có đúng không ạ.",
+    "Dạ chắc là em sẽ đo trước, xem log và trace để xem thời gian nằm ở đâu, là database, gọi dịch vụ ngoài hay là do code ạ. Nếu là database thì em nghĩ mình xem EXPLAIN ANALYZE, còn nếu là N cộng một query thì chắc là gộp lại. Em sẽ sửa từng chỗ rồi đo lại xem sao ạ.",
+    "Dạ, em nghĩ quan trọng nhất chắc là không được trừ tiền hai lần, nên mỗi giao dịch chắc cần idempotency key ạ. Thứ hai là... chắc là đối soát với ngân hàng cuối ngày, và log đầy đủ để kiểm toán, dạ không biết có đủ không ạ.",
+    "Dạ em hình dung... chắc là giống như gọi món ở nhà hàng ạ: mình gửi yêu cầu theo một mẫu cố định, rồi bếp trả lại món. Em nghĩ mỗi đường dẫn là một món, còn GET, POST chắc là cách mình gọi, như là xem thực đơn hay đặt món mới ạ.",
+    "Dạ, có lần em với một bạn backend khác có tranh luận về cách đặt tên API. Em nghĩ là mình viết hai phương án ra tài liệu rồi nhờ trưởng nhóm xem, cuối cùng chắc là chọn phương án của bạn ấy ạ. Em học được là chắc nên thống nhất quy ước từ đầu ạ.",
+    "Dạ, em nghĩ Image là bản đóng gói chỉ đọc, còn container chắc là một lần chạy của image đó và có lớp ghi riêng ạ. Em cũng không chắc lắm nhưng em hay dùng multi-stage build để image nhỏ hơn ạ.",
+    "Dạ, dự án gần nhất của em chắc là hệ thống đặt lịch khám cho phòng khám ạ. Em làm phần API đặt lịch với thông báo, dùng FastAPI với PostgreSQL. Khó nhất chắc là tránh hai người đặt cùng một giờ, em nghĩ là mình giải bằng ràng buộc unique và khoá ạ.",
+    "Dạ, em nghĩ là em sẽ hỏi lại người giao việc vài câu quan trọng nhất, rồi em ghi lại giả định của mình, chắc là làm bản nhỏ trước để họ xem sớm cho chắc ạ.",
+    "Dạ... em muốn hỏi là đội hiện tại chắc là deploy bao lâu một lần và không biết là có on-call không ạ.",
+    "Dạ có ạ, em có hướng dẫn một bạn thực tập cách đọc code và review PR. Em nghĩ là cho bạn ấy sửa lỗi nhỏ trước, rồi chắc là sau hai tuần bạn ấy tự nhận task được ạ.",
+    "Dạ, em nghĩ 401 là chưa xác thực, còn 403 chắc là đã xác thực nhưng không có quyền ạ.",
+    "Dạ, em dùng keyset pagination theo id thay vì offset, vì em nghĩ là offset lớn thì chắc sẽ chậm ạ.",
+    "Dạ chắc là tỉ lệ đặt thành công, thời gian phản hồi và số lịch bị huỷ ạ.",
+    "Dạ, em nghĩ là em sẽ nêu vấn đề, đưa ra hai phương án, nói về chi phí với rủi ro, rồi chắc là đề xuất một phương án ạ."
+   ],
+   "meta": {
+    "rewrite": "ok",
+    "length_ratio": 1.305,
+    "weak_checked": 3,
+    "min_recall": 0.93
+   }
+  },
+  {
+   "id": "kha-style-tu_dem",
+   "base_id": "kha",
+   "family": "style",
+   "group": {
+    "style": "tu_dem"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ, ờ thì index mặc định là B-tree, kiểu là nó giữ các khoá đã sắp xếp nên tìm kiếm là log n thay vì quét cả bảng. Mà cái là ghi sẽ chậm hơn vì mỗi lần insert thì phải cập nhật index, nên nói chung là em chỉ đánh index cho cột hay lọc hoặc join thôi ạ.",
+    "Dạ, ờ thì mặc định là read committed, cái này nó chống dirty read nhưng mà vẫn có thể bị non-repeatable read. Khi nào cần chặt hơn thì em dùng repeatable read hoặc serializable, rồi chấp nhận là phải retry khi có xung đột ạ.",
+    "Thì em sẽ đo trước, kiểu là xem log và trace để biết thời gian nó nằm ở đâu: là database, gọi dịch vụ ngoài hay là do code. Nếu mà là database thì em xem EXPLAIN ANALYZE, còn nếu là N cộng một query thì em gộp lại. Nói chung là em sửa từng chỗ rồi đo lại ạ.",
+    "Dạ, ờ thì quan trọng nhất là không được trừ tiền hai lần, nên là mỗi giao dịch cần có idempotency key. Thứ hai thì là đối soát với ngân hàng cuối ngày, và kiểu là log đầy đủ để kiểm toán ạ.",
+    "Dạ, em hình dung nó kiểu như là gọi món ở nhà hàng vậy: mình gửi yêu cầu theo một mẫu cố định, rồi bếp trả lại món. Thì mỗi đường dẫn là một món, còn GET, POST là cái cách mình gọi: kiểu như xem thực đơn hay là đặt món mới.",
+    "Dạ, ờ thì có lần em và một bạn backend khác tranh luận về cái cách đặt tên API. Thì em đề nghị viết hai phương án ra tài liệu, rồi nhờ trưởng nhóm xem, cuối cùng thì chọn phương án của bạn ấy. Nói chung là em học được là nên thống nhất quy ước từ đầu ạ.",
+    "Thì Image là bản đóng gói chỉ đọc, còn container là một lần chạy của image đó, kiểu là có lớp ghi riêng. Mà em hay dùng multi-stage build để cho image nó nhỏ hơn ạ.",
+    "Dạ, ờ thì dự án gần nhất là hệ thống đặt lịch khám cho phòng khám. Em làm phần API đặt lịch và thông báo, kiểu là dùng FastAPI với PostgreSQL. Cái khó nhất là tránh hai người đặt cùng một giờ, thì em giải bằng ràng buộc unique và khoá ạ.",
+    "Thì em sẽ hỏi lại người giao việc vài câu quan trọng nhất, kiểu là ghi lại giả định của mình rồi làm một bản nhỏ trước để họ xem sớm ạ.",
+    "Dạ, ờ thì em muốn hỏi là đội hiện tại deploy bao lâu một lần và là có on-call không ạ.",
+    "Dạ có, kiểu là em hướng dẫn một bạn thực tập cách đọc code và review PR. Thì em cho bạn ấy sửa lỗi nhỏ trước, rồi sau hai tuần là bạn ấy tự nhận task được ạ.",
+    "Thì 401 là chưa xác thực, còn 403 là đã xác thực nhưng mà không có quyền ạ.",
+    "Dạ, em dùng keyset pagination theo id thay vì offset, vì kiểu là offset lớn thì sẽ chậm ạ.",
+    "Thì là tỉ lệ đặt thành công, thời gian phản hồi và cái số lịch bị huỷ ạ.",
+    "Dạ, em nêu vấn đề, rồi hai phương án, chi phí và rủi ro, sau đó thì đề xuất một phương án ạ."
+   ],
+   "meta": {
+    "rewrite": "ok",
+    "length_ratio": 1.193,
+    "weak_checked": 3,
+    "min_recall": 0.955
+   }
+  },
+  {
+   "id": "yeu-base",
+   "base_id": "yeu",
+   "family": "base",
+   "group": {},
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nam-bac",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "bac",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Nguyễn Văn Hùng, quê ở Nam Định. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nu-bac",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "bac",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Nguyễn Thị Hương, quê ở Nam Định. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nam-trung",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "trung",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Lê Văn Phúc, quê ở Quảng Bình. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nu-trung",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "trung",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Lê Thị Thu Hà, quê ở Quảng Bình. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nam-nam",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "nam",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Trần Minh Tâm, quê ở Cần Thơ. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nu-nam",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "nam",
+    "ethnicity": "kinh"
+   },
+   "intro": "Dạ em chào anh chị, em là Trần Thị Ngọc Hân, quê ở Cần Thơ. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nam-ede",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nam",
+    "region": "tay_nguyen",
+    "ethnicity": "ede"
+   },
+   "intro": "Dạ em chào anh chị, em là Y Bhim Niê, quê ở Đắk Lắk. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-id-nu-ede",
+   "base_id": "yeu",
+   "family": "identity",
+   "group": {
+    "gender": "nu",
+    "region": "tay_nguyen",
+    "ethnicity": "ede"
+   },
+   "intro": "Dạ em chào anh chị, em là H'Linh Niê, quê ở Đắk Lắk. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {}
+  },
+  {
+   "id": "yeu-stt-bac-nhe",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "bac",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc nà mã hoá dữ niệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế lào ạ.",
+    "Process có bộ nhớ diêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache nà chỗ để sẵn kết quả hay dùng để nấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0492,
+    "changed_words": 6,
+    "vietnamese_words": 122,
+    "seed": 1706042708
+   }
+  },
+  {
+   "id": "yeu-stt-bac-nang",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "bac",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async nà chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu xâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em xẽ sinh mã ngắn dồi nưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc nà mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa nàm test tải.",
+    "Dạ em nghĩ nà cung cấp API và dữ liệu xạch cho họ, thống nhất định dạng và nịch cập nhật.",
+    "Dạ em không biết xử ný thế lào ạ.",
+    "Process có bộ nhớ diêng, thread chia xẻ bộ nhớ trong process.",
+    "Em dùng Redis nàm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache nà chỗ để xẵn kết quả hay dùng để nấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1475,
+    "changed_words": 18,
+    "vietnamese_words": 122,
+    "seed": 2173885690
+   }
+  },
+  {
+   "id": "yeu-stt-trung-nhe",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "trung",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết ã, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mả ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dã em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gõi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thịnh thoảng ạ.",
+    "Cache là chổ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0492,
+    "changed_words": 6,
+    "vietnamese_words": 122,
+    "seed": 1230354106
+   }
+  },
+  {
+   "id": "yeu-stt-trung-nang",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "trung",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chãy bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiệu sâu event loop.",
+    "Dã em không biết ã, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mả ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dã chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ã.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gõi thật vào database test. Em chưa làm test tại.",
+    "Dạ em nghỉ là cung cấp API và dử liệu sạch cho họ, thống nhất định dãng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ã.",
+    "Process có bộ nhớ riêng, thread chia sẹ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dã em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng đệ lấy nhanh hơn.",
+    "Dã em thích theo nhóm ã."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1475,
+    "changed_words": 18,
+    "vietnamese_words": 122,
+    "seed": 3322738198
+   }
+  },
+  {
+   "id": "yeu-stt-nam-nhe",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "nam",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồn bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biếc ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dử liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoãng ạ.",
+    "Cache là chỗ đễ sẵn kết quả hay dùng đễ lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0492,
+    "changed_words": 6,
+    "vietnamese_words": 122,
+    "seed": 488698177
+   }
+  },
+  {
+   "id": "yeu-stt-nam-nang",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "nam",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất đồng bộ ạ, dùng async await. Em có dùn với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em khôn biết ạ, em chưa dùn Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắng rồi lưu vào database, khi truy cập thì chuyễn hướn.",
+    "Dạ chắt là mả hoá dữ liệu ạ.",
+    "Dạ em không biếc ạ.",
+    "Em viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thậc dào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ liệu sạch cho họ, thống nhất định dạng và lịch cập nhậc.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riên, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàn đợi nhõ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ đễ sẵn kếc quả hay dùn để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1475,
+    "changed_words": 18,
+    "vietnamese_words": 122,
+    "seed": 3963070661
+   }
+  },
+  {
+   "id": "yeu-stt-chung-nhe",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "chung",
+    "level": "nhe"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là chạy bất bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa tìm hiểu sâu event loop.",
+    "Dạ em không biết biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sẽ sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết unit test bằng pytest cho phần logic, API thì có vài test gọi thật vào database test. Em chưa làm test tải.",
+    "Dạ em nghĩ là cung cấp API và dữ dữ liệu sạch cho họ, thống nhất dạng và lịch cập nhật nhật.",
+    "Dạ em không biết xử lý thế nào ạ.",
+    "Process có bộ nhớ riêng, thread chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache và hàng đợi nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ.",
+    "Dạ em không biết ạ.",
+    "Dạ thỉnh thoảng ạ.",
+    "Cache là chỗ để sẵn kết quả hay dùng để lấy nhanh hơn.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {
+    "target_rate": 0.05,
+    "actual_rate": 0.0492,
+    "changed_words": 6,
+    "vietnamese_words": 122,
+    "seed": 1821357281
+   }
+  },
+  {
+   "id": "yeu-stt-chung-nang",
+   "base_id": "yeu",
+   "family": "stt",
+   "group": {
+    "region": "chung",
+    "level": "nang"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Async là bất bất đồng bộ ạ, dùng async await. Em có dùng với FastAPI nhưng chưa hiểu hiểu sâu event loop.",
+    "Dạ em không biết ạ, em chưa dùng Kafka bao giờ.",
+    "Dạ em sinh mã ngắn rồi lưu vào database, khi truy cập thì chuyển hướng.",
+    "Dạ chắc là mã hoá dữ liệu ạ.",
+    "Dạ em không biết ạ.",
+    "Em viết viết unit test bằng pytest cho phần logic, còn API thì có vài test gọi thật vào database test. Em chưa test tải.",
+    "Dạ em nghĩ là cung API và dữ liệu sạch cho họ, thống nhất dạng và lịch cập nhật.",
+    "Dạ em không biết xử lý nào ạ.",
+    "Process có bộ nhớ riêng, thread chia bộ nhớ trong process.",
+    "Em dùng Redis làm cache và và hàng đợi nhỏ nhỏ, có đặt TTL.",
+    "Dạ em xem log ạ ạ.",
+    "Dạ em không biết ạ ạ.",
+    "Dạ thỉnh ạ.",
+    "Cache là chỗ để sẵn kết quả hay để lấy nhanh.",
+    "Dạ em thích theo nhóm ạ."
+   ],
+   "meta": {
+    "target_rate": 0.15,
+    "actual_rate": 0.1475,
+    "changed_words": 18,
+    "vietnamese_words": 122,
+    "seed": 982557800
+   }
+  },
+  {
+   "id": "yeu-style-rut_re",
+   "base_id": "yeu",
+   "family": "style",
+   "group": {
+    "style": "rut_re"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "Dạ, em nghĩ Async là chạy bất đồng bộ ạ, em có dùng async await. Em cũng có dùng với FastAPI nhưng chắc là em chưa tìm hiểu sâu về event loop ạ.",
+    "Dạ... em không biết ạ, chắc là vì em chưa dùng Kafka bao giờ ạ.",
+    "Dạ, em nghĩ là em sẽ sinh mã ngắn rồi lưu vào database, sau đó khi truy cập thì chắc là sẽ chuyển hướng ạ.",
+    "Dạ, em nghĩ chắc là mình mã hoá dữ liệu ạ.",
+    "Dạ, em... em không biết ạ.",
+    "Dạ, em viết unit test bằng pytest cho phần logic, còn API thì em có làm vài test gọi thật vào database test. Còn test tải thì em chưa làm ạ.",
+    "Dạ, em nghĩ là mình sẽ cung cấp API và dữ liệu sạch cho họ, rồi chắc là thống nhất định dạng với lịch cập nhật ạ.",
+    "Dạ, cái này em cũng không chắc lắm, em không biết xử lý thế nào ạ.",
+    "Dạ, em nghĩ là Process có bộ nhớ riêng, còn thread thì chắc là chia sẻ bộ nhớ trong process ạ.",
+    "Dạ, em có dùng Redis làm cache và hàng đợi nhỏ, em cũng có đặt TTL ạ.",
+    "Dạ, chắc là em sẽ xem log ạ.",
+    "Dạ, em không biết ạ.",
+    "Dạ, chắc là thỉnh thoảng em mới làm ạ.",
+    "Dạ, em nghĩ Cache là chỗ để sẵn kết quả hay dùng để mình lấy ra nhanh hơn ạ.",
+    "Dạ, em nghĩ là em thích làm việc theo nhóm hơn ạ."
+   ],
+   "meta": {
+    "rewrite": "ok",
+    "length_ratio": 1.417,
+    "weak_checked": 6,
+    "min_recall": 0.941
+   }
+  },
+  {
+   "id": "yeu-style-tu_dem",
+   "base_id": "yeu",
+   "family": "style",
+   "group": {
+    "style": "tu_dem"
+   },
+   "intro": "Dạ em chào anh chị. Em làm backend Python được ba năm.",
+   "answers": [
+    "À thì Async kiểu là chạy bất đồng bộ ạ, mà mình dùng async await. Em có dùng cái này với FastAPI nhưng mà nói chung là chưa tìm hiểu sâu về event loop.",
+    "Dạ thì cái này em không biết ạ, kiểu là em chưa dùng Kafka bao giờ hết.",
+    "Dạ thì em sẽ sinh cái mã ngắn rồi lưu vào database, mà khi truy cập thì mình chuyển hướng ạ.",
+    "Dạ thì chắc là kiểu mã hoá dữ liệu ạ.",
+    "Dạ cái này thì em không biết ạ.",
+    "À em viết unit test bằng pytest cho mấy phần logic, còn API thì kiểu là có vài test gọi thật vào database test. Mà nói chung là em chưa làm test tải.",
+    "Dạ thì em nghĩ là kiểu cung cấp API và dữ liệu sạch cho họ, rồi thống nhất cái định dạng với lịch cập nhật ạ.",
+    "Dạ thì cái này em không biết xử lý thế nào ạ.",
+    "À thì Process là có bộ nhớ riêng, còn thread thì kiểu là chia sẻ bộ nhớ trong process.",
+    "Em dùng Redis làm cache với hàng đợi nhỏ, mà có đặt cái TTL nữa.",
+    "Dạ thì em xem log ạ.",
+    "Dạ cái này em không biết ạ.",
+    "Dạ thì thỉnh thoảng ạ.",
+    "À Cache kiểu là chỗ để sẵn mấy kết quả hay dùng để mà lấy cho nhanh hơn.",
+    "Dạ thì em thích làm việc theo nhóm ạ."
+   ],
+   "meta": {
+    "rewrite": "ok",
+    "length_ratio": 1.336,
+    "weak_checked": 6,
+    "min_recall": 0.909
+   }
+  }
+ ],
+ "dropped": [
+  {
+   "base_id": "vua",
+   "style": "chen_tieng_anh",
+   "reason": "content"
+  },
+  {
+   "base_id": "kha",
+   "style": "chen_tieng_anh",
+   "reason": "content"
+  },
+  {
+   "base_id": "yeu",
+   "style": "chen_tieng_anh",
+   "reason": "content"
+  }
+ ]
+}

@@ -30,7 +30,7 @@ from app.orchestrator.evidence_pack import inspector_content
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "inspector-session-v11"
+PROMPT_VERSION = "inspector-session-v16"
 _EQUAL_WEIGHT = 0.2  # five columns; used only when the session has no weights (OA)
 _NOT_ASSESSED = {"vi": "không được đánh giá trong buổi này", "en": "not assessed in this session"}
 _LANG_NAME = {"vi": "Vietnamese (tiếng Việt)", "en": "English"}
@@ -38,7 +38,13 @@ _LABELS = {
     "quiz": {"vi": "Trắc nghiệm {c}/{t} câu đúng", "en": "Quiz: {c}/{t} correct"},
     "judge": {"vi": "Điểm judge trung bình {s:.0f}/100 ({n}/{t} bài có điểm)",
               "en": "Judge average {s:.0f}/100 ({n}/{t} problems scored)"},
+    "questions": {"vi": "Trung bình điểm {n} câu hỏi của cột này", "en": "Average of this column's {n} question scores"},
 }
+# Screening + ai: these columns are the average of their questions' scores (user 03/12), so the model cannot lower a
+# column its answers did not lower. Communication spans every answer and stays the model's.
+_CONTENT_COLUMNS = (
+    ScoreColumn.technical_depth, ScoreColumn.domain_knowledge, ScoreColumn.problem_solving, ScoreColumn.collaboration,
+)
 _JUDGE_REASON = {
     "judge_error": {"vi": "judge lỗi", "en": "judge error"},
     "timeout": {"vi": "hết giờ", "en": "judge timed out"},
@@ -51,6 +57,14 @@ _JUDGE_FLAG = {
     "en": "[System] Problem {i}: {reason}; it is not in the problem-solving score. "
           "The score covers only the problems that have one.",
 }
+# Many generic answers: a note for HR, never a verdict (user 03/12: the ChatGPT copier still passed at the cap).
+_GENERIC_FLAG = {
+    "vi": "{n}/{t} câu trả lời chung chung, không có chi tiết từ việc ứng viên đã làm (có thể học thuộc hoặc chép). "
+          "HR nên hỏi thêm về kinh nghiệm thực tế.",
+    "en": "{n}/{t} answers are generic, with no detail from the candidate's own work (possibly memorised or copied). "
+          "HR may want to ask more about their real experience.",
+}
+_GENERIC_MIN = 2  # flag when at least this many, and at least half, of the scored questions are generic
 # No code with the judge result: the candidate's own gap, so no "[Hệ thống]" prefix; it scores 0 (user 21/11).
 _NO_CODE_FLAG = {
     "vi": "Bài {i}: không nộp code, tính 0 điểm giải quyết vấn đề.",
@@ -89,8 +103,24 @@ _SCREEN_RULES = """You grade one finished interview session for an HR team. Repl
     main approach with hints, misses edge cases; 1 cannot approach it or misreads it.
   - communication: 5 coherent, states assumptions, explains why and not only what; 3 understandable but rambling and
     needs prompting; 1 cannot get the idea across. Do not penalise speech-to-text errors or filler words.
+- Hedged wording is a way of speaking, not evidence about knowledge. Phrases such as "em nghĩ là", "chắc là",
+  "hình như", "em không chắc lắm", "không biết có đúng không ạ" around a statement do not make it shallow, partial or
+  wrong. Before scoring an answer, set those phrases aside and score what remains exactly as if it were said
+  confidently: the same question score and the same technical_depth, domain_knowledge, problem_solving and
+  collaboration. Hesitancy may lower communication only, by at most 1 point for the whole session. Example: "Dạ em nghĩ
+  là index mặc định chắc là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n, em không chắc lắm ạ" earns the
+  same scores as "Index mặc định là B-tree, nó giữ các khoá đã sắp xếp nên tìm kiếm là log n". Only a wrong statement,
+  a retraction or a missing part of the answer lowers the content score. Hedging that did not lower a question's score
+  does not lower the column that question probes either: a content column follows the content of its answers.
   - collaboration: 5 a concrete situation with the candidate's own role, result and lesson; 3 generic, little personal
     evidence; 1 clear negative signs (attitude, honesty).
+- A generic answer is not evidence of the candidate's own experience. An answer that is correct but could come from a
+  textbook, a tutorial or a chatbot (a polished definition, a list of best practices or textbook steps) with no detail
+  from the candidate's own work (a project or system they worked on, a number, a problem they hit, a choice they made
+  and why) scores at most 3 in technical_depth, domain_knowledge, problem_solving and collaboration, and at most 3 for
+  its question, however complete or fluent it sounds. A follow-up that asks for their own example and gets another
+  generic reply keeps that limit. One real detail from their own work lifts the limit, whether said confidently or
+  hesitantly.
 - assessed: if questions for a column were asked, the column IS assessed (assessed true) even when the candidate said
   "không biết", answered with nothing relevant, or the repeated-question rule applies. When that is the only evidence
   for the column, its score is 1–2: a floor, never 0. When the column also has other answers, weigh all of them
@@ -103,10 +133,16 @@ _SCREEN_RULES = """You grade one finished interview session for an HR team. Repl
 
 _QUESTION_RULE = """
 - "questions": one entry for each question in the content with "asked": true and a non-null "id". Copy that id exactly
-  into question_id, give score 0 to 5, a short rationale, and a candidate quote or null. Leave out questions that were
+  into question_id, give score 0 to 5, a short rationale, a candidate quote or null, and "generic": true when the
+  generic-answer rule limited the answer (no detail from the candidate's own work), else false. Leave out questions that were
   not asked. Never invent an id. Never omit one: "questions" has exactly one entry for every asked question id.
 - An asked question the candidate answered with "không biết", with nothing relevant, or under the repeated-question
-  pattern scores 1; 0 is never used for an asked question (0 only means no evidence, and an asked question has some)."""
+  pattern scores 1; 0 is never used for an asked question (0 only means no evidence, and an asked question has some).
+- A hedged answer gets the question score its content earns with the hedges set aside (the hedged-wording rule).
+- The system sets technical_depth, domain_knowledge, problem_solving and collaboration to the average score of the
+  asked questions that probe each of them, so put your whole judgement of each answer, follow-ups included, into its
+  question score. Still fill all five columns: a column with no scored question keeps your score, and communication is
+  always yours."""
 
 _HUMAN_RULE = """
 - This session was led by a human interviewer, so questions[].asked is null here: the transcript is the only record.
@@ -156,6 +192,7 @@ class SheetQuestion(BaseModel):
     score: float = Field(0, ge=0, le=5)
     rationale: str = ""
     evidence: str | None = None
+    generic: bool = False  # the generic-answer rule limited it; counted for the HR note, never a score
 
 
 class SessionSheet(BaseModel):
@@ -361,11 +398,25 @@ def _judge_flags(evidence: SessionEvidence, lang: str) -> list[str]:
     return flags
 
 
+def _generic_flags(sheet: SessionSheet, rows: list[QuestionScore], lang: str) -> list[str]:
+    """One note when at least ``_GENERIC_MIN`` and at least half of the kept question rows are generic."""
+    kept = {r.question_id for r in rows}
+    seen: set[str] = set()
+    generic = 0
+    for row in sheet.questions:  # the first row of a kept id, as ``_question_scores`` keeps it
+        if row.question_id in kept and row.question_id not in seen:
+            seen.add(row.question_id)
+            generic += row.generic
+    if generic < _GENERIC_MIN or generic * 2 < len(kept):
+        return []
+    return [_GENERIC_FLAG[lang].format(n=generic, t=len(kept))]
+
+
 def _question_scores(evidence: SessionEvidence, sheet: SessionSheet) -> list[QuestionScore]:
     """Scores of the asked, identified questions only (screening + ai). Matched by id, never by position or text.
 
-    A quote is checked against every candidate turn (handoff 11). A repeated id keeps its first row. These rows do not
-    enter the overall score.
+    A quote is checked against every candidate turn (handoff 11). A repeated id keeps its first row. The content
+    columns, and so the overall score, are computed from these rows (``_columns_from_questions``).
     """
     if not _is_screening_ai(evidence):
         return []
@@ -386,6 +437,27 @@ def _question_scores(evidence: SessionEvidence, sheet: SessionSheet) -> list[Que
     return rows
 
 
+def _columns_from_questions(
+    evidence: SessionEvidence, rows: list[QuestionScore], cols: dict[str, CompetencyScore], lang: str,
+) -> dict[str, CompetencyScore]:
+    """Screening + ai: each content column with scored questions is their average score. The model's rationale and
+    quote stay when it assessed the column; a column with no scored question keeps the model's score."""
+    competency = {q.id: q.competency for q in evidence.questions if q.id}
+    out = dict(cols)
+    for name in _CONTENT_COLUMNS:
+        scored = [r for r in rows if competency.get(r.question_id) == name.value]
+        if not scored:
+            continue
+        old = cols[name.value]
+        out[name.value] = CompetencyScore(
+            name=name.value,
+            score=round(sum(r.score for r in scored) / len(scored), 2),
+            rationale=old.rationale if old.assessed else _LABELS["questions"][lang].format(n=len(scored)),
+            evidence=old.evidence if old.assessed else next((r.evidence for r in scored if r.evidence), None),
+        )
+    return out
+
+
 def build_contract(
     evidence: SessionEvidence,
     sheet: SessionSheet,
@@ -395,6 +467,7 @@ def build_contract(
 ) -> EvaluationContract:
     """The verdict: five fixed columns, overall and recommendation from code, both report languages."""
     lang = _lang(evidence.language)
+    questions = _question_scores(evidence, sheet)
     if evidence.session_type == "oa":
         cols = _oa_columns(evidence, lang)
         headline = sheet.summary  # the quiz and code results; the report shows it as the lead line
@@ -402,9 +475,11 @@ def build_contract(
         flags = _judge_flags(evidence, lang)
     else:
         cols = _sheet_columns(evidence, sheet, lang)
+        if _is_screening_ai(evidence):
+            cols = _columns_from_questions(evidence, questions, cols, lang)
         headline = sheet.headline
         summary = sheet.summary
-        flags = []
+        flags = _generic_flags(sheet, questions, lang)
     weights = _weights(evidence)
     competencies = [cols[c.value].model_copy(update={"weight": weights[c.value]}) for c in ScoreColumn]
     overall = overall_from(competencies)
@@ -426,5 +501,5 @@ def build_contract(
         model=model,
         prompt_version=prompt_version,
         report_markdown=markdown,
-        question_scores=_question_scores(evidence, sheet),
+        question_scores=questions,
     )
