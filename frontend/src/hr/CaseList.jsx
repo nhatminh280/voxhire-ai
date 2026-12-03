@@ -5,6 +5,7 @@ import { fmtTime } from '../lib/format.js'
 import { STATE_LABEL, stepClass } from '../lib/phase.js'
 import { useHrEvents } from '../lib/events.js'
 import { Avatar, Button, Empty, Pill, Segmented, useToast } from '../components/ui.jsx'
+import DeleteDraft from './case/DeleteDraft.jsx'
 
 const NEEDS = {
   reschedule_requested: 'reschedule requested', evaluation_pending: 'evaluation pending', expired: 'invite expired',
@@ -76,6 +77,7 @@ export default function CaseList() {
                       {c.completed_at ? <Pill tone={c.final_decision === 'hire' ? 'ok' : 'danger'} dot>{c.final_decision} · completed</Pill>
                         : c.final_decision ? <Pill>{c.final_decision} (draft)</Pill> : null}
                       {c.needs_action.map((n) => <Pill key={n} tone="human" dot live>{NEEDS[n] || n}</Pill>)}
+                      {c.deletable && <div><DeleteDraft c={c} onDeleted={load} /></div>}
                     </div>
                   </div>
                 )

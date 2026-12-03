@@ -329,7 +329,36 @@ def case_dict(db, c: Case, full: bool = True) -> dict:
             "completed_at": iso(c.completed_at), "created_at": iso(c.created_at), "legal_hold": c.legal_hold,
             "rollup_status": c.rollup_status, "integrity": integ, "sessions": sessions,
             "current_order": current["order"], "outcome_mail_status": last.mail_status if last else None,
-            "needs_action": needs_action(c, sessions, last)}
+            "needs_action": needs_action(c, sessions, last), "deletable": deletable(c)}
+
+
+def deletable(c: Case) -> bool:
+    """A case nothing has reached anyone for: no decision, and every phase a draft (or skipped before any invite),
+    never mailed, never started, no interviewer mailed. Only such a case can be deleted (DELETE /cases/{cid})."""
+    if c.final_decision or c.completed_at or c.legal_hold or not c.sessions:
+        return False
+    for s in c.sessions:
+        if s.status not in ("draft", "skipped") or s.candidate_mail_at or s.started_at:
+            return False
+        if any(p.last_mail_at or p.joined_at for p in s.participants):
+            return False
+    return True
+
+
+def delete_case(db, c: Case):
+    """Remove a deletable case: its phases and their interviewers, any row a draft phase may hold (notes, a
+    reschedule request…), and the candidate when no other case is theirs. The activity log keeps the case id."""
+    from .entities import CaseDecision
+
+    ids = [s.id for s in c.sessions]
+    for model in (Answer, Note, Scorecard, Segment, TranscriptLine, IntegrityEvent, RecordingPart, RescheduleRequest):
+        db.execute(delete(model).where(model.session_id.in_(ids)))
+    db.execute(delete(CaseDecision).where(CaseDecision.case_id == c.id))
+    cand = c.candidate
+    db.delete(c)
+    db.flush()
+    if cand is not None and db.scalar(select(Case.id).where(Case.candidate_id == cand.id).limit(1)) is None:
+        db.delete(cand)
 
 
 def select_decisions(case_id: str):

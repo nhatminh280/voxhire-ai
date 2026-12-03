@@ -187,6 +187,25 @@ def get_case_route(cid: str, db=Depends(get_db)):
     return d
 
 
+@router.delete("/cases/{cid}")
+def delete_case(cid: str, db=Depends(get_db)):
+    """Delete a case nothing was sent for yet (services.deletable): a draft HR no longer wants. 409 case_not_draft
+    otherwise: a phase was sent, ran or was decided, so the case stays on record. The case row is locked first, as
+    every invite does (SESSION_LOCK), so an invite sent at the same moment lands before (409) or finds no case."""
+    first = db.scalar(select(PhaseSession.id).where(PhaseSession.case_id == cid).order_by(PhaseSession.order).limit(1))
+    if first:
+        sv.lock_session(db, first)
+    c = get_case(db, cid)
+    if not sv.deletable(c):
+        raise HTTPException(409, "case_not_draft")
+    name, position = c.candidate_name, c.position
+    sv.delete_case(db, c)
+    log(db, "case_deleted", cid, candidate=name, position=position)
+    db.commit()
+    events.publish("phase_changed", case_id=cid)
+    return {"deleted": cid}
+
+
 class CaseUpdate(BaseModel):
     name: str | None = None
     email: str | None = None
