@@ -27,6 +27,11 @@ class Settings:
     CODE_RUNNER_URL: str = _env("CODE_RUNNER_URL", "http://code-runner:8080")
     SMTP_HOST: str = _env("SMTP_HOST", "mailpit")
     SMTP_PORT: int = int(_env("SMTP_PORT", "1025"))
+    # A real mail server (the home server: Gmail): login when SMTP_USER is set; SMTP_SECURITY starttls | ssl | none,
+    # empty = by port (465 ssl, 587 starttls, else none — mailpit's 1025 is plain)
+    SMTP_USER: str = _env("SMTP_USER", "")
+    SMTP_PASSWORD: str = _env("SMTP_PASSWORD", "")
+    SMTP_SECURITY: str = _env("SMTP_SECURITY", "").strip().lower()
     MAIL_FROM: str = _env("MAIL_FROM", "VoxHire HR <hr@voxhire.local>")
     COMPANY_NAME: str = _env("COMPANY_NAME", "VoxHire")
     # LiveKit (calls of Phase 2 human mode / Phase 3)
