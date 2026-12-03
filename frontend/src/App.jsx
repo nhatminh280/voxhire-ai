@@ -13,6 +13,13 @@ const CandidateEntry = lazy(() => import('./candidate/CandidateEntry.jsx'))
 const RescheduleRequest = lazy(() => import('./candidate/RescheduleRequest.jsx'))
 const InterviewerJoin = lazy(() => import('./interviewer/InterviewerJoin.jsx'))
 
+// Mailpit's web inbox (the fake SMTP server of docker-compose.yml) exists only on a developer's machine. A deployed
+// site sends real mail, so the link is shown on localhost only and points at the same host the app was opened on.
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const MAIL_INBOX_URL = LOCAL_HOSTS.has(window.location.hostname)
+  ? `${window.location.protocol}//${window.location.hostname}:8025`
+  : null
+
 function HrShell() {
   const nav = useNavigate()
   if (!hrToken.get()) return <Navigate to="/login" replace />
@@ -26,7 +33,9 @@ function HrShell() {
           <NavLink to="/bank">Bank</NavLink>
         </nav>
         <div className="spacer" />
-        <a className="label-mono-sm muted" href="http://localhost:8025" target="_blank" rel="noreferrer">mail inbox ↗</a>
+        {MAIL_INBOX_URL && (
+          <a className="label-mono-sm muted" href={MAIL_INBOX_URL} target="_blank" rel="noreferrer">mail inbox ↗</a>
+        )}
         <NavLink className="btn ghost sm" to="/account">Account</NavLink>
         <button className="btn ghost sm" onClick={() => { hrToken.set(null); nav('/login') }}>Sign out</button>
       </header>
