@@ -8,6 +8,7 @@ import { useHrEvents } from '../lib/events.js'
 import { PHASE_TITLE, STATE_LABEL } from '../lib/phase.js'
 import { Button, Pill, useToast } from '../components/ui.jsx'
 import CandidateBlock from './case/CandidateBlock.jsx'
+import DeleteDraft from './case/DeleteDraft.jsx'
 import PhasePanel from './case/PhasePanel.jsx'
 
 function Stepper({ sessions, active, onPick, disabled }) {
@@ -67,6 +68,7 @@ export default function CaseSetup() {
           <h1 className="mt-8">{data ? `${data.candidate_name} · ${data.position}` : 'New candidate'}</h1>
         </div>
         {data?.completed_at && <Pill tone={data.final_decision === 'hire' ? 'ok' : 'danger'} dot>completed · {data.final_decision}</Pill>}
+        {data?.deletable && <DeleteDraft c={data} onDeleted={() => nav('/interviews')} />}
         {data && <Button onClick={() => nav(`/interviews/${data.id}/report`)}>Final report ▸</Button>}
       </div>
       <div className="col gap-16">
