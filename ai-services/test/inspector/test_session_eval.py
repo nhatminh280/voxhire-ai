@@ -366,7 +366,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v15"
+    assert PROMPT_VERSION == "inspector-session-v16"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -728,3 +728,41 @@ def test_hedged_wording_costs_only_communication():
     assert "Hesitancy may lower communication only, by at most 1 point" in system
     assert "with the hedges set aside" in system  # the per-question rule too
     assert "a content column follows the content of its answers" in system
+
+
+def _generic_q(question_id, score, generic) -> SheetQuestion:
+    return SheetQuestion(question_id=question_id, score=score, rationale="r", generic=generic)
+
+
+def test_mostly_generic_answers_add_one_note_for_hr_without_changing_scores():
+    """User 03/12: the ChatGPT copier passed at the cap, so HR gets a note; the scores stay as graded."""
+    plain = SessionSheet(questions=[_q("q1", 3), _q("q2", 3), _q("q3", 4)])
+    flagged = plain.model_copy(update={"questions": [_generic_q("q1", 3, True), _generic_q("q2", 3, True), _q("q3", 4)]})
+    before = build_contract(_two_tech_questions(), plain, model="m").scorecard
+    after = build_contract(_two_tech_questions(), flagged, model="m").scorecard
+    assert after.overall_score == before.overall_score
+    notes = [f for f in after.red_flags if "chung chung" in f]
+    assert notes == [f for f in after.red_flags if "2/3" in f] and len(notes) == 1
+
+
+@pytest.mark.parametrize("generic", [(True, False, False), (True, True, False, False, False)])
+def test_no_generic_note_below_half_or_below_two(generic):
+    questions = [
+        EvidenceQuestion(id=f"q{i}", text="c", competency="technical_depth", source="hr", asked=True)
+        for i in range(len(generic))
+    ]
+    ev = _two_tech_questions().model_copy(update={"questions": questions})
+    sheet = SessionSheet(questions=[_generic_q(f"q{i}", 3, g) for i, g in enumerate(generic)])
+    assert not [f for f in build_contract(ev, sheet, model="m").scorecard.red_flags if "chung chung" in f]
+
+
+def test_generic_note_counts_only_kept_rows():
+    """A repeated id keeps its first row; a row for a question that was not asked is not counted."""
+    sheet = SessionSheet(questions=[
+        _generic_q("q1", 3, False), _generic_q("q1", 3, True), _generic_q("q2", 3, True), _generic_q("q9", 3, True),
+    ])
+    assert not [f for f in build_contract(_two_tech_questions(), sheet, model="m").scorecard.red_flags if "chung" in f]
+
+
+def test_question_rule_asks_for_the_generic_mark():
+    assert '"generic": true when the' in build_messages(_two_tech_questions())[0]["content"]

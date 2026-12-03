@@ -282,7 +282,8 @@ def test_pinned_provider_sent_in_extra_body_for_interview_and_guard(tmp_path):
         Path(__file__).resolve().parents[3] / "configs" / "llm.toml"
     )
     for name, agent in shipped.agents.items():
-        expected = PINNED if name in ("interview", "guard") else None
+        # the inspector only drops NextBit (no question scores, bias check 03/12); it pins nothing
+        expected = {"interview": PINNED, "guard": PINNED, "inspector": {"ignore": ["nextbit"]}}.get(name)
         assert agent.extra_body.get("provider") == expected, name
     bodies = []
     settings = shipped.model_copy(

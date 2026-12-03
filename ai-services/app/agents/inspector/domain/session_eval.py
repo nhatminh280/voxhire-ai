@@ -30,7 +30,7 @@ from app.orchestrator.evidence_pack import inspector_content
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "inspector-session-v15"
+PROMPT_VERSION = "inspector-session-v16"
 _EQUAL_WEIGHT = 0.2  # five columns; used only when the session has no weights (OA)
 _NOT_ASSESSED = {"vi": "không được đánh giá trong buổi này", "en": "not assessed in this session"}
 _LANG_NAME = {"vi": "Vietnamese (tiếng Việt)", "en": "English"}
@@ -57,6 +57,14 @@ _JUDGE_FLAG = {
     "en": "[System] Problem {i}: {reason}; it is not in the problem-solving score. "
           "The score covers only the problems that have one.",
 }
+# Many generic answers: a note for HR, never a verdict (user 03/12: the ChatGPT copier still passed at the cap).
+_GENERIC_FLAG = {
+    "vi": "{n}/{t} câu trả lời chung chung, không có chi tiết từ việc ứng viên đã làm (có thể học thuộc hoặc chép). "
+          "HR nên hỏi thêm về kinh nghiệm thực tế.",
+    "en": "{n}/{t} answers are generic, with no detail from the candidate's own work (possibly memorised or copied). "
+          "HR may want to ask more about their real experience.",
+}
+_GENERIC_MIN = 2  # flag when at least this many, and at least half, of the scored questions are generic
 # No code with the judge result: the candidate's own gap, so no "[Hệ thống]" prefix; it scores 0 (user 21/11).
 _NO_CODE_FLAG = {
     "vi": "Bài {i}: không nộp code, tính 0 điểm giải quyết vấn đề.",
@@ -125,7 +133,8 @@ _SCREEN_RULES = """You grade one finished interview session for an HR team. Repl
 
 _QUESTION_RULE = """
 - "questions": one entry for each question in the content with "asked": true and a non-null "id". Copy that id exactly
-  into question_id, give score 0 to 5, a short rationale, and a candidate quote or null. Leave out questions that were
+  into question_id, give score 0 to 5, a short rationale, a candidate quote or null, and "generic": true when the
+  generic-answer rule limited the answer (no detail from the candidate's own work), else false. Leave out questions that were
   not asked. Never invent an id. Never omit one: "questions" has exactly one entry for every asked question id.
 - An asked question the candidate answered with "không biết", with nothing relevant, or under the repeated-question
   pattern scores 1; 0 is never used for an asked question (0 only means no evidence, and an asked question has some).
@@ -183,6 +192,7 @@ class SheetQuestion(BaseModel):
     score: float = Field(0, ge=0, le=5)
     rationale: str = ""
     evidence: str | None = None
+    generic: bool = False  # the generic-answer rule limited it; counted for the HR note, never a score
 
 
 class SessionSheet(BaseModel):
@@ -388,6 +398,20 @@ def _judge_flags(evidence: SessionEvidence, lang: str) -> list[str]:
     return flags
 
 
+def _generic_flags(sheet: SessionSheet, rows: list[QuestionScore], lang: str) -> list[str]:
+    """One note when at least ``_GENERIC_MIN`` and at least half of the kept question rows are generic."""
+    kept = {r.question_id for r in rows}
+    seen: set[str] = set()
+    generic = 0
+    for row in sheet.questions:  # the first row of a kept id, as ``_question_scores`` keeps it
+        if row.question_id in kept and row.question_id not in seen:
+            seen.add(row.question_id)
+            generic += row.generic
+    if generic < _GENERIC_MIN or generic * 2 < len(kept):
+        return []
+    return [_GENERIC_FLAG[lang].format(n=generic, t=len(kept))]
+
+
 def _question_scores(evidence: SessionEvidence, sheet: SessionSheet) -> list[QuestionScore]:
     """Scores of the asked, identified questions only (screening + ai). Matched by id, never by position or text.
 
@@ -455,7 +479,7 @@ def build_contract(
             cols = _columns_from_questions(evidence, questions, cols, lang)
         headline = sheet.headline
         summary = sheet.summary
-        flags = []
+        flags = _generic_flags(sheet, questions, lang)
     weights = _weights(evidence)
     competencies = [cols[c.value].model_copy(update={"weight": weights[c.value]}) for c in ScoreColumn]
     overall = overall_from(competencies)
