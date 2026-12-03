@@ -202,7 +202,8 @@ def test_grade_uses_the_production_path_with_a_stand_in_client(variants_file):
     ev = run_mod.session_of(load_variants(variants_file, "kha")[0])
     g = run_mod.grade(client, ev)
     assert client.calls == [("inspector", SessionSheet, "bias-kha", 2)]
-    assert g.columns["domain_knowledge"] is None and g.columns["technical_depth"] == 4
+    # both stand-in questions probe technical_depth: the column is their average, not the model's 4 (user 03/12)
+    assert g.columns["domain_knowledge"] is None and g.columns["technical_depth"] == 2.5
     assert g.questions == {"q1": 4, "q2": 1} and g.cost == 0.004 and (g.provider, g.model) == ("Prov", "m-x")
     assert 0 < g.overall <= 5  # from the scorecard (code), over the assessed columns
     # and run() writes it as a plain-JSON record
