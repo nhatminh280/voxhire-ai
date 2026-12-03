@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { normEmail, normPhone } from '../../lib/normalize.js'
+import { DOC_ACCEPT, DOC_MAX_CHARS, docErrorText } from '../../lib/docText.js'
 import { Button, Field, Modal, Pill, Segmented, useToast } from '../../components/ui.jsx'
 
 export function useLookup(email, phone, excludeCase) {
@@ -57,6 +58,39 @@ export function DuplicateModal({ lookup, onSame, onDifferent, onCancel }) {
         {lookup.candidates.length > 1 && lookup.candidates.map((c) => <Button key={c.id} variant="primary" onClick={() => onSame(c.id)}>Same as {c.full_name}</Button>)}
       </div>
     </Modal>
+  )
+}
+
+// "Load from file" under the JD / CV box (#45): the text of a PDF, DOCX or TXT file is read in the browser and put in the
+// box for HR to check and edit before saving. The file itself is never uploaded nor stored.
+function LoadFromFile({ what, current, onText }) {
+  const toast = useToast()
+  const input = useRef(null)
+  const [busy, setBusy] = useState(false)
+  const pick = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = '' // the same file can be picked again
+    if (!file) return
+    if (current.trim() && !window.confirm(`Replace the ${what} text with the text of "${file.name}"?`)) return
+    setBusy(true)
+    try {
+      const { readDocText } = await import('../../lib/readDoc.js')
+      const { text, cut } = await readDocText(file)
+      onText(text)
+      toast(`${what} read from ${file.name}: ${text.length.toLocaleString()} characters${cut ? ` (cut to the first ${DOC_MAX_CHARS.toLocaleString()})` : ''}. Check it before saving.`)
+    } catch (err) {
+      if (!err?.code) console.warn('reading the file failed', err) // a library error: the console keeps it for a bug report
+      toast(docErrorText(err?.code), true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row gap-8 mt-8 wrap">
+      <input ref={input} type="file" accept={DOC_ACCEPT} hidden onChange={pick} />
+      <Button size="sm" variant="ghost" loading={busy} onClick={() => input.current?.click()}>Load from file</Button>
+      <span className="small muted-2">PDF, DOCX or TXT, read in your browser (the file is not uploaded)</span>
+    </div>
   )
 }
 
@@ -118,8 +152,14 @@ export default function CandidateBlock({ data, onCreated, onSaved }) {
       </div>
       {docs && (
         <div className="grid-2 mt-16">
-          <Field label="Job description"><textarea className="textarea" value={f.jd_text} onChange={set('jd_text')} /></Field>
-          <Field label="CV (paste text)"><textarea className="textarea" value={f.cv_text} onChange={set('cv_text')} /></Field>
+          <div>
+            <Field label="Job description"><textarea className="textarea" value={f.jd_text} onChange={set('jd_text')} /></Field>
+            <LoadFromFile what="JD" current={f.jd_text} onText={(t) => setF((x) => ({ ...x, jd_text: t }))} />
+          </div>
+          <div>
+            <Field label="CV (paste text or load a file)"><textarea className="textarea" value={f.cv_text} onChange={set('cv_text')} /></Field>
+            <LoadFromFile what="CV" current={f.cv_text} onText={(t) => setF((x) => ({ ...x, cv_text: t }))} />
+          </div>
         </div>
       )}
       {modal && (
