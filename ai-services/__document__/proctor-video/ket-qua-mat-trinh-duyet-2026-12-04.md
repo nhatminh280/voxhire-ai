@@ -66,3 +66,16 @@ Công cụ `browser_cv.py`, số liệu ở `runs/2026-12-04-browser-cv.json`.
 - **Chế độ strict:** 3 s, nhạy hơn mặc định (lựa chọn của Claude).
 - **Chuyển tab 0,5 s:** vẫn là lựa chọn thiết kế, OEP không có dữ liệu chuyển tab.
 - **Giới hạn của dữ liệu:** OEP là bài thi; trình duyệt thật bám mặt tốt hơn bản đo, nên báo nhầm thật có thể thấp hơn.
+
+## Precision / recall / F1 (04/12)
+
+Chỉ tính luật nhìn ra ngoài của trình duyệt, so với **mọi** khoảng gian lận có nhãn. Ở đây recall là cận dưới, vì điện thoại, nhiều người và chuyển tab do luật khác bắt. Định nghĩa:
+- **Precision:** số mốc được tính có trúng một khoảng gian lận (dung sai ±2 s), chia cho tổng số mốc được tính.
+- **Recall:** số khoảng gian lận có ít nhất một mốc trúng, chia cho tổng số khoảng gian lận.
+
+| Cấu hình | Precision | Recall | F1 |
+|---|---|---|---|
+| Cũ 28°/22°, 5 s | 0,556 | 0,176 | 0,267 |
+| Chọn tay 25°/18°, 3 s, mắt 0,4 | 0,566 | 0,390 | 0,462 |
+| Kiểm chéo, ngưỡng của từng nhóm đo trên người chưa thấy | **0,643** | **0,571** | **0,605** |
+| Chọn cuối 12°/22°, 4 s, mắt 0,25 (trong mẫu) | 0,655 | 0,603 | 0,628 |
