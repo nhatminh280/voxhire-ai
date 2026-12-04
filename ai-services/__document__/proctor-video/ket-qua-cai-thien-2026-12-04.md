@@ -313,3 +313,14 @@ nice .venv/bin/python -m evaluation.proctor_video.audio_eval --gain --oep ~/data
 ```
 
 Tổng thời gian chạy: bảng cho 782 lựa chọn mất 40 s (10 tiến trình), mỗi giới hạn kiểm chéo 30 đến 40 s; Silero chấm 5 file mất khoảng 25 s mỗi chế độ.
+
+## 5. Quyết định của người dùng (04/12)
+
+Chọn **phương án A, giữ nguyên ngưỡng hiện tại** (nhìn ra ngoài trên trình duyệt 12°/22°, 4 s, mắt 0,25; các bộ khác giữ như cũ). Âm thanh ở OA giữ "chỉ liệt kê".
+
+Lý do:
+- Phương án B tắt bộ "nhiều người" của trình duyệt, nhưng số đo của bộ này đến từ bản mô phỏng bằng BlazeFace.
+- Bỏ sót một lần gian lận thì mất hẳn, còn báo nhầm thì HR lọc được.
+- So với ngưỡng ban đầu (28°/22°, 5 s), A tăng recall cả hệ thống từ 0,417 lên 0,722 và precision từ 0,484 lên 0,562, đổi lại báo nhầm tăng 19% (7,28 lên 8,64 mỗi 10 phút).
+
+Bước tiếp theo: đo báo nhầm và recall **thật** trên VoxHire theo `kich-ban-do-that.md`, bằng công cụ `ai-services/evaluation/proctor_live/`. Có số thật rồi mới chỉnh riêng bộ nào báo nhầm nhiều.

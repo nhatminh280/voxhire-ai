@@ -1,0 +1,4 @@
+[
+  {"sid": "<id phase OA buổi 1>", "case": "<id hồ sơ>", "kind": "honest", "who": "A", "device": "laptop A, webcam liền", "note": "phòng sáng"},
+  {"sid": "<id phase OA buổi 7>", "case": "<id hồ sơ>", "kind": "cheat", "labels": "nhan-buoi-7.csv", "who": "B", "device": "laptop B", "note": "kịch bản 1"}
+]
