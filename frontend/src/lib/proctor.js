@@ -6,13 +6,14 @@ import { client } from './api.js'
 import { clipMemory, copiedText } from './clip.js'
 import { newId } from './media.js'
 
-const TAB_GRACE_MS = 1500
+const TAB_GRACE_MS = 500 // (user 04/12: catch a quick Alt+Tab peek; was 1500)
 const FRAME_FPS = 2
 const FRAME_KEEP_MS = 10_000
 const VISION_TICK_MS = 250 // ~4 fps
 const CALIBRATE_MS = 3000
-const YAW_LIMIT = 28 // degrees from the calibrated baseline
-const PITCH_LIMIT = 22
+// degrees from the calibrated baseline (user 04/12, OEP measure: 25/18 with 3 s; was 28/22 with 5 s)
+const YAW_LIMIT = 25
+const PITCH_LIMIT = 18
 
 const allowed = (el) => !!(el && el.closest && el.closest('[data-proctor-allow]'))
 const deviceKey = (d) => `${d.kind}:${d.deviceId || d.label}`
@@ -46,7 +47,7 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
     if (!enabled) return
     const api = client(token)
     const strict = profile === 'strict'
-    const GAZE_MS = strict ? 3000 : 5000
+    const GAZE_MS = strict ? 2000 : 3000
     const FACES_MS = strict ? 1500 : 2000
     const cleanups = []
     const open = new Map() // kind -> episode id (one open episode per kind)
