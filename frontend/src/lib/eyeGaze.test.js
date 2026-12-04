@@ -33,8 +33,9 @@ test('blendshapeMap reads the category list', () => {
 })
 
 test('eyesAway is strict at the limit and skips a missing axis', () => {
-  assert.equal(eyesAway([0.4, 0], [0, 0]), false)
-  assert.equal(eyesAway([0.41, 0], [0, 0]), true)
+  assert.equal(eyesAway([0.25, 0], [0, 0]), false)
+  assert.equal(eyesAway([0.26, 0], [0, 0]), true)
+  assert.equal(eyesAway([0.41, 0], [0, 0], 0.4), true)
   assert.equal(eyesAway([null, -0.5], [0, 0]), true)
   assert.equal(eyesAway([null, null], [0, 0]), false)
   assert.equal(eyesAway([0.9, 0.9], null), false)
