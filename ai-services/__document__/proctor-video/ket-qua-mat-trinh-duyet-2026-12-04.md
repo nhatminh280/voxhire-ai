@@ -45,3 +45,24 @@ Quét ngưỡng trình duyệt trên cùng 24 video, mức ngẫu nhiên 100 l�
 | 20°/15°, 2 s | 272 | +66 | 6,60 |
 
 Người dùng chọn 25°/18° trong 3 s (chế độ strict: 2 s): bắt được nhiều hơn rõ, báo nhầm tăng khoảng 1,8 lần. Báo nhầm ở đây là cận trên, vì landmarker của server mất mặt nhiều hơn landmarker có bám theo của trình duyệt. Thời gian chờ chuyển tab hạ từ 1,5 s xuống 0,5 s; OEP không có dữ liệu tab nên phần này chưa đo. Luật server (`VideoRules`) giữ nguyên, vì đã được kiểm chéo.
+
+## Chọn ngưỡng bằng kiểm chéo (04/12, thay cho mức chọn tay ở trên)
+
+Công cụ `browser_cv.py`, số liệu ở `runs/2026-12-04-browser-cv.json`.
+- **Lưới thử:** quay ngang 10–32°, cúi/ngẩng 8–26°, thời gian 2–5 s, mắt không kiểm hoặc 0,2–0,6. Tổng cộng 1764 cấu hình.
+- **Chia nhóm:** 4 nhóm chia theo người, mỗi nhóm có cả diễn viên và sinh viên thật.
+- **Tiêu chí (người dùng chốt giới hạn):** số khoảng trúng **vượt mức ngẫu nhiên** nhiều nhất (50 lần dời), với điều kiện báo nhầm được tính ≤ 4 / 10 phút. Lần chạy đầu tối đa hoá số trúng thô nên chọn 12°/8°: 415 khoảng trúng nhưng 367 trong đó là ăn may. Vì vậy tiêu chí được đổi sang phần vượt ngẫu nhiên.
+- **Cách đo:** mỗi nhóm được chọn ngưỡng trên 3 nhóm còn lại rồi đo trên chính nó.
+
+| | Trúng / 564 | Vượt ngẫu nhiên (200 lần dời) | Báo nhầm / 10 phút | Mốc chỉ do mắt (liệt kê) / 10 phút |
+|---|---|---|---|---|
+| **Kiểm chéo: người chưa thấy** | 322 | **+75** | **3,96** | 3,07 |
+| Cũ 28°/22°, 5 s | 99 | +6 | 2,25 | 0 |
+| Chọn tay 25°/18°, 3 s, mắt 0,4 | 220 | +58,5 | 4,14 | 1,11 |
+| **Chọn cuối trên 24 người: 12°/22°, 4 s, mắt 0,25** | 340 | +89 (trong mẫu) | 3,86 | 1,32 |
+
+- **Số trung thực:** +75 và 3,96 / 10 phút là số đo trên người mà ngưỡng chưa từng thấy. Số +89 của cấu hình cuối là trong mẫu, nên lạc quan hơn.
+- **Ngưỡng từng nhóm chọn dao động khá rộng:** quay ngang 12–25°, cúi/ngẩng 18–26°, thời gian 2–4 s. Điểm ổn định là **mắt kiểm ở mức thấp (0,2–0,25)**. Vì mặt cong khá phẳng, con số đúng từng độ không có ý nghĩa.
+- **Chế độ strict:** 3 s, nhạy hơn mặc định (lựa chọn của Claude).
+- **Chuyển tab 0,5 s:** vẫn là lựa chọn thiết kế, OEP không có dữ liệu chuyển tab.
+- **Giới hạn của dữ liệu:** OEP là bài thi; trình duyệt thật bám mặt tốt hơn bản đo, nên báo nhầm thật có thể thấp hơn.
