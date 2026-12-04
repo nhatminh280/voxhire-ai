@@ -31,3 +31,17 @@ Theo nhóm, với 0,4 chỉ liệt kê:
 - Số đặc trưng lấy từ landmarker của server, chạy từng ảnh trên video đã ghi. Trình duyệt chạy chế độ video có bám theo. Bản JS giả định cùng công thức, chưa đo trên trình duyệt thật.
 - Trình duyệt quyết định "chỉ do mắt" lúc mở mốc (5 s đầu của đợt). Bộ đo xét cả đợt.
 - OEP là bài thi, chưa có bản ghi buổi thật của VoxHire.
+
+## Hạ ngưỡng quay mặt và chuyển tab (người dùng chốt 04/12)
+
+Quét ngưỡng trình duyệt trên cùng 24 video, mức ngẫu nhiên 100 lần dời:
+
+| Ngưỡng (có kiểm mắt 0,4, mốc chỉ do mắt chỉ liệt kê) | Trúng / 564 | Vượt ngẫu nhiên | Báo nhầm / 10 phút |
+|---|---|---|---|
+| 28°/22°, 5 s (cũ) | 137 | +24 | 2,32 |
+| 28°/22°, 3 s | 203 | +50 | 3,96 |
+| **25°/18°, 3 s (chọn)** | **220** | **+61** | **4,14** |
+| 20°/15°, 3 s | 235 | +58 | 4,89 |
+| 20°/15°, 2 s | 272 | +66 | 6,60 |
+
+Người dùng chọn 25°/18° trong 3 s (chế độ strict: 2 s): bắt được nhiều hơn rõ, báo nhầm tăng khoảng 1,8 lần. Báo nhầm ở đây là cận trên, vì landmarker của server mất mặt nhiều hơn landmarker có bám theo của trình duyệt. Thời gian chờ chuyển tab hạ từ 1,5 s xuống 0,5 s; OEP không có dữ liệu tab nên phần này chưa đo. Luật server (`VideoRules`) giữ nguyên, vì đã được kiểm chéo.
