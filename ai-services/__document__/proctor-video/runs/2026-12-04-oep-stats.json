@@ -1,0 +1,895 @@
+{
+ "subjects": [
+  {
+   "subject": "subject1",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 21603,
+    "width": 640,
+    "height": 480,
+    "seconds": 864.1
+   },
+   "video_s": 864.2,
+   "instances": 22,
+   "cheat_s": 303.0,
+   "honest_s": 513.2,
+   "by_type": {
+    "1": {
+     "instances": 4,
+     "seconds": 98.0
+    },
+    "2": {
+     "instances": 6,
+     "seconds": 87.0
+    },
+    "3": {
+     "instances": 3,
+     "seconds": 99.0
+    },
+    "5": {
+     "instances": 8,
+     "seconds": 25.0
+    },
+    "6": {
+     "instances": 1,
+     "seconds": 23.0
+    }
+   },
+   "sampled_frames": 3457,
+   "sampled_in_cheat": 1231,
+   "sampled_with_pose": 2915,
+   "sampled_two_faces": 41,
+   "native_in_cheat": 7575
+  },
+  {
+   "subject": "subject2",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 24006,
+    "width": 640,
+    "height": 480,
+    "seconds": 960.2
+   },
+   "video_s": 960.2,
+   "instances": 7,
+   "cheat_s": 253.0,
+   "honest_s": 680.2,
+   "by_type": {
+    "1": {
+     "instances": 3,
+     "seconds": 121.0
+    },
+    "2": {
+     "instances": 1,
+     "seconds": 15.0
+    },
+    "3": {
+     "instances": 2,
+     "seconds": 79.0
+    },
+    "6": {
+     "instances": 1,
+     "seconds": 38.0
+    }
+   },
+   "sampled_frames": 3841,
+   "sampled_in_cheat": 1019,
+   "sampled_with_pose": 3841,
+   "sampled_two_faces": 6,
+   "native_in_cheat": 6325
+  },
+  {
+   "subject": "subject3",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 23006,
+    "width": 640,
+    "height": 480,
+    "seconds": 920.2
+   },
+   "video_s": 920.2,
+   "instances": 19,
+   "cheat_s": 326.0,
+   "honest_s": 535.2,
+   "by_type": {
+    "1": {
+     "instances": 6,
+     "seconds": 103.0
+    },
+    "2": {
+     "instances": 4,
+     "seconds": 24.0
+    },
+    "3": {
+     "instances": 6,
+     "seconds": 110.0
+    },
+    "6": {
+     "instances": 3,
+     "seconds": 90.0
+    }
+   },
+   "sampled_frames": 3681,
+   "sampled_in_cheat": 1321,
+   "sampled_with_pose": 3629,
+   "sampled_two_faces": 5,
+   "native_in_cheat": 8150
+  },
+  {
+   "subject": "subject4",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 21981,
+    "width": 640,
+    "height": 480,
+    "seconds": 879.2
+   },
+   "video_s": 879.2,
+   "instances": 5,
+   "cheat_s": 153.0,
+   "honest_s": 706.2,
+   "by_type": {
+    "1": {
+     "instances": 1,
+     "seconds": 18.0
+    },
+    "2": {
+     "instances": 2,
+     "seconds": 2.0
+    },
+    "3": {
+     "instances": 2,
+     "seconds": 133.0
+    }
+   },
+   "sampled_frames": 3517,
+   "sampled_in_cheat": 617,
+   "sampled_with_pose": 3266,
+   "sampled_two_faces": 6,
+   "native_in_cheat": 3825
+  },
+  {
+   "subject": "subject5",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 21415,
+    "width": 640,
+    "height": 480,
+    "seconds": 856.6
+   },
+   "video_s": 856.8,
+   "instances": 24,
+   "cheat_s": 286.0,
+   "honest_s": 495.8,
+   "by_type": {
+    "1": {
+     "instances": 13,
+     "seconds": 43.0
+    },
+    "2": {
+     "instances": 2,
+     "seconds": 13.0
+    },
+    "3": {
+     "instances": 6,
+     "seconds": 160.0
+    },
+    "6": {
+     "instances": 3,
+     "seconds": 71.0
+    }
+   },
+   "sampled_frames": 3427,
+   "sampled_in_cheat": 1167,
+   "sampled_with_pose": 3361,
+   "sampled_two_faces": 2,
+   "native_in_cheat": 7150
+  },
+  {
+   "subject": "subject6",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 27450,
+    "width": 640,
+    "height": 480,
+    "seconds": 1098.0
+   },
+   "video_s": 1098.0,
+   "instances": 21,
+   "cheat_s": 206.0,
+   "honest_s": 816.0,
+   "by_type": {
+    "1": {
+     "instances": 5,
+     "seconds": 72.0
+    },
+    "2": {
+     "instances": 5,
+     "seconds": 31.0
+    },
+    "3": {
+     "instances": 5,
+     "seconds": 60.0
+    },
+    "5": {
+     "instances": 4,
+     "seconds": 15.0
+    },
+    "6": {
+     "instances": 2,
+     "seconds": 28.0
+    }
+   },
+   "sampled_frames": 4392,
+   "sampled_in_cheat": 845,
+   "sampled_with_pose": 3890,
+   "sampled_two_faces": 13,
+   "native_in_cheat": 5150
+  },
+  {
+   "subject": "subject7",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 23590,
+    "width": 640,
+    "height": 480,
+    "seconds": 943.6
+   },
+   "video_s": 943.8,
+   "instances": 24,
+   "cheat_s": 313.0,
+   "honest_s": 556.0,
+   "by_type": {
+    "1": {
+     "instances": 8,
+     "seconds": 51.0
+    },
+    "2": {
+     "instances": 2,
+     "seconds": 4.0
+    },
+    "3": {
+     "instances": 6,
+     "seconds": 123.0
+    },
+    "6": {
+     "instances": 8,
+     "seconds": 164.0
+    }
+   },
+   "sampled_frames": 3775,
+   "sampled_in_cheat": 1273,
+   "sampled_with_pose": 3447,
+   "sampled_two_faces": 12,
+   "native_in_cheat": 7825
+  },
+  {
+   "subject": "subject8",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 27871,
+    "width": 640,
+    "height": 480,
+    "seconds": 1114.8
+   },
+   "video_s": 1115.0,
+   "instances": 36,
+   "cheat_s": 740.0,
+   "honest_s": 302.0,
+   "by_type": {
+    "1": {
+     "instances": 11,
+     "seconds": 81.0
+    },
+    "2": {
+     "instances": 4,
+     "seconds": 58.0
+    },
+    "3": {
+     "instances": 21,
+     "seconds": 731.0
+    }
+   },
+   "sampled_frames": 4460,
+   "sampled_in_cheat": 2980,
+   "sampled_with_pose": 4241,
+   "sampled_two_faces": 5,
+   "native_in_cheat": 18500
+  },
+  {
+   "subject": "subject9",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 26506,
+    "width": 640,
+    "height": 480,
+    "seconds": 1060.2
+   },
+   "video_s": 1060.2,
+   "instances": 8,
+   "cheat_s": 203.0,
+   "honest_s": 830.2,
+   "by_type": {
+    "1": {
+     "instances": 5,
+     "seconds": 87.0
+    },
+    "3": {
+     "instances": 1,
+     "seconds": 38.0
+    },
+    "5": {
+     "instances": 1,
+     "seconds": 48.0
+    },
+    "6": {
+     "instances": 1,
+     "seconds": 34.0
+    }
+   },
+   "sampled_frames": 4241,
+   "sampled_in_cheat": 819,
+   "sampled_with_pose": 4134,
+   "sampled_two_faces": 92,
+   "native_in_cheat": 5075
+  },
+  {
+   "subject": "subject10",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 38437,
+    "width": 640,
+    "height": 480,
+    "seconds": 1537.5
+   },
+   "video_s": 1537.5,
+   "instances": 31,
+   "cheat_s": 531.0,
+   "honest_s": 920.0,
+   "by_type": {
+    "1": {
+     "instances": 3,
+     "seconds": 18.0
+    },
+    "2": {
+     "instances": 28,
+     "seconds": 522.0
+    }
+   },
+   "sampled_frames": 6150,
+   "sampled_in_cheat": 2153,
+   "sampled_with_pose": 4736,
+   "sampled_two_faces": 28,
+   "native_in_cheat": 13275
+  },
+  {
+   "subject": "subject11",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 26365,
+    "width": 640,
+    "height": 480,
+    "seconds": 1054.6
+   },
+   "video_s": 1054.8,
+   "instances": 14,
+   "cheat_s": 103.0,
+   "honest_s": 904.0,
+   "by_type": {
+    "2": {
+     "instances": 14,
+     "seconds": 103.0
+    }
+   },
+   "sampled_frames": 4219,
+   "sampled_in_cheat": 426,
+   "sampled_with_pose": 2697,
+   "sampled_two_faces": 31,
+   "native_in_cheat": 2575
+  },
+  {
+   "subject": "subject12",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 34140,
+    "width": 640,
+    "height": 480,
+    "seconds": 1365.6
+   },
+   "video_s": 1365.8,
+   "instances": 14,
+   "cheat_s": 140.0,
+   "honest_s": 1170.8,
+   "by_type": {
+    "2": {
+     "instances": 14,
+     "seconds": 140.0
+    }
+   },
+   "sampled_frames": 5463,
+   "sampled_in_cheat": 574,
+   "sampled_with_pose": 4015,
+   "sampled_two_faces": 68,
+   "native_in_cheat": 3500
+  },
+  {
+   "subject": "subject13",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 36434,
+    "width": 640,
+    "height": 480,
+    "seconds": 1457.4
+   },
+   "video_s": 1457.5,
+   "instances": 36,
+   "cheat_s": 520.0,
+   "honest_s": 835.5,
+   "by_type": {
+    "1": {
+     "instances": 9,
+     "seconds": 50.0
+    },
+    "2": {
+     "instances": 26,
+     "seconds": 492.0
+    },
+    "6": {
+     "instances": 1,
+     "seconds": 4.0
+    }
+   },
+   "sampled_frames": 5830,
+   "sampled_in_cheat": 2111,
+   "sampled_with_pose": 5069,
+   "sampled_two_faces": 1763,
+   "native_in_cheat": 13000
+  },
+  {
+   "subject": "subject14",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 18412,
+    "width": 640,
+    "height": 480,
+    "seconds": 736.5
+   },
+   "video_s": 736.5,
+   "instances": 14,
+   "cheat_s": 198.0,
+   "honest_s": 503.0,
+   "by_type": {
+    "1": {
+     "instances": 3,
+     "seconds": 23.0
+    },
+    "2": {
+     "instances": 11,
+     "seconds": 182.0
+    }
+   },
+   "sampled_frames": 2946,
+   "sampled_in_cheat": 802,
+   "sampled_with_pose": 2872,
+   "sampled_two_faces": 574,
+   "native_in_cheat": 4950
+  },
+  {
+   "subject": "subject15",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 29031,
+    "width": 640,
+    "height": 480,
+    "seconds": 1161.2
+   },
+   "video_s": 1161.2,
+   "instances": 15,
+   "cheat_s": 166.0,
+   "honest_s": 948.0,
+   "by_type": {
+    "1": {
+     "instances": 2,
+     "seconds": 17.0
+    },
+    "2": {
+     "instances": 13,
+     "seconds": 166.0
+    }
+   },
+   "sampled_frames": 4645,
+   "sampled_in_cheat": 677,
+   "sampled_with_pose": 4437,
+   "sampled_two_faces": 2702,
+   "native_in_cheat": 4150
+  },
+  {
+   "subject": "subject16",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 23556,
+    "width": 640,
+    "height": 480,
+    "seconds": 942.2
+   },
+   "video_s": 942.2,
+   "instances": 21,
+   "cheat_s": 116.0,
+   "honest_s": 773.0,
+   "by_type": {
+    "1": {
+     "instances": 5,
+     "seconds": 11.0
+    },
+    "2": {
+     "instances": 16,
+     "seconds": 113.0
+    }
+   },
+   "sampled_frames": 3769,
+   "sampled_in_cheat": 481,
+   "sampled_with_pose": 3108,
+   "sampled_two_faces": 1417,
+   "native_in_cheat": 2900
+  },
+  {
+   "subject": "subject17",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 23628,
+    "width": 640,
+    "height": 480,
+    "seconds": 945.1
+   },
+   "video_s": 945.2,
+   "instances": 42,
+   "cheat_s": 278.0,
+   "honest_s": 536.2,
+   "by_type": {
+    "1": {
+     "instances": 9,
+     "seconds": 62.0
+    },
+    "2": {
+     "instances": 33,
+     "seconds": 217.0
+    }
+   },
+   "sampled_frames": 3781,
+   "sampled_in_cheat": 1153,
+   "sampled_with_pose": 3707,
+   "sampled_two_faces": 317,
+   "native_in_cheat": 6950
+  },
+  {
+   "subject": "subject18",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 37687,
+    "width": 640,
+    "height": 480,
+    "seconds": 1507.5
+   },
+   "video_s": 1507.5,
+   "instances": 82,
+   "cheat_s": 842.0,
+   "honest_s": 529.0,
+   "by_type": {
+    "1": {
+     "instances": 40,
+     "seconds": 156.0
+    },
+    "2": {
+     "instances": 42,
+     "seconds": 835.0
+    }
+   },
+   "sampled_frames": 6030,
+   "sampled_in_cheat": 3409,
+   "sampled_with_pose": 4986,
+   "sampled_two_faces": 1078,
+   "native_in_cheat": 21050
+  },
+  {
+   "subject": "subject19",
+   "group": "real",
+   "native": {
+    "fps": 25.0,
+    "frames": 28581,
+    "width": 640,
+    "height": 480,
+    "seconds": 1143.2
+   },
+   "video_s": 1143.2,
+   "instances": 36,
+   "cheat_s": 508.0,
+   "honest_s": 539.0,
+   "by_type": {
+    "1": {
+     "instances": 7,
+     "seconds": 64.0
+    },
+    "2": {
+     "instances": 29,
+     "seconds": 491.0
+    }
+   },
+   "sampled_frames": 4573,
+   "sampled_in_cheat": 2060,
+   "sampled_with_pose": 2789,
+   "sampled_two_faces": 447,
+   "native_in_cheat": 12700
+  },
+  {
+   "subject": "subject20",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 23203,
+    "width": 640,
+    "height": 480,
+    "seconds": 928.1
+   },
+   "video_s": 928.2,
+   "instances": 14,
+   "cheat_s": 39.0,
+   "honest_s": 843.2,
+   "by_type": {
+    "1": {
+     "instances": 6,
+     "seconds": 18.0
+    },
+    "2": {
+     "instances": 8,
+     "seconds": 21.0
+    }
+   },
+   "sampled_frames": 3713,
+   "sampled_in_cheat": 170,
+   "sampled_with_pose": 3471,
+   "sampled_two_faces": 1836,
+   "native_in_cheat": 975
+  },
+  {
+   "subject": "subject21",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 22834,
+    "width": 640,
+    "height": 480,
+    "seconds": 913.4
+   },
+   "video_s": 913.5,
+   "instances": 26,
+   "cheat_s": 125.0,
+   "honest_s": 684.5,
+   "by_type": {
+    "1": {
+     "instances": 12,
+     "seconds": 53.0
+    },
+    "2": {
+     "instances": 14,
+     "seconds": 72.0
+    }
+   },
+   "sampled_frames": 3654,
+   "sampled_in_cheat": 526,
+   "sampled_with_pose": 3016,
+   "sampled_two_faces": 1620,
+   "native_in_cheat": 3125
+  },
+  {
+   "subject": "subject22",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 20662,
+    "width": 640,
+    "height": 480,
+    "seconds": 826.5
+   },
+   "video_s": 826.5,
+   "instances": 7,
+   "cheat_s": 16.0,
+   "honest_s": 784.5,
+   "by_type": {
+    "1": {
+     "instances": 4,
+     "seconds": 6.0
+    },
+    "2": {
+     "instances": 3,
+     "seconds": 10.0
+    }
+   },
+   "sampled_frames": 3306,
+   "sampled_in_cheat": 71,
+   "sampled_with_pose": 3300,
+   "sampled_two_faces": 2830,
+   "native_in_cheat": 400
+  },
+  {
+   "subject": "subject23",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 26578,
+    "width": 640,
+    "height": 480,
+    "seconds": 1063.1
+   },
+   "video_s": 1063.2,
+   "instances": 34,
+   "cheat_s": 253.0,
+   "honest_s": 690.2,
+   "by_type": {
+    "1": {
+     "instances": 31,
+     "seconds": 219.0
+    },
+    "2": {
+     "instances": 3,
+     "seconds": 34.0
+    }
+   },
+   "sampled_frames": 4253,
+   "sampled_in_cheat": 1046,
+   "sampled_with_pose": 2872,
+   "sampled_two_faces": 3921,
+   "native_in_cheat": 6325
+  },
+  {
+   "subject": "subject24",
+   "group": "actor",
+   "native": {
+    "fps": 25.0,
+    "frames": 21500,
+    "width": 640,
+    "height": 480,
+    "seconds": 860.0
+   },
+   "video_s": 860.0,
+   "instances": 12,
+   "cheat_s": 105.0,
+   "honest_s": 711.0,
+   "by_type": {
+    "1": {
+     "instances": 5,
+     "seconds": 70.0
+    },
+    "2": {
+     "instances": 5,
+     "seconds": 13.0
+    },
+    "5": {
+     "instances": 2,
+     "seconds": 22.0
+    }
+   },
+   "sampled_frames": 3440,
+   "sampled_in_cheat": 432,
+   "sampled_with_pose": 3045,
+   "sampled_two_faces": 2333,
+   "native_in_cheat": 2625
+  }
+ ],
+ "totals": {
+  "all": {
+   "subjects": 24,
+   "minutes": 419.0,
+   "native_frames": 628476,
+   "native_frames_in_cheat": 168075,
+   "sampled_frames": 100563,
+   "sampled_in_cheat": 27363,
+   "sampled_with_pose": 86844,
+   "sampled_two_faces": 21147,
+   "instances": 564,
+   "cheat_minutes": 112.0,
+   "honest_minutes": 280.1,
+   "by_type": {
+    "1": {
+     "instances": 192,
+     "minutes": 24.0
+    },
+    "2": {
+     "instances": 285,
+     "minutes": 60.8
+    },
+    "3": {
+     "instances": 52,
+     "minutes": 25.6
+    },
+    "5": {
+     "instances": 15,
+     "minutes": 1.8
+    },
+    "6": {
+     "instances": 20,
+     "minutes": 7.5
+    }
+   }
+  },
+  "actor": {
+   "subjects": 15,
+   "minutes": 237.2,
+   "native_frames": 355833,
+   "native_frames_in_cheat": 89975,
+   "sampled_frames": 56938,
+   "sampled_in_cheat": 14670,
+   "sampled_with_pose": 52135,
+   "sampled_two_faces": 13039,
+   "instances": 301,
+   "cheat_minutes": 60.0,
+   "honest_minutes": 161.4,
+   "by_type": {
+    "1": {
+     "instances": 123,
+     "minutes": 18.4
+    },
+    "2": {
+     "instances": 92,
+     "minutes": 10.0
+    },
+    "3": {
+     "instances": 52,
+     "minutes": 25.6
+    },
+    "5": {
+     "instances": 15,
+     "minutes": 1.8
+    },
+    "6": {
+     "instances": 19,
+     "minutes": 7.5
+    }
+   }
+  },
+  "real": {
+   "subjects": 9,
+   "minutes": 181.8,
+   "native_frames": 272643,
+   "native_frames_in_cheat": 78100,
+   "sampled_frames": 43625,
+   "sampled_in_cheat": 12693,
+   "sampled_with_pose": 34709,
+   "sampled_two_faces": 8108,
+   "instances": 263,
+   "cheat_minutes": 52.1,
+   "honest_minutes": 118.7,
+   "by_type": {
+    "1": {
+     "instances": 69,
+     "minutes": 5.7
+    },
+    "2": {
+     "instances": 193,
+     "minutes": 50.7
+    },
+    "6": {
+     "instances": 1,
+     "minutes": 0.1
+    }
+   }
+  }
+ }
+}
