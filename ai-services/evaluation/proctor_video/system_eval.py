@@ -104,8 +104,9 @@ def _prf(tp: int, n_pred: int, n_true_hit: int, n_true: int) -> dict:
             "f1": None if f1 is None else round(f1, 3)}
 
 
-def evaluate(videos, chance_n: int = 200) -> dict:
-    per = {v.name: detector_events(v) for v in videos}
+def evaluate(videos, chance_n: int = 200, per: dict[str, dict[str, list[Event]]] | None = None) -> dict:
+    """`per` = events of each detector per video (same shape as `detector_events`); default: the fixed 04/12 rules."""
+    per = per or {v.name: detector_events(v) for v in videos}
     out = {}
     for det in DETECTORS:
         out[det] = {}
