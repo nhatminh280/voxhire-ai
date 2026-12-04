@@ -1,0 +1,667 @@
+{
+ "videos": 24,
+ "tol_s": 2.0,
+ "chance_n": 200,
+ "variants": {
+  "browser_now": {
+   "all": {
+    "hits": 99,
+    "total": 564,
+    "recall": 0.176,
+    "chance_median": 93.0,
+    "chance_p90": 106,
+    "p_one_sided": 0.289,
+    "excess_hits": 6.0,
+    "false_events": 63,
+    "false_by_kind": {
+     "gaze_away": 63
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.25,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {},
+    "lost": {}
+   },
+   "actor": {
+    "hits": 46,
+    "total": 301,
+    "recall": 0.153,
+    "chance_median": 34.0,
+    "chance_p90": 42,
+    "p_one_sided": 0.035,
+    "excess_hits": 12.0,
+    "false_events": 22,
+    "false_by_kind": {
+     "gaze_away": 22
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.36,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {},
+    "lost": {}
+   },
+   "real": {
+    "hits": 53,
+    "total": 263,
+    "recall": 0.202,
+    "chance_median": 59.0,
+    "chance_p90": 71,
+    "p_one_sided": 0.781,
+    "excess_hits": -6.0,
+    "false_events": 41,
+    "false_by_kind": {
+     "gaze_away": 41
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.45,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {},
+    "lost": {}
+   }
+  },
+  "eye_0.4": {
+   "all": {
+    "hits": 155,
+    "total": 564,
+    "recall": 0.275,
+    "chance_median": 126.0,
+    "chance_p90": 139,
+    "p_one_sided": 0.03,
+    "excess_hits": 29.0,
+    "false_events": 78,
+    "false_by_kind": {
+     "gaze_away": 65,
+     "gaze_away_eye": 13
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.78,
+    "eye_only_events": 28,
+    "eye_only_outside_intervals": 13,
+    "eye_only_outside_per_10min": 0.46,
+    "gained": {
+     "1:gaze_away": 23,
+     "1:gaze_away_eye": 1,
+     "2:gaze_away": 10,
+     "2:gaze_away_eye": 11,
+     "3:gaze_away": 1,
+     "3:gaze_away_eye": 2,
+     "5:gaze_away": 2,
+     "6:gaze_away": 2,
+     "6:gaze_away_eye": 4
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 70,
+    "total": 301,
+    "recall": 0.233,
+    "chance_median": 55.0,
+    "chance_p90": 63,
+    "p_one_sided": 0.015,
+    "excess_hits": 15.0,
+    "false_events": 39,
+    "false_by_kind": {
+     "gaze_away": 29,
+     "gaze_away_eye": 10
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 2.42,
+    "eye_only_events": 19,
+    "eye_only_outside_intervals": 10,
+    "eye_only_outside_per_10min": 0.62,
+    "gained": {
+     "1:gaze_away": 11,
+     "2:gaze_away": 1,
+     "2:gaze_away_eye": 1,
+     "3:gaze_away": 1,
+     "3:gaze_away_eye": 2,
+     "5:gaze_away": 2,
+     "6:gaze_away": 2,
+     "6:gaze_away_eye": 4
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 85,
+    "total": 263,
+    "recall": 0.323,
+    "chance_median": 71.0,
+    "chance_p90": 86,
+    "p_one_sided": 0.114,
+    "excess_hits": 14.0,
+    "false_events": 39,
+    "false_by_kind": {
+     "gaze_away": 36,
+     "gaze_away_eye": 3
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.29,
+    "eye_only_events": 9,
+    "eye_only_outside_intervals": 3,
+    "eye_only_outside_per_10min": 0.25,
+    "gained": {
+     "1:gaze_away": 12,
+     "1:gaze_away_eye": 1,
+     "2:gaze_away": 9,
+     "2:gaze_away_eye": 10
+    },
+    "lost": {}
+   }
+  },
+  "eye_0.4_listed": {
+   "all": {
+    "hits": 137,
+    "total": 564,
+    "recall": 0.243,
+    "chance_median": 114.0,
+    "chance_p90": 128,
+    "p_one_sided": 0.04,
+    "excess_hits": 23.0,
+    "false_events": 65,
+    "false_by_kind": {
+     "gaze_away": 65
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.32,
+    "eye_only_events": 28,
+    "eye_only_outside_intervals": 13,
+    "eye_only_outside_per_10min": 0.46,
+    "gained": {
+     "1:gaze_away": 23,
+     "2:gaze_away": 10,
+     "3:gaze_away": 1,
+     "5:gaze_away": 2,
+     "6:gaze_away": 2
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 63,
+    "total": 301,
+    "recall": 0.209,
+    "chance_median": 46.0,
+    "chance_p90": 55,
+    "p_one_sided": 0.01,
+    "excess_hits": 17.0,
+    "false_events": 29,
+    "false_by_kind": {
+     "gaze_away": 29
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.8,
+    "eye_only_events": 19,
+    "eye_only_outside_intervals": 10,
+    "eye_only_outside_per_10min": 0.62,
+    "gained": {
+     "1:gaze_away": 11,
+     "2:gaze_away": 1,
+     "3:gaze_away": 1,
+     "5:gaze_away": 2,
+     "6:gaze_away": 2
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 74,
+    "total": 263,
+    "recall": 0.281,
+    "chance_median": 68.0,
+    "chance_p90": 82,
+    "p_one_sided": 0.269,
+    "excess_hits": 6.0,
+    "false_events": 36,
+    "false_by_kind": {
+     "gaze_away": 36
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.03,
+    "eye_only_events": 9,
+    "eye_only_outside_intervals": 3,
+    "eye_only_outside_per_10min": 0.25,
+    "gained": {
+     "1:gaze_away": 12,
+     "2:gaze_away": 9
+    },
+    "lost": {}
+   }
+  },
+  "eye_0.5": {
+   "all": {
+    "hits": 124,
+    "total": 564,
+    "recall": 0.22,
+    "chance_median": 109.0,
+    "chance_p90": 121,
+    "p_one_sided": 0.08,
+    "excess_hits": 15.0,
+    "false_events": 70,
+    "false_by_kind": {
+     "gaze_away": 64,
+     "gaze_away_eye": 6
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.5,
+    "eye_only_events": 12,
+    "eye_only_outside_intervals": 6,
+    "eye_only_outside_per_10min": 0.21,
+    "gained": {
+     "1:gaze_away": 15,
+     "2:gaze_away": 4,
+     "2:gaze_away_eye": 1,
+     "3:gaze_away_eye": 1,
+     "6:gaze_away_eye": 4
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 56,
+    "total": 301,
+    "recall": 0.186,
+    "chance_median": 44.5,
+    "chance_p90": 52,
+    "p_one_sided": 0.03,
+    "excess_hits": 11.5,
+    "false_events": 31,
+    "false_by_kind": {
+     "gaze_away": 25,
+     "gaze_away_eye": 6
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.92,
+    "eye_only_events": 11,
+    "eye_only_outside_intervals": 6,
+    "eye_only_outside_per_10min": 0.37,
+    "gained": {
+     "1:gaze_away": 5,
+     "3:gaze_away_eye": 1,
+     "6:gaze_away_eye": 4
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 68,
+    "total": 263,
+    "recall": 0.259,
+    "chance_median": 64.0,
+    "chance_p90": 77,
+    "p_one_sided": 0.338,
+    "excess_hits": 4.0,
+    "false_events": 39,
+    "false_by_kind": {
+     "gaze_away": 39
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.29,
+    "eye_only_events": 1,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 10,
+     "2:gaze_away": 4,
+     "2:gaze_away_eye": 1
+    },
+    "lost": {}
+   }
+  },
+  "eye_0.5_listed": {
+   "all": {
+    "hits": 118,
+    "total": 564,
+    "recall": 0.209,
+    "chance_median": 104.0,
+    "chance_p90": 116,
+    "p_one_sided": 0.09,
+    "excess_hits": 14.0,
+    "false_events": 64,
+    "false_by_kind": {
+     "gaze_away": 64
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.28,
+    "eye_only_events": 12,
+    "eye_only_outside_intervals": 6,
+    "eye_only_outside_per_10min": 0.21,
+    "gained": {
+     "1:gaze_away": 15,
+     "2:gaze_away": 4
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 51,
+    "total": 301,
+    "recall": 0.169,
+    "chance_median": 39.0,
+    "chance_p90": 47,
+    "p_one_sided": 0.04,
+    "excess_hits": 12.0,
+    "false_events": 25,
+    "false_by_kind": {
+     "gaze_away": 25
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.55,
+    "eye_only_events": 11,
+    "eye_only_outside_intervals": 6,
+    "eye_only_outside_per_10min": 0.37,
+    "gained": {
+     "1:gaze_away": 5
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 67,
+    "total": 263,
+    "recall": 0.255,
+    "chance_median": 64.0,
+    "chance_p90": 76,
+    "p_one_sided": 0.368,
+    "excess_hits": 3.0,
+    "false_events": 39,
+    "false_by_kind": {
+     "gaze_away": 39
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.29,
+    "eye_only_events": 1,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 10,
+     "2:gaze_away": 4
+    },
+    "lost": {}
+   }
+  },
+  "eye_0.6": {
+   "all": {
+    "hits": 118,
+    "total": 564,
+    "recall": 0.209,
+    "chance_median": 103.0,
+    "chance_p90": 115,
+    "p_one_sided": 0.085,
+    "excess_hits": 15.0,
+    "false_events": 69,
+    "false_by_kind": {
+     "gaze_away": 62,
+     "gaze_away_eye": 7
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.46,
+    "eye_only_events": 10,
+    "eye_only_outside_intervals": 7,
+    "eye_only_outside_per_10min": 0.25,
+    "gained": {
+     "1:gaze_away": 13,
+     "2:gaze_away": 3,
+     "6:gaze_away_eye": 3
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 52,
+    "total": 301,
+    "recall": 0.173,
+    "chance_median": 41.0,
+    "chance_p90": 49,
+    "p_one_sided": 0.045,
+    "excess_hits": 11.0,
+    "false_events": 29,
+    "false_by_kind": {
+     "gaze_away": 22,
+     "gaze_away_eye": 7
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.8,
+    "eye_only_events": 10,
+    "eye_only_outside_intervals": 7,
+    "eye_only_outside_per_10min": 0.43,
+    "gained": {
+     "1:gaze_away": 3,
+     "6:gaze_away_eye": 3
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 66,
+    "total": 263,
+    "recall": 0.251,
+    "chance_median": 62.0,
+    "chance_p90": 74,
+    "p_one_sided": 0.358,
+    "excess_hits": 4.0,
+    "false_events": 40,
+    "false_by_kind": {
+     "gaze_away": 40
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.37,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 10,
+     "2:gaze_away": 3
+    },
+    "lost": {}
+   }
+  },
+  "eye_0.6_listed": {
+   "all": {
+    "hits": 115,
+    "total": 564,
+    "recall": 0.204,
+    "chance_median": 99.0,
+    "chance_p90": 112,
+    "p_one_sided": 0.08,
+    "excess_hits": 16.0,
+    "false_events": 62,
+    "false_by_kind": {
+     "gaze_away": 62
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.21,
+    "eye_only_events": 10,
+    "eye_only_outside_intervals": 7,
+    "eye_only_outside_per_10min": 0.25,
+    "gained": {
+     "1:gaze_away": 13,
+     "2:gaze_away": 3
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 49,
+    "total": 301,
+    "recall": 0.163,
+    "chance_median": 37.0,
+    "chance_p90": 45,
+    "p_one_sided": 0.035,
+    "excess_hits": 12.0,
+    "false_events": 22,
+    "false_by_kind": {
+     "gaze_away": 22
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.36,
+    "eye_only_events": 10,
+    "eye_only_outside_intervals": 7,
+    "eye_only_outside_per_10min": 0.43,
+    "gained": {
+     "1:gaze_away": 3
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 66,
+    "total": 263,
+    "recall": 0.251,
+    "chance_median": 62.0,
+    "chance_p90": 74,
+    "p_one_sided": 0.358,
+    "excess_hits": 4.0,
+    "false_events": 40,
+    "false_by_kind": {
+     "gaze_away": 40
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.37,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 10,
+     "2:gaze_away": 3
+    },
+    "lost": {}
+   }
+  },
+  "eye_0.8": {
+   "all": {
+    "hits": 113,
+    "total": 564,
+    "recall": 0.2,
+    "chance_median": 97.0,
+    "chance_p90": 110,
+    "p_one_sided": 0.07,
+    "excess_hits": 16.0,
+    "false_events": 63,
+    "false_by_kind": {
+     "gaze_away": 63
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.25,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 12,
+     "2:gaze_away": 2
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 48,
+    "total": 301,
+    "recall": 0.159,
+    "chance_median": 35.0,
+    "chance_p90": 43,
+    "p_one_sided": 0.02,
+    "excess_hits": 13.0,
+    "false_events": 22,
+    "false_by_kind": {
+     "gaze_away": 22
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.36,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 2
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 65,
+    "total": 263,
+    "recall": 0.247,
+    "chance_median": 62.0,
+    "chance_p90": 74,
+    "p_one_sided": 0.373,
+    "excess_hits": 3.0,
+    "false_events": 41,
+    "false_by_kind": {
+     "gaze_away": 41
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.45,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 10,
+     "2:gaze_away": 2
+    },
+    "lost": {}
+   }
+  },
+  "eye_0.8_listed": {
+   "all": {
+    "hits": 113,
+    "total": 564,
+    "recall": 0.2,
+    "chance_median": 97.0,
+    "chance_p90": 110,
+    "p_one_sided": 0.07,
+    "excess_hits": 16.0,
+    "false_events": 63,
+    "false_by_kind": {
+     "gaze_away": 63
+    },
+    "honest_min": 280.1,
+    "false_per_10min": 2.25,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 12,
+     "2:gaze_away": 2
+    },
+    "lost": {}
+   },
+   "actor": {
+    "hits": 48,
+    "total": 301,
+    "recall": 0.159,
+    "chance_median": 35.0,
+    "chance_p90": 43,
+    "p_one_sided": 0.02,
+    "excess_hits": 13.0,
+    "false_events": 22,
+    "false_by_kind": {
+     "gaze_away": 22
+    },
+    "honest_min": 161.4,
+    "false_per_10min": 1.36,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 2
+    },
+    "lost": {}
+   },
+   "real": {
+    "hits": 65,
+    "total": 263,
+    "recall": 0.247,
+    "chance_median": 62.0,
+    "chance_p90": 74,
+    "p_one_sided": 0.373,
+    "excess_hits": 3.0,
+    "false_events": 41,
+    "false_by_kind": {
+     "gaze_away": 41
+    },
+    "honest_min": 118.7,
+    "false_per_10min": 3.45,
+    "eye_only_events": 0,
+    "eye_only_outside_intervals": 0,
+    "eye_only_outside_per_10min": 0.0,
+    "gained": {
+     "1:gaze_away": 10,
+     "2:gaze_away": 2
+    },
+    "lost": {}
+   }
+  }
+ }
+}
