@@ -111,7 +111,11 @@ def integrity_shown(s: PhaseSession) -> bool:
 
 def counted_kind(s: PhaseSession, kind: str, details: dict | None = None) -> bool:
     """A mark of this kind counts in this phase. Phase 2 lists P2_INFO_KINDS only, except the browser's "no face in view"
-    (a gaze_away with reason no_face): leaving the camera is not looking away to think, so it counts as in Phase 3."""
+    (a gaze_away with reason no_face): leaving the camera is not looking away to think, so it counts as in Phase 3.
+    The browser's eyes-only look-away (gaze_away with reason "eyes": head in range, eyes off) is listed in every phase,
+    never counted, until it is measured on real sessions (OEP measure 04/12)."""
+    if kind == "gaze_away" and (details or {}).get("reason") == "eyes":
+        return False
     if s.type != "screening" or kind not in P2_INFO_KINDS:
         return True
     return kind == "gaze_away" and (details or {}).get("reason") == "no_face"
@@ -797,16 +801,16 @@ def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | N
     A `_twin_kind` browser event overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or, for a counted
     one, either event starting inside the other or within SERVER_DEDUP_PAD_S after the other's end (one side closed its
     episode early, the other kept its own open); the largest overlap wins, a tie goes to the earlier start (then the
-    smaller id), whatever the order of `browser`. A browser event HR dismissed never absorbs one (the server row counts
-    and HR reviews it). Used by the job and again after every HR review (`recheck_server_duplicates`)."""
+    smaller id), whatever the order of `browser`. A browser event HR dismissed, or an eyes-only one (listed, not counted),
+    never absorbs one (the server row counts and HR reviews it). Used by the job and again after every HR review (`recheck_server_duplicates`)."""
     kind = ne.get("kind")
     if kind not in SERVER_DEDUP_KINDS:
         return None
     s0, s1 = float(ne["start_ts"]), float(ne["end_ts"])
     best, best_share = None, -1.0
     for b in sorted((b for b in browser if _twin_kind(kind, b)), key=lambda b: (ts(b.started_at), str(b.id or ""))):
-        if b.review_status == "dismissed":
-            continue
+        if b.review_status == "dismissed" or (b.details or {}).get("reason") == "eyes":
+            continue  # an uncounted eyes-only browser mark never hides a server mark: the server's check decides
         b0 = ts(b.started_at)
         b1 = ts(b.ended_at) if b.ended_at else b0
         share = _overlap_share(s0, s1, b0, b1)

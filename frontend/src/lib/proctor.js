@@ -1,6 +1,7 @@
 // Browser proctoring (SOW-04 §3). Every signal is evidence for a human: nothing here ever
 // interrupts, warns or pauses the candidate. Every phase the backend proctors (Phase 2 since 29/11, #28/#29).
 import { useEffect, useState } from 'react'
+import { blendshapeMap, eyeGaze, eyesAway } from './eyeGaze.js'
 import { client } from './api.js'
 import { clipMemory, copiedText } from './clip.js'
 import { newId } from './media.js'
@@ -24,7 +25,7 @@ async function loadFaceLandmarker() {
   const fileset = await FilesetResolver.forVisionTasks(`${root}/wasm`)
   const opts = (delegate) => ({
     baseOptions: { modelAssetPath: `${root}/face_landmarker.task`, delegate },
-    runningMode: 'VIDEO', numFaces: 3, outputFacialTransformationMatrixes: true,
+    runningMode: 'VIDEO', numFaces: 3, outputFacialTransformationMatrixes: true, outputFaceBlendshapes: true,
     minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5,
   })
   const webgl2 = !!document.createElement('canvas').getContext('webgl2')
@@ -200,8 +201,11 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
         setStatus({ face: 'on' })
         const t0 = Date.now()
         const samples = []
+        const eyeSamples = []
         let base = null
+        let eyeBase = null
         let awayFrom = null // when the face went away / turned
+        let runHead = false // the current away run had a no-face or head-turned frame (else it is eyes only)
         let backFrom = null
         let multiFrom = null
         let singleFrom = null
@@ -224,18 +228,33 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
           const now = Date.now()
           const n = res.faceLandmarks?.length || 0
           const pose = n && res.facialTransformationMatrixes?.[0] ? headPose(res.facialTransformationMatrixes[0]) : null
-          if (!base) { // calibrate the head-pose baseline for the first 3 s
+          // eye direction as the server measures it (eyeGaze.js); null parts are skipped
+          const eyes = n ? eyeGaze(res.faceLandmarks[0], blendshapeMap(res.faceBlendshapes?.[0]?.categories), v.videoWidth, v.videoHeight) : null
+          if (!base) { // calibrate the head-pose and eye baselines for the first 3 s
             if (pose) samples.push(pose)
+            if (eyes) eyeSamples.push(eyes)
             if (now - t0 < CALIBRATE_MS) return
             const avg = (k) => (samples.length ? samples.reduce((s, p) => s + p[k], 0) / samples.length : 0)
             base = { yaw: avg('yaw'), pitch: avg('pitch') }
+            const eyeAvg = (i) => {
+              const xs = eyeSamples.map((e) => e[i]).filter((x) => x != null)
+              return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0
+            }
+            eyeBase = [eyeAvg(0), eyeAvg(1)]
           }
-          const away = n === 0 || (pose && (Math.abs(pose.yaw - base.yaw) > YAW_LIMIT || Math.abs(pose.pitch - base.pitch) > PITCH_LIMIT))
+          const headAway = n === 0 || (pose && (Math.abs(pose.yaw - base.yaw) > YAW_LIMIT || Math.abs(pose.pitch - base.pitch) > PITCH_LIMIT))
+          const away = headAway || eyesAway(eyes, eyeBase)
           if (away) {
             backFrom = null
-            awayFrom ??= now
+            if (awayFrom == null) {
+              awayFrom = now
+              if (!open.has('gaze_away')) runHead = false // inside an open episode a short return keeps what it was
+            }
+            runHead ||= !!headAway
             if (now - awayFrom >= GAZE_MS && !open.has('gaze_away')) {
-              const id = start('gaze_away', awayFrom, { reason: n === 0 ? 'no_face' : 'head_turned', profile })
+              // eyes only (head in range all along): the backend lists it, does not count it (OEP measure 04/12)
+              const reason = n === 0 ? 'no_face' : runHead ? 'head_turned' : 'eyes'
+              const id = start('gaze_away', awayFrom, { reason, profile })
               if (id) uploadFrames(id, awayFrom)
             }
           } else {
