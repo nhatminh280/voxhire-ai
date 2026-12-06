@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from agent_framework.exceptions import ChatClientException
@@ -23,6 +25,7 @@ from app.agents.inspector.domain.session_eval import (
     SessionSheet,
     build_contract,
     build_messages,
+    unscored_columns,
 )
 from app.agents.inspector.domain.metered_client import (
     build_metered_chat_client,
@@ -66,6 +69,14 @@ from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
 logger = logging.getLogger(__name__)
 
 _REFUSED_STATUS = frozenset({401, 402})  # bad key / no credit: every call is refused. Not 403: on OpenRouter it is one input flagged
+
+# A session answer that leaves asked-for columns unscored (``unscored_columns``) gets this many extra calls, never more
+# (measured 06/12: 4 of 135 runs; a second call usually completes). One grade is then at most 1 + this many calls.
+_REGRADE_CALLS = 1
+# The grading loop gives an attempt up to ``GRADER_ATTEMPT_TIMEOUT_S`` (300 s). A re-grade starts only when the first
+# call's time plus the inspector's own call limit (``timeout_s``, 180 s) fits under this, so a slow re-grade can never
+# push a usable first answer past the watchdog. Measured first calls: p99 42 s, max 52 s.
+_REGRADE_ATTEMPT_LIMIT_S = 240.0
 
 NOT_ASSESSED = "không được đánh giá trong buổi này"
 _LANGUAGES = ("vi", "en")
@@ -388,6 +399,78 @@ def _sanitized(exc: ChatClientException) -> Exception:
     return LlmTransportError(f"inspector LLM call failed: {name}")
 
 
+@contextmanager
+def _provider_errors(session_id: str) -> Iterator[None]:
+    """Map the provider failures of a session call: 429 is ``RateLimited``; 401, 402 or a missing key is
+    ``ProviderUnavailable``; anything else passes through."""
+    try:
+        yield
+    except LlmTransportError as exc:
+        if exc.status_code == 429:
+            raise RateLimited() from exc
+        if exc.status_code in _REFUSED_STATUS:
+            logger.warning("inspector %s: provider refuses every call status=%s", session_id, exc.status_code)
+            raise ProviderUnavailable() from exc
+        raise
+    except LlmConfigError as exc:  # e.g. the API key is missing: the same for every session
+        logger.warning("inspector %s: provider refuses every call status=config", session_id)
+        raise ProviderUnavailable() from exc
+
+
+def _session_sheet(client: LlmClient, evidence: SessionEvidence) -> SessionSheet:
+    """One model call for the session: the session Budget and CallLogger apply."""
+    sheet, _ = client.call_with_record(
+        "inspector", build_messages(evidence), SessionSheet, interview_id=evidence.session_id
+    )
+    return sheet
+
+
+def _regrade(
+    client: LlmClient,
+    evidence: SessionEvidence,
+    model: str,
+    first: EvaluationContract,
+    missing: list[str],
+    elapsed_s: float,
+) -> EvaluationContract:
+    """Grade again (up to ``_REGRADE_CALLS`` times) while columns stay unscored; keep the answer with fewest missing.
+
+    A tie keeps the earlier answer. A failed extra call never costs the grade already in hand: an ordinary error
+    (bad output, timeout, spent budget) keeps the best answer so far, which is what happened before this existed. Only
+    a provider refusal or a 429 passes through: they say the provider is down for every session, and the queue waits.
+    Logs the session id and column names only, never transcript text.
+    """
+    best, best_missing = first, missing
+    outcome = "no better"
+    limit_s = getattr(client.settings.for_agent("inspector"), "timeout_s", 0.0)
+    for _ in range(_REGRADE_CALLS):
+        if elapsed_s + limit_s > _REGRADE_ATTEMPT_LIMIT_S:
+            outcome = "skipped, first call too slow"
+            break
+        started = time.monotonic()
+        try:
+            with _provider_errors(evidence.session_id):
+                sheet = _session_sheet(client, evidence)
+            contract = build_contract(evidence, sheet, model=model)
+            still = unscored_columns(evidence, contract)
+        except (RateLimited, ProviderUnavailable):
+            raise
+        except Exception as exc:
+            outcome = f"failed ({type(exc).__name__}), first answer kept"
+            break
+        elapsed_s += time.monotonic() - started
+        if len(still) < len(best_missing):
+            best, best_missing = contract, still
+            outcome = "fixed" if not still else "improved"
+        if not best_missing:
+            break
+    logger.warning(
+        "inspector %s: answer left columns unscored %s; re-grade %s, now missing %s",
+        evidence.session_id, missing, outcome, best_missing,
+    )
+    return best
+
+
 class LiveInspector:
     """``InspectorPort`` backed by the real Inspector agent.
 
@@ -473,26 +556,15 @@ class LiveInspector:
         """
         if get_agent_runner("inspector") is not None:  # LLM_PROVIDER=mock: the fixed mock grade, no model call
             return MockInspector().evaluate_session(evidence)
-        try:
+        with _provider_errors(evidence.session_id):
             client = self._session_llm()  # settings load and the model lookup can raise LlmConfigError too
             model = client.settings.for_agent("inspector").model
-            sheet, _ = client.call_with_record(
-                "inspector",
-                build_messages(evidence),
-                SessionSheet,
-                interview_id=evidence.session_id,
-            )
-        except LlmTransportError as exc:
-            if exc.status_code == 429:
-                raise RateLimited() from exc
-            if exc.status_code in _REFUSED_STATUS:
-                logger.warning("inspector %s: provider refuses every call status=%s", evidence.session_id, exc.status_code)
-                raise ProviderUnavailable() from exc
-            raise
-        except LlmConfigError as exc:  # e.g. the API key is missing: the same for every session
-            logger.warning("inspector %s: provider refuses every call status=config", evidence.session_id)
-            raise ProviderUnavailable() from exc
+            started = time.monotonic()
+            sheet = _session_sheet(client, evidence)
         contract = build_contract(evidence, sheet, model=model)
+        missing = unscored_columns(evidence, contract)
+        if missing:
+            contract = _regrade(client, evidence, model, contract, missing, time.monotonic() - started)
         sc = contract.scorecard
         logger.info(
             "inspector %s: graded session_type=%s assessed=%d/5 overall=%.2f red_flags=%d",

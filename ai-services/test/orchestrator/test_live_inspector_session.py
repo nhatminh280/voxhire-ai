@@ -19,6 +19,7 @@ from app.contracts import (
     SessionEvidence,
 )
 from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmTransportError
+from app.orchestrator.adapters.live import inspector as live_inspector
 from app.orchestrator.adapters.live.inspector import LiveInspector
 from app.orchestrator.ports import ProviderUnavailable, RateLimited
 
@@ -209,3 +210,130 @@ def test_mock_provider_grades_with_the_mock_and_makes_no_call(monkeypatch):
     contract = LiveInspector(llm=llm).evaluate_session(screening())
     assert contract.interview_id == "s-1"
     assert llm.calls == []
+
+
+# ---- one re-grade when the answer leaves asked-for columns unscored
+
+
+class SeqLlm(FakeLlm):
+    """Answers each call from a list: a sheet is returned, an exception is raised."""
+
+    def __init__(self, *answers: SessionSheet | BaseException) -> None:
+        super().__init__()
+        self.answers = list(answers)
+
+    def call_with_record(self, agent, messages, result_type, *, interview_id=None):
+        self.calls.append({"agent": agent, "messages": messages, "interview_id": interview_id})
+        answer = self.answers[len(self.calls) - 1]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer, None
+
+
+def _with_question(*competencies: str) -> SessionEvidence:
+    """A screening session (ai) where one question per given competency was asked; the candidate answered."""
+    from app.contracts import EvidenceQuestion
+
+    questions = [
+        EvidenceQuestion(id=f"q{i}", text=f"Cau {i}", competency=c, source="hr", asked=True)
+        for i, c in enumerate(competencies, start=1)
+    ]
+    return screening().model_copy(update={"questions": questions})
+
+
+def _scored(*names: ScoreColumn) -> SessionSheet:
+    return _sheet(*(SheetColumn(name=n, score=3, assessed=True, rationale="r") for n in names))
+
+
+_EMPTY = SessionSheet(headline="h", summary="tom tat")
+_PS, _CM, _TD = ScoreColumn.problem_solving, ScoreColumn.communication, ScoreColumn.technical_depth
+
+
+def _assessed(contract) -> set[str]:
+    return {c.name for c in contract.scorecard.competencies if c.assessed}
+
+
+def test_an_incomplete_answer_is_graded_once_more_and_the_complete_one_kept():
+    llm = SeqLlm(_EMPTY, _scored(_PS))
+    contract = LiveInspector(llm=llm).evaluate_session(screening())
+    assert len(llm.calls) == 2
+    assert llm.calls[0]["messages"] == llm.calls[1]["messages"]
+    assert _assessed(contract) == {"problem_solving"}
+
+
+def test_two_incomplete_answers_keep_the_one_with_fewer_columns_missing():
+    evidence = _with_question("problem_solving", "technical_depth")
+    evidence = evidence.model_copy(update={"weights": {}})
+    llm = SeqLlm(_EMPTY, _scored(_TD))  # first misses both, second misses one
+    contract = LiveInspector(llm=llm).evaluate_session(evidence)
+    assert len(llm.calls) == 2
+    assert _assessed(contract) == {"technical_depth"}
+
+
+def test_a_tie_keeps_the_first_answer():
+    evidence = _with_question("problem_solving", "technical_depth").model_copy(update={"weights": {}})
+    llm = SeqLlm(_scored(_TD), _scored(_CM))  # both miss one asked column
+    contract = LiveInspector(llm=llm).evaluate_session(evidence)
+    assert len(llm.calls) == 2
+    assert _assessed(contract) == {"technical_depth"}
+
+
+def test_two_equally_incomplete_answers_raise_nothing_and_stop_at_two_calls():
+    llm = SeqLlm(_EMPTY, _EMPTY, _scored(_PS))
+    contract = LiveInspector(llm=llm).evaluate_session(screening())
+    assert len(llm.calls) == 1 + live_inspector._REGRADE_CALLS == 2
+    assert _assessed(contract) == set()
+
+
+def test_a_complete_first_answer_is_one_call():
+    llm = SeqLlm(_scored(_PS), _EMPTY)
+    LiveInspector(llm=llm).evaluate_session(screening())
+    assert len(llm.calls) == 1
+
+
+def test_a_failing_second_call_keeps_the_first_answer():
+    first = _scored(_CM)  # misses problem_solving, which was asked
+    llm = SeqLlm(first, LlmTransportError("HTTP 500: boom", status_code=500))
+    contract = LiveInspector(llm=llm).evaluate_session(_with_question("problem_solving"))
+    assert len(llm.calls) == 2
+    assert _assessed(contract) == {"communication"}
+
+
+@pytest.mark.parametrize("error", [LlmBudgetExceeded("cap"), ValueError("bad sheet")])
+def test_a_spent_budget_or_any_ordinary_error_on_the_second_call_keeps_the_first_answer(error):
+    llm = SeqLlm(_EMPTY, error)
+    contract = LiveInspector(llm=llm).evaluate_session(screening())
+    assert _assessed(contract) == set()
+
+
+def test_a_429_on_the_second_call_still_means_rate_limited():
+    llm = SeqLlm(_EMPTY, LlmTransportError("HTTP 429", status_code=429))
+    with pytest.raises(RateLimited):
+        LiveInspector(llm=llm).evaluate_session(screening())
+
+
+@pytest.mark.parametrize("error", [LlmTransportError("HTTP 402", status_code=402), LlmConfigError("no key")])
+def test_a_provider_refusal_on_the_second_call_still_means_provider_unavailable(error):
+    llm = SeqLlm(_EMPTY, error)
+    with pytest.raises(ProviderUnavailable):
+        LiveInspector(llm=llm).evaluate_session(screening())
+
+
+def test_no_second_call_when_the_first_was_too_slow_to_fit_the_attempt(monkeypatch):
+    clock = iter([0.0, 100.0, 100.0, 100.0])
+    # Replace the module's ``time``, not ``time.monotonic``: asyncio reads that clock too.
+    monkeypatch.setattr(live_inspector, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    llm = SeqLlm(_EMPTY, _scored(_PS))
+    llm.settings = SimpleNamespace(for_agent=lambda agent: SimpleNamespace(model="m", timeout_s=180))
+    LiveInspector(llm=llm).evaluate_session(screening())
+    assert len(llm.calls) == 1  # 100 s + the 180 s call limit would pass the attempt's watchdog
+
+
+def test_regrade_log_has_ids_and_column_names_only(caplog):
+    secret = "bi mat ung vien ABC123"
+    llm = SeqLlm(_EMPTY, _scored(_PS))
+    with caplog.at_level(logging.WARNING, logger="app.orchestrator.adapters.live.inspector"):
+        LiveInspector(llm=llm).evaluate_session(screening(text=secret))
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "s-1" in text and "problem_solving" in text and "fixed" in text
+    assert secret not in text
