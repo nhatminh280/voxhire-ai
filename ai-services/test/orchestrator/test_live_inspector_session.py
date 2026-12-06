@@ -365,6 +365,26 @@ def test_a_lowered_attempt_watchdog_lowers_the_deadline(monkeypatch):
     assert low == 140.0 and session_ports._grading_deadline_s() == 240.0
 
 
+def test_the_grading_ports_hand_the_inspector_its_deadline(monkeypatch):
+    """Dropping ``regrade_deadline_s`` from ``live_session_ports`` would silently turn the re-grade off."""
+    from app.orchestrator.adapters.live import session_ports
+
+    monkeypatch.delenv("GRADER_ATTEMPT_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("GRADER_LEASE_S", raising=False)
+    monkeypatch.setattr(session_ports, "shared_call_logger", lambda: object())
+    assert session_ports.live_session_ports().inspector._regrade_deadline_s == 240.0
+    monkeypatch.setenv("GRADER_ATTEMPT_TIMEOUT_S", "200")
+    assert session_ports.live_session_ports().inspector._regrade_deadline_s == 140.0
+
+
+def test_a_refused_re_grade_with_nothing_usable_is_logged_as_raised(caplog):
+    llm = SeqLlm(_EMPTY, LlmTransportError("HTTP 429", status_code=429))
+    with caplog.at_level(logging.WARNING, logger="app.orchestrator.adapters.live.inspector"):
+        with pytest.raises(RateLimited):
+            LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
+    assert "nothing usable in hand, raised" in " ".join(r.getMessage() for r in caplog.records)
+
+
 def test_without_a_deadline_the_answer_is_never_graded_twice():
     llm = SeqLlm(_EMPTY, _scored(_PS))
     LiveInspector(llm=llm).evaluate_session(screening())
