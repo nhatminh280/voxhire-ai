@@ -64,6 +64,7 @@ from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmTransportError
 from app.llm.settings import LlmSettings, load_settings
 from app.orchestrator.adapters.mock.inspector import MockInspector
 from app.orchestrator.ports import ProviderUnavailable, RateLimited
+from app.orchestrator.report_v2 import column_check
 from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
 
 logger = logging.getLogger(__name__)
@@ -73,10 +74,6 @@ _REFUSED_STATUS = frozenset({401, 402})  # bad key / no credit: every call is re
 # A session answer that leaves asked-for columns unscored (``unscored_columns``) gets this many extra calls, never more
 # (measured 06/12: 4 of 135 runs; a second call usually completes). One grade is then at most 1 + this many calls.
 _REGRADE_CALLS = 1
-# The grading loop gives an attempt up to ``GRADER_ATTEMPT_TIMEOUT_S`` (300 s). A re-grade starts only when the first
-# call's time plus the inspector's own call limit (``timeout_s``, 180 s) fits under this, so a slow re-grade can never
-# push a usable first answer past the watchdog. Measured first calls: p99 42 s, max 52 s.
-_REGRADE_ATTEMPT_LIMIT_S = 240.0
 
 NOT_ASSESSED = "không được đánh giá trong buổi này"
 _LANGUAGES = ("vi", "en")
@@ -418,7 +415,8 @@ def _provider_errors(session_id: str) -> Iterator[None]:
 
 
 def _session_sheet(client: LlmClient, evidence: SessionEvidence) -> SessionSheet:
-    """One model call for the session: the session Budget and CallLogger apply."""
+    """One model call for the session: the session Budget and CallLogger apply. The call log has no mark for a
+    re-grade: more than one inspector record for the same session id means one happened (the warning log says so)."""
     sheet, _ = client.call_with_record(
         "inspector", build_messages(evidence), SessionSheet, interview_id=evidence.session_id
     )
@@ -432,42 +430,52 @@ def _regrade(
     first: EvaluationContract,
     missing: list[str],
     elapsed_s: float,
+    deadline_s: float,
 ) -> EvaluationContract:
     """Grade again (up to ``_REGRADE_CALLS`` times) while columns stay unscored; keep the answer with fewest missing.
 
-    A tie keeps the earlier answer. A failed extra call never costs the grade already in hand: an ordinary error
-    (bad output, timeout, spent budget) keeps the best answer so far, which is what happened before this existed. Only
-    a provider refusal or a 429 passes through: they say the provider is down for every session, and the queue waits.
+    ``deadline_s`` is how long the whole grading call may take (``LiveInspector``): a re-grade starts only when
+    ``elapsed_s`` plus the inspector's own call limit still fits, so a slow second call can never cost the caller the
+    first answer. A tie keeps the earlier answer. A failed extra call never costs the grade already in hand: an
+    ordinary error (bad output, timeout, spent budget) keeps the best answer so far, which is what happened before this
+    existed. A 429 or a provider refusal also keeps it, unless the grading loop and the bridge would refuse that answer
+    anyway (no counted column assessed): then they pass through, so the queue waits without counting an attempt.
     Logs the session id and column names only, never transcript text.
     """
     best, best_missing = first, missing
     outcome = "no better"
     limit_s = getattr(client.settings.for_agent("inspector"), "timeout_s", 0.0)
-    for _ in range(_REGRADE_CALLS):
-        if elapsed_s + limit_s > _REGRADE_ATTEMPT_LIMIT_S:
-            outcome = "skipped, first call too slow"
-            break
-        started = time.monotonic()
-        try:
-            with _provider_errors(evidence.session_id):
-                sheet = _session_sheet(client, evidence)
-            contract = build_contract(evidence, sheet, model=model)
-            still = unscored_columns(evidence, contract)
-        except (RateLimited, ProviderUnavailable):
-            raise
-        except Exception as exc:
-            outcome = f"failed ({type(exc).__name__}), first answer kept"
-            break
-        elapsed_s += time.monotonic() - started
-        if len(still) < len(best_missing):
-            best, best_missing = contract, still
-            outcome = "fixed" if not still else "improved"
-        if not best_missing:
-            break
-    logger.warning(
-        "inspector %s: answer left columns unscored %s; re-grade %s, now missing %s",
-        evidence.session_id, missing, outcome, best_missing,
-    )
+    try:
+        for _ in range(_REGRADE_CALLS):
+            if elapsed_s + limit_s > deadline_s:
+                outcome = "skipped, not enough time left"
+                break
+            started = time.monotonic()
+            try:
+                with _provider_errors(evidence.session_id):
+                    sheet = _session_sheet(client, evidence)
+                contract = build_contract(evidence, sheet, model=model)
+                still = unscored_columns(evidence, contract)
+            except (RateLimited, ProviderUnavailable) as exc:
+                if column_check(best, evidence)[1] == 0:
+                    outcome = f"failed ({type(exc).__name__}), nothing usable in hand, raised"
+                    raise
+                outcome = f"failed ({type(exc).__name__}), first answer kept"
+                break
+            except Exception as exc:
+                outcome = f"failed ({type(exc).__name__}), first answer kept"
+                break
+            elapsed_s += time.monotonic() - started
+            if len(still) < len(best_missing):
+                best, best_missing = contract, still
+                outcome = "fixed" if not still else "improved"
+            if not best_missing:
+                break
+    finally:
+        logger.warning(
+            "inspector %s: answer left columns unscored %s; re-grade %s, now missing %s",
+            evidence.session_id, missing, outcome, best_missing,
+        )
     return best
 
 
@@ -487,12 +495,16 @@ class LiveInspector:
         settings: LlmSettings | None = None,
         language: str = "vi",
         llm: LlmClient | None = None,
+        regrade_deadline_s: float | None = None,
     ) -> None:
         self._budget = budget
         self._logger = call_logger
         self._settings = settings
         self._language = language
         self._llm = llm  # injected by tests; the real path builds an LlmClient per call
+        # How long one ``evaluate_session`` may take in all, set by the caller from its own deadline (the grading
+        # loop's attempt watchdog, the bridge route's timeout). None: never grade twice.
+        self._regrade_deadline_s = regrade_deadline_s
 
     def evaluate(self, inp: InspectorInput) -> EvaluationContract:
         """Score one finished interview. Agent errors propagate to the caller.
@@ -548,7 +560,11 @@ class LiveInspector:
     def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
         """v2 (``InspectorPort.evaluate_session``): grade one session from its content only.
 
-        One JSON call through ``LlmClient``, so the session Budget and CallLogger apply (B7). OA numbers come from the
+        One JSON call through ``LlmClient``, so the session Budget and CallLogger apply (B7). When the answer leaves a
+        column unscored that should have been (``unscored_columns``) and ``regrade_deadline_s`` leaves time for one more
+        call, it grades once more and keeps the better answer; a failed extra call keeps the first answer, except that a
+        429 or a provider refusal passes through when the first answer has no counted assessed column (the grading
+        loop would refuse it anyway). OA numbers come from the
         quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``. A 401 or 402
         (a bad key, no credit) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits); 403
         is not in that set (on OpenRouter it is one flagged input). Any other failure propagates as an ordinary error,
@@ -563,8 +579,10 @@ class LiveInspector:
             sheet = _session_sheet(client, evidence)
         contract = build_contract(evidence, sheet, model=model)
         missing = unscored_columns(evidence, contract)
-        if missing:
-            contract = _regrade(client, evidence, model, contract, missing, time.monotonic() - started)
+        if missing and self._regrade_deadline_s is not None:
+            contract = _regrade(
+                client, evidence, model, contract, missing, time.monotonic() - started, self._regrade_deadline_s
+            )
         sc = contract.scorecard
         logger.info(
             "inspector %s: graded session_type=%s assessed=%d/5 overall=%.2f red_flags=%d",

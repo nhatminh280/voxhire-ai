@@ -820,6 +820,12 @@ def test_unscored_skips_a_column_with_weight_zero():
     assert _unscored(evidence, "communication") == []
 
 
+def test_unscored_flags_an_answer_whose_only_assessed_column_has_weight_zero():
+    """It counts for nothing in the grade (overall 0.0), and ``column_check`` refuses it: same as no column."""
+    evidence = screening().model_copy(update={"weights": {"communication": 1.0}})
+    assert _unscored(evidence, "collaboration") == ["communication"]
+
+
 def test_unscored_for_a_human_session_only_fires_when_nothing_is_assessed():
     """A human interviewer leaves ``asked`` as None: the transcript is the only record."""
     human = screening().model_copy(update={"session_type": "human", "mode": None, "questions": [

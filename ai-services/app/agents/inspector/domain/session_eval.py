@@ -462,9 +462,10 @@ def unscored_columns(evidence: SessionEvidence, contract: EvaluationContract) ->
     """Columns the model should have scored but the contract leaves unassessed, in ``ScoreColumn`` order.
 
     Only for a session where the candidate spoke: every column a question asked in the session maps to, and, when no
-    column is assessed at all, every column that counts in the grade. Nothing for an OA session (the system scores
-    those) and nothing when the candidate said nothing outside the closing part (a silent session may leave everything
-    unassessed). A column with weight 0 does not count in the grade, so it is never listed.
+    counted column is assessed, every column that counts in the grade (the same test as ``column_check``). Nothing for
+    an OA session (the system scores those) and nothing when the candidate said nothing outside the closing part (a
+    second call would not help: there is nothing to grade). A column with weight 0 does not count in the grade, so it
+    is never listed.
 
     Communication is not listed on its own: the prompt ties ``assessed`` to the asked questions, so a column no
     question touched may legitimately stay unassessed. A non-empty list is the reason to grade once more.
@@ -476,7 +477,7 @@ def unscored_columns(evidence: SessionEvidence, contract: EvaluationContract) ->
     assessed = {c.name for c in contract.scorecard.competencies if c.assessed}
     counted = {name for name, weight in _weights(evidence).items() if weight > 0}
     wanted = {q.competency for q in evidence.questions if q.asked is True and q.competency}
-    if not assessed:
+    if not assessed & counted:
         wanted = counted
     return [c.value for c in ScoreColumn if c.value in (wanted & counted) and c.value not in assessed]
 

@@ -378,6 +378,22 @@ def test_inspector_llm_deadline_is_capped_below_the_route_timeout(monkeypatch):
     assert bridge_evaluate.LLM_TIMEOUT_S < bridge_router.EVALUATE_TIMEOUT_S
 
 
+def test_regrade_deadline_leaves_room_under_the_route_timeout(monkeypatch):
+    """A re-grade that starts must finish inside the route's own timeout: deadline + margin < route timeout, and
+    ``evaluate_team_ctx`` hands that deadline to the Inspector."""
+    assert bridge_evaluate.REGRADE_DEADLINE_S < bridge_router.EVALUATE_TIMEOUT_S
+    seen = []
+    real = bridge_evaluate.LiveInspector
+
+    def spy(**kwargs):
+        seen.append(kwargs.get("regrade_deadline_s"))
+        return real(**kwargs)
+
+    monkeypatch.setattr(bridge_evaluate, "LiveInspector", spy)
+    evaluate_team_ctx(load("ctx_ai_led.json"), llm=FakeLlm())
+    assert seen == [bridge_evaluate.REGRADE_DEADLINE_S]
+
+
 # --- failures ---------------------------------------------------------------------------------------------------
 
 def test_no_assessed_column_is_an_error_not_a_zero_score():

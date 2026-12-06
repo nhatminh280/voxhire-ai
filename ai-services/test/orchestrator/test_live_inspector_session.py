@@ -245,6 +245,7 @@ def _scored(*names: ScoreColumn) -> SessionSheet:
     return _sheet(*(SheetColumn(name=n, score=3, assessed=True, rationale="r") for n in names))
 
 
+_DEADLINE = 240.0  # what the grading loop passes with its default 300 s watchdog
 _EMPTY = SessionSheet(headline="h", summary="tom tat")
 _PS, _CM, _TD = ScoreColumn.problem_solving, ScoreColumn.communication, ScoreColumn.technical_depth
 
@@ -255,7 +256,7 @@ def _assessed(contract) -> set[str]:
 
 def test_an_incomplete_answer_is_graded_once_more_and_the_complete_one_kept():
     llm = SeqLlm(_EMPTY, _scored(_PS))
-    contract = LiveInspector(llm=llm).evaluate_session(screening())
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
     assert len(llm.calls) == 2
     assert llm.calls[0]["messages"] == llm.calls[1]["messages"]
     assert _assessed(contract) == {"problem_solving"}
@@ -265,7 +266,7 @@ def test_two_incomplete_answers_keep_the_one_with_fewer_columns_missing():
     evidence = _with_question("problem_solving", "technical_depth")
     evidence = evidence.model_copy(update={"weights": {}})
     llm = SeqLlm(_EMPTY, _scored(_TD))  # first misses both, second misses one
-    contract = LiveInspector(llm=llm).evaluate_session(evidence)
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(evidence)
     assert len(llm.calls) == 2
     assert _assessed(contract) == {"technical_depth"}
 
@@ -273,28 +274,28 @@ def test_two_incomplete_answers_keep_the_one_with_fewer_columns_missing():
 def test_a_tie_keeps_the_first_answer():
     evidence = _with_question("problem_solving", "technical_depth").model_copy(update={"weights": {}})
     llm = SeqLlm(_scored(_TD), _scored(_CM))  # both miss one asked column
-    contract = LiveInspector(llm=llm).evaluate_session(evidence)
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(evidence)
     assert len(llm.calls) == 2
     assert _assessed(contract) == {"technical_depth"}
 
 
 def test_two_equally_incomplete_answers_raise_nothing_and_stop_at_two_calls():
     llm = SeqLlm(_EMPTY, _EMPTY, _scored(_PS))
-    contract = LiveInspector(llm=llm).evaluate_session(screening())
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
     assert len(llm.calls) == 1 + live_inspector._REGRADE_CALLS == 2
     assert _assessed(contract) == set()
 
 
 def test_a_complete_first_answer_is_one_call():
     llm = SeqLlm(_scored(_PS), _EMPTY)
-    LiveInspector(llm=llm).evaluate_session(screening())
+    LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
     assert len(llm.calls) == 1
 
 
 def test_a_failing_second_call_keeps_the_first_answer():
     first = _scored(_CM)  # misses problem_solving, which was asked
     llm = SeqLlm(first, LlmTransportError("HTTP 500: boom", status_code=500))
-    contract = LiveInspector(llm=llm).evaluate_session(_with_question("problem_solving"))
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(_with_question("problem_solving"))
     assert len(llm.calls) == 2
     assert _assessed(contract) == {"communication"}
 
@@ -302,38 +303,101 @@ def test_a_failing_second_call_keeps_the_first_answer():
 @pytest.mark.parametrize("error", [LlmBudgetExceeded("cap"), ValueError("bad sheet")])
 def test_a_spent_budget_or_any_ordinary_error_on_the_second_call_keeps_the_first_answer(error):
     llm = SeqLlm(_EMPTY, error)
-    contract = LiveInspector(llm=llm).evaluate_session(screening())
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
     assert _assessed(contract) == set()
 
 
 def test_a_429_on_the_second_call_still_means_rate_limited():
     llm = SeqLlm(_EMPTY, LlmTransportError("HTTP 429", status_code=429))
     with pytest.raises(RateLimited):
-        LiveInspector(llm=llm).evaluate_session(screening())
+        LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
 
 
 @pytest.mark.parametrize("error", [LlmTransportError("HTTP 402", status_code=402), LlmConfigError("no key")])
 def test_a_provider_refusal_on_the_second_call_still_means_provider_unavailable(error):
     llm = SeqLlm(_EMPTY, error)
     with pytest.raises(ProviderUnavailable):
-        LiveInspector(llm=llm).evaluate_session(screening())
+        LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
 
 
-def test_no_second_call_when_the_first_was_too_slow_to_fit_the_attempt(monkeypatch):
-    clock = iter([0.0, 100.0, 100.0, 100.0])
-    # Replace the module's ``time``, not ``time.monotonic``: asyncio reads that clock too.
+def _timed(monkeypatch, *ticks: float) -> None:
+    """Fake clock for the module under test; replaces its ``time``, not ``time.monotonic`` (asyncio reads that too)."""
+    clock = iter(ticks)
     monkeypatch.setattr(live_inspector, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+
+def _with_limit(llm: SeqLlm, timeout_s: float) -> SeqLlm:
+    llm.settings = SimpleNamespace(for_agent=lambda agent: SimpleNamespace(model="m", timeout_s=timeout_s))
+    return llm
+
+
+def test_no_second_call_when_the_first_was_too_slow_to_fit_the_deadline(monkeypatch):
+    _timed(monkeypatch, 0.0, 100.0, 100.0, 100.0)
+    llm = _with_limit(SeqLlm(_EMPTY, _scored(_PS)), 180)
+    LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
+    assert len(llm.calls) == 1  # 100 s + the 180 s call limit would pass the deadline
+
+
+def test_a_second_call_is_made_when_it_fits_the_deadline(monkeypatch):
+    _timed(monkeypatch, 0.0, 50.0, 50.0, 60.0, 60.0)
+    llm = _with_limit(SeqLlm(_EMPTY, _scored(_PS)), 180)
+    LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening())
+    assert len(llm.calls) == 2  # 50 s + 180 s fits 240 s
+
+
+def test_the_deadline_is_the_callers_not_a_fixed_one(monkeypatch):
+    """The bridge route gives 170 s and caps the call at 150 s: a first call of 20 s must not get a second one."""
+    from app.agents.bridge.evaluate import REGRADE_DEADLINE_S
+
+    _timed(monkeypatch, 0.0, 20.0, 20.0, 20.0)
+    llm = _with_limit(SeqLlm(_EMPTY, _scored(_PS)), 150)
+    LiveInspector(llm=llm, regrade_deadline_s=REGRADE_DEADLINE_S).evaluate_session(screening())
+    assert len(llm.calls) == 1
+
+
+def test_a_lowered_attempt_watchdog_lowers_the_deadline(monkeypatch):
+    from app.orchestrator.adapters.live import session_ports
+
+    monkeypatch.delenv("GRADER_LEASE_S", raising=False)
+    monkeypatch.setenv("GRADER_ATTEMPT_TIMEOUT_S", "200")
+    low = session_ports._grading_deadline_s()
+    monkeypatch.delenv("GRADER_ATTEMPT_TIMEOUT_S")
+    assert low == 140.0 and session_ports._grading_deadline_s() == 240.0
+
+
+def test_without_a_deadline_the_answer_is_never_graded_twice():
     llm = SeqLlm(_EMPTY, _scored(_PS))
-    llm.settings = SimpleNamespace(for_agent=lambda agent: SimpleNamespace(model="m", timeout_s=180))
     LiveInspector(llm=llm).evaluate_session(screening())
-    assert len(llm.calls) == 1  # 100 s + the 180 s call limit would pass the attempt's watchdog
+    assert len(llm.calls) == 1
+
+
+def test_a_429_on_the_second_call_keeps_a_first_answer_the_loop_would_accept():
+    llm = SeqLlm(_scored(_CM), LlmTransportError("HTTP 429", status_code=429))  # asked problem_solving is missing
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(_with_question("problem_solving"))
+    assert len(llm.calls) == 2
+    assert _assessed(contract) == {"communication"}
+
+
+@pytest.mark.parametrize("error", [LlmTransportError("HTTP 402", status_code=402), LlmConfigError("no key")])
+def test_a_provider_refusal_on_the_second_call_keeps_a_first_answer_the_loop_would_accept(error):
+    llm = SeqLlm(_scored(_CM), error)
+    contract = LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(_with_question("problem_solving"))
+    assert _assessed(contract) == {"communication"}
+
+
+def test_a_429_with_a_first_answer_of_zero_weight_columns_only_still_raises():
+    """Only a weight-0 column assessed: ``column_check`` counts nothing, so the loop refuses it; wait instead."""
+    evidence = screening().model_copy(update={"weights": {"communication": 1.0}})
+    llm = SeqLlm(_scored(ScoreColumn.collaboration), LlmTransportError("HTTP 429", status_code=429))
+    with pytest.raises(RateLimited):
+        LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(evidence)
 
 
 def test_regrade_log_has_ids_and_column_names_only(caplog):
     secret = "bi mat ung vien ABC123"
     llm = SeqLlm(_EMPTY, _scored(_PS))
     with caplog.at_level(logging.WARNING, logger="app.orchestrator.adapters.live.inspector"):
-        LiveInspector(llm=llm).evaluate_session(screening(text=secret))
+        LiveInspector(llm=llm, regrade_deadline_s=_DEADLINE).evaluate_session(screening(text=secret))
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "s-1" in text and "problem_solving" in text and "fixed" in text
     assert secret not in text

@@ -49,6 +49,10 @@ logger = logging.getLogger(__name__)
 
 _SESSION_ID = "bridge-evaluate"  # the call-log interview id when the ctx carries no ``session_id``
 _NO_LEVEL = "not specified"  # the team's ctx has no seniority; the prompt says so rather than guessing one
+# How long ``evaluate_team_ctx`` may take in all before it must not start a re-grade: below the route's timeout
+# (``EVALUATE_TIMEOUT_S``, 170 s) by a margin, so a second call never makes the route drop a usable first answer.
+# With the 150 s call limit below, a re-grade only starts when the first call took 10 s or less.
+REGRADE_DEADLINE_S = 160.0
 # Below the route's own timeout (170 s) and the configured inspector deadline (180 s), so a grade the route is still
 # waiting for is never one the model call has already given up on, and a grade the route dropped is never paid for.
 LLM_TIMEOUT_S = 150.0
@@ -312,7 +316,8 @@ def _criteria(card: Any, everything: list[_Turn]) -> list[dict[str, Any]]:
 
 def evaluate_team_ctx(ctx: dict[str, Any], *, llm: Any = None) -> dict[str, Any] | None:
     """The team-shaped screening report for ``ctx`` (see the module docstring), or None when the backend should grade it
-    itself. Blocking (one LLM call): the route runs it in a worker thread under a timeout. ``llm`` is for tests."""
+    itself. Blocking (one LLM call, a second one when the grade leaves a column unscored and time remains): the route
+    runs it in a worker thread under a timeout. ``llm`` is for tests."""
     if ctx.get("type") != "screening":
         return None
     questions = [q for q in ctx.get("questions") or [] if isinstance(q, dict)]
@@ -330,7 +335,9 @@ def evaluate_team_ctx(ctx: dict[str, Any], *, llm: Any = None) -> dict[str, Any]
     if live_inspector.get_agent_runner("inspector") is not None:
         return None  # LLM_PROVIDER=mock: the Inspector would return its fixed mock grade, never to be labelled "inspector"
     evidence = _evidence(ctx, rows, turns, ai)
-    contract = LiveInspector(llm=llm if llm is not None else _client()).evaluate_session(evidence)
+    contract = LiveInspector(
+        llm=llm if llm is not None else _client(), regrade_deadline_s=REGRADE_DEADLINE_S
+    ).evaluate_session(evidence)
     unknown, assessed = column_check(contract, evidence)
     if unknown or not assessed:
         raise BridgeEvaluateError(f"unusable grade: unknown_columns={unknown} assessed={assessed}")
