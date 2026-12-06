@@ -282,8 +282,9 @@ def test_pinned_provider_sent_in_extra_body_for_interview_and_guard(tmp_path):
         Path(__file__).resolve().parents[3] / "configs" / "llm.toml"
     )
     for name, agent in shipped.agents.items():
-        # the inspector only drops NextBit (no question scores, bias check 03/12); it pins nothing
-        expected = {"interview": PINNED, "guard": PINNED, "inspector": {"ignore": ["nextbit"]}}.get(name)
+        # the inspector only drops NextBit (no question scores, bias check 03/12) and
+        # CoreWeave (all failed first calls cut at 8,192 tokens, 06/12); it pins nothing
+        expected = {"interview": PINNED, "guard": PINNED, "inspector": {"ignore": ["nextbit", "coreweave"]}}.get(name)
         assert agent.extra_body.get("provider") == expected, name
     bodies = []
     settings = shipped.model_copy(
