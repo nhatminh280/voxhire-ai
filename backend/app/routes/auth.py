@@ -38,7 +38,7 @@ def login(body: Login, request: Request, db=Depends(get_db)):
         LOGIN.fail(*keys)
         raise HTTPException(401, "invalid_credentials")
     LOGIN.reset(keys[1])
-    return {"token": hr_token(u.id), "user": {"id": u.id, "email": u.email, "name": u.name}}
+    return {"token": hr_token(u.id, u.password_hash), "user": {"id": u.id, "email": u.email, "name": u.name}}
 
 
 @router.get("/me")
@@ -58,4 +58,4 @@ def change_password(body: Password, a: Actor = Depends(require_hr), db=Depends(g
         raise HTTPException(422, "password_too_short")
     u.password_hash = hash_password(body.new)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "token": hr_token(u.id, u.password_hash)}  # the old token is now revoked
