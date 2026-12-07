@@ -557,6 +557,15 @@ def regrade_incomplete_oas() -> int:
 
 
 # ─── post-session + roll-up jobs (threads; POC stand-in for a queue) ─────────
+# A restart drops the jobs in flight (daemon threads): the sweeper starts again the ones whose mark is not set here. The
+# backend is one process (one uvicorn worker), so these sets know every running job.
+
+_JOBS_LOCK = threading.Lock()
+_PS_ACTIVE: set[str] = set()      # sessions whose post-session job is running (or about to) in this process
+_ROLLUP_ACTIVE: set[str] = set()  # cases whose roll-up job is running (or about to)
+_ROLLUP_AGAIN: set[str] = set()   # a roll-up was asked while it ran: its job makes one more pass
+POST_SESSION_STUCK_S = 600        # an `evaluating` phase ended longer ago than this, with no job here, lost its job
+
 
 def _segments(db, sid: str) -> list[Segment]:
     return list(db.scalars(select(Segment).where(Segment.session_id == sid).order_by(Segment.order)))
@@ -599,7 +608,23 @@ def run_post_session(sid: str, wait_s: float = 0):
     """Grade the phase and write its report. Two short transactions with no lock across the LLM call; each run takes the
     next grading generation (live["grading_gen"]) in the first, and the second writes only while it is still the latest
     (#23): a run that started earlier, on older evidence, never overwrites a later one's report. A scorecard sent while
-    the phase is being graded sets live["regrade_pending"] (room.put_scorecard): the run that writes grades once more."""
+    the phase is being graded sets live["regrade_pending"] (room.put_scorecard): the run that writes grades once more.
+    Marked in _PS_ACTIVE while it runs, so the sweeper (restart_stuck_post_sessions) never starts it a second time."""
+    with _JOBS_LOCK:
+        _PS_ACTIVE.add(sid)
+    again = False
+    try:
+        again = _post_session(sid, wait_s)
+    finally:
+        with _JOBS_LOCK:
+            if not again:  # else the next run keeps the mark: no sweep slips in between the two
+                _PS_ACTIVE.discard(sid)
+    if again:
+        start_post_session(sid)
+
+
+def _post_session(sid: str, wait_s: float) -> bool:
+    """run_post_session's work. → True when a scorecard came while it graded (one more run is needed)."""
     if wait_s:
         time.sleep(wait_s)  # let the last transcript lines / chunks arrive
     again = superseded = False
@@ -607,10 +632,10 @@ def run_post_session(sid: str, wait_s: float = 0):
         with db_session() as db:
             s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK); held for a few ms
             if s is None:
-                return
+                return False
             if oa_grading_pending(s):  # only oa_regrade moves it on, once the runner graded every task
                 logger.warning("post-session: OA %s still waits for the code runner; no report written", sid)
-                return
+                return False
             # once per session: a re-evaluate or another scorecard keeps the earlier check (late parts go through
             # finalize_part), and a check that is running now is not started a second time
             checking = server_proctor_enabled(s)
@@ -640,7 +665,7 @@ def run_post_session(sid: str, wait_s: float = 0):
             # now, not from the events read before the call
             s = lock_session(db, sid)
             if s is None:
-                return
+                return False
             from_v2 = bool(orch.state_of(s).get("report_v2"))
             if from_v2:
                 # the Inspector's report came through the Orchestrator (#17): rebuilt from it (as it is now, under the
@@ -666,15 +691,15 @@ def run_post_session(sid: str, wait_s: float = 0):
         if checking and (superseded or rep is None):  # the later run found the flag set: the check is still this run's
             start_server_proctor(sid)
         if superseded or rep is None:
-            return
+            return False
         events.publish("report_ready", case_id=case_id, session_id=sid)
         if checking:  # a separate job, after the report is out: it never delays it
             start_server_proctor(sid)
         schedule_rollup(case_id)
-        if again:
-            start_post_session(sid)
+        return again
     except Exception:  # noqa: BLE001
         logger.exception("post-session job failed for %s", sid)
+        return False
 
 
 def voice_report_integrity(db, s: PhaseSession) -> bool:
@@ -1514,7 +1539,45 @@ def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) 
 
 
 def start_post_session(sid: str, wait_s: float = 0):
-    threading.Thread(target=run_post_session, args=(sid, wait_s), daemon=True).start()
+    with _JOBS_LOCK:
+        _PS_ACTIVE.add(sid)  # before the thread runs: a sweep meanwhile does not start a second one
+    try:
+        threading.Thread(target=run_post_session, args=(sid, wait_s), daemon=True).start()
+    except BaseException:
+        with _JOBS_LOCK:
+            _PS_ACTIVE.discard(sid)
+        raise
+
+
+def restart_stuck_post_sessions() -> int:
+    """Start again the post-session job of every phase left `evaluating` for POST_SESSION_STUCK_S after its end with no
+    job running here (the backend restarted while it ran). Not a voice phase (the Orchestrator grades it) nor an OA still
+    waiting for the code runner (oa_regrade starts its job). Returns how many were started."""
+    from . import orchestrator as orch
+    cutoff = now() - timedelta(seconds=POST_SESSION_STUCK_S)
+    ids = []
+    with db_session() as db:  # a plain read: run_post_session locks the rows itself
+        for s in db.scalars(select(PhaseSession).where(PhaseSession.status == "evaluating")):
+            if orch.is_voice(s) or oa_grading_pending(s):
+                continue
+            if s.ended_at is None:  # every path to `evaluating` sets it: never guess how old this one is
+                logger.warning("post-session: session %s is evaluating with no end time; not resumed", s.id)
+            elif aware(s.ended_at) < cutoff:
+                ids.append(s.id)
+    n = 0
+    for sid in ids:
+        with _JOBS_LOCK:  # checked and marked at once: never a second job beside one a normal start marked
+            if sid in _PS_ACTIVE:
+                continue
+            _PS_ACTIVE.add(sid)
+        try:  # one failing start never stops the others or the rest of the sweep
+            start_post_session(sid)
+            n += 1
+        except Exception:  # noqa: BLE001
+            with _JOBS_LOCK:
+                _PS_ACTIVE.discard(sid)
+            logger.exception("post-session: resume failed for session %s", sid)
+    return n
 
 
 def risk_summary(db, s: PhaseSession) -> tuple[str | None, int]:
@@ -1550,9 +1613,32 @@ ROLLUP_TRIES = 3
 
 
 def run_rollup(case_id: str):
-    """Write the case's roll-up. Two runs can overlap (an HR review schedules one, the risk job that follows it another):
-    the input is read again at the write, and a run made from an older input does it again (ROLLUP_TRIES in all), so
-    the slower LLM call of an older run never overwrites a newer roll-up (#33)."""
+    """Write the case's roll-up. One job per case at a time (_ROLLUP_ACTIVE): a roll-up asked while it runs (an HR
+    review, then the risk job that follows it) makes it pass once more, after the write of this pass, so a newer input
+    is never missed. Marked while it runs, so the sweeper (restart_pending_rollups) never starts it a second time."""
+    with _JOBS_LOCK:
+        _ROLLUP_ACTIVE.add(case_id)
+    again, passes = True, 0
+    while again:
+        ok = False
+        try:
+            if passes:  # shown (and, after a restart, resumed) as pending until this pass writes
+                with db_session() as db:
+                    db.get(Case, case_id).rollup_status = "pending"
+            passes += 1
+            _rollup_pass(case_id)
+            ok = True
+        finally:
+            with _JOBS_LOCK:
+                again = ok and case_id in _ROLLUP_AGAIN
+                _ROLLUP_AGAIN.discard(case_id)
+                if not again:
+                    _ROLLUP_ACTIVE.discard(case_id)
+
+
+def _rollup_pass(case_id: str):
+    """One roll-up write. The input is read again at the write, and a pass made from an older input does it again
+    (ROLLUP_TRIES in all), so the slower LLM call of an older input never overwrites a newer roll-up (#33)."""
     try:
         with db_session() as db:
             c = db.get(Case, case_id)
@@ -1579,13 +1665,43 @@ def run_rollup(case_id: str):
             db.get(Case, case_id).rollup_status = "failed"
 
 
-def schedule_rollup(case_id: str):
+def schedule_rollup(case_id: str) -> bool:
+    """Mark the case's roll-up pending and start its job; while its job runs, that job passes once more instead (never
+    two at once, never a request lost). → False when no phase is graded or skipped yet (nothing to roll up)."""
     with db_session() as db:
         c = db.get(Case, case_id)
         if not any(s.status in ("done", "skipped") for s in c.sessions):
-            return
+            return False
         c.rollup_status = "pending"
-    threading.Thread(target=run_rollup, args=(case_id,), daemon=True).start()
+    with _JOBS_LOCK:  # the job's last check of _ROLLUP_AGAIN is under this lock too: it sees this request or has ended
+        if case_id in _ROLLUP_ACTIVE:
+            _ROLLUP_AGAIN.add(case_id)
+            return True
+        _ROLLUP_ACTIVE.add(case_id)  # before the thread runs: a sweep meanwhile does not start a second one
+    try:
+        threading.Thread(target=run_rollup, args=(case_id,), daemon=True).start()
+    except BaseException:
+        with _JOBS_LOCK:
+            _ROLLUP_ACTIVE.discard(case_id)
+        raise
+    return True
+
+
+def restart_pending_rollups() -> int:
+    """Start again the roll-up of every case still `pending` with no job running here (the backend restarted while it
+    ran). Returns how many were started."""
+    with db_session() as db:  # a plain read: the job takes no row lock
+        ids = list(db.scalars(select(Case.id).where(Case.rollup_status == "pending")))
+    n = 0
+    for cid in ids:
+        with _JOBS_LOCK:
+            if cid in _ROLLUP_ACTIVE:
+                continue
+        try:  # one failing start never stops the others or the rest of the sweep
+            n += bool(schedule_rollup(cid))  # a job started between the check and here only gets one more pass
+        except Exception:  # noqa: BLE001
+            logger.exception("roll-up: resume failed for case %s", cid)
+    return n
 
 
 # ─── recordings ──────────────────────────────────────────────────────────────
@@ -1659,7 +1775,9 @@ def sweep_once():
                                                                     RecordingPart.last_chunk_at < idle))]
     for rid in stale:
         finalize_part(rid)
-    regrade_incomplete_oas()
+    regrade_incomplete_oas()  # before the resume: an OA it completes is marked running by its start
+    restart_stuck_post_sessions()
+    restart_pending_rollups()
     restart_stuck_server_proctors()
     retention()
 
