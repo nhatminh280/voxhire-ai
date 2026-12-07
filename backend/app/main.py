@@ -28,6 +28,8 @@ def ensure_hr():
 
 @asynccontextmanager
 async def lifespan(_app):
+    if unsafe := config.unsafe_public_defaults():
+        raise RuntimeError("refusing to start: default " + ", ".join(unsafe) + " on a public URL")
     Base.metadata.create_all(engine)
     ensure_hr()
     if config.BANK_SYNC_ON_STARTUP:

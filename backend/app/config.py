@@ -81,6 +81,15 @@ def voice_screening() -> bool:
                               "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
 
 
+def unsafe_public_defaults() -> list[str]:
+    """Names of the secrets still at a shipped default while PUBLIC_URL is https (a real deploy)."""
+    g = globals()  # module-level aliases, so tests can monkeypatch them
+    if not g["PUBLIC_URL"].startswith("https://"):
+        return []
+    defaults = {"JWT_SECRET": ("dev-secret-change-me", "change-me"), "HR_PASSWORD": ("voxhire123", "change-me")}
+    return [name for name, bad in defaults.items() if g[name] in bad]
+
+
 def public() -> dict:
     """Runtime values the browser may know (served by GET /api/config)."""
     return {"company": settings.COMPANY_NAME, "max_interviewers": settings.MAX_INTERVIEWERS,
