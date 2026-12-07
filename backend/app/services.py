@@ -505,6 +505,11 @@ def oa_submit(db, s: PhaseSession, auto: bool, if_overdue: bool = False):
         start_post_session(s.id)
 
 
+def oa_grading_pending(s: PhaseSession) -> bool:
+    """An OA submitted with a coding task the code runner has not graded yet (its result is provisional)."""
+    return s.type == "oa" and bool(((s.oa_state or {}).get("result") or {}).get("incomplete"))
+
+
 def _with_runs(result: dict, st: dict | None) -> dict:
     """The result counting each task's Runs as read under the lock (a Run counted while it graded too)."""
     runs = (st or {}).get("runs") or {}
@@ -530,6 +535,7 @@ def oa_regrade(sid: str) -> bool:
             return False
         s.oa_state = {**fresh, "result": _with_runs(result, fresh)}
         touch(s.case)
+        log(db, "oa_regraded", s.case_id, s.id, actor="system", score=result["score"])
         db.commit()
     start_post_session(sid)
     return True
@@ -601,6 +607,9 @@ def run_post_session(sid: str, wait_s: float = 0):
         with db_session() as db:
             s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK); held for a few ms
             if s is None:
+                return
+            if oa_grading_pending(s):  # only oa_regrade moves it on, once the runner graded every task
+                logger.warning("post-session: OA %s still waits for the code runner; no report written", sid)
                 return
             # once per session: a re-evaluate or another scorecard keeps the earlier check (late parts go through
             # finalize_part), and a check that is running now is not started a second time

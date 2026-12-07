@@ -560,6 +560,8 @@ def reevaluate(sid: str, a: Actor = Depends(require_hr), db=Depends(get_db)):
     s = get_session(db, sid)
     if s.status not in ("done", "evaluating"):
         raise HTTPException(409, "not_finished")
+    if sv.oa_grading_pending(s):  # the sweeper grades the pending coding tasks first, then writes the report
+        raise HTTPException(409, "oa_grading_pending")
     if orch.state_of(s).get("sid"):
         # the Inspector grades it again on the Orchestrator; the new report comes back as report.updated
         if orch.state_of(s).get("state") not in ("completed", "failed"):
