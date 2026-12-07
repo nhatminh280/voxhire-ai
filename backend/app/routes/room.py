@@ -276,7 +276,10 @@ def hr_question(sid: str, body: HrQuestionIn, a: Actor = Depends(actor), db=Depe
 
 @router.post("/{sid}/end")
 def end_call(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = load(sid, a, db, ("hr", "interviewer"))
+    load(sid, a, db, ("hr", "interviewer"))
+    s = sv.lock_session(db, sid)  # a concurrent end is seen below, and only one of two ends starts the post-session job
+    if s.mode != "human_led":  # an OA or an AI screening is ended by its own flow, not by an HR click
+        raise HTTPException(409, "wrong_phase_type")
     if s.status != "in_progress":
         raise HTTPException(409, "not_running")
     open_seg = db.scalars(select(Segment).where(Segment.session_id == sid, Segment.ended_at.is_(None))).first()
