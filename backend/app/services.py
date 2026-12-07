@@ -565,6 +565,11 @@ _PS_ACTIVE: set[str] = set()      # sessions whose post-session job is running (
 _ROLLUP_ACTIVE: set[str] = set()  # cases whose roll-up job is running (or about to)
 _ROLLUP_AGAIN: set[str] = set()   # a roll-up was asked while it ran: its job makes one more pass
 POST_SESSION_STUCK_S = 600        # an `evaluating` phase ended longer ago than this, with no job here, lost its job
+# after this many failed runs of a session's job the sweeper stops resuming it (each run is a paid LLM call); a start
+# from a route (HR's re-evaluate) still runs it, and a written report clears the count
+POST_SESSION_MAX_RESUMES = 3
+_PS_FAILS: dict[str, int] = {}    # failed runs per session since its last written report
+_PS_LOGGED: set[tuple[str, str]] = set()  # (session, reason) already logged as not resumed: once, not every sweep
 
 
 def _segments(db, sid: str) -> list[Segment]:
@@ -688,6 +693,10 @@ def _post_session(sid: str, wait_s: float) -> bool:
                     s.status = "done"
                 touch(s.case)
             case_id = s.case_id
+        if not (superseded or rep is None):  # the report is written: the failures before it no longer count
+            with _JOBS_LOCK:
+                _PS_FAILS.pop(sid, None)
+                _PS_LOGGED.discard((sid, "gave_up"))
         if checking and (superseded or rep is None):  # the later run found the flag set: the check is still this run's
             start_server_proctor(sid)
         if superseded or rep is None:
@@ -699,6 +708,8 @@ def _post_session(sid: str, wait_s: float) -> bool:
         return again
     except Exception:  # noqa: BLE001
         logger.exception("post-session job failed for %s", sid)
+        with _JOBS_LOCK:  # counted for the sweeper's resume only: a start from a route always runs
+            _PS_FAILS[sid] = _PS_FAILS.get(sid, 0) + 1
         return False
 
 
@@ -1549,27 +1560,49 @@ def start_post_session(sid: str, wait_s: float = 0):
         raise
 
 
+def _first_note(sid: str, reason: str) -> bool:
+    """True the first time a session is not resumed for this reason (it is logged then, not at every sweep)."""
+    with _JOBS_LOCK:
+        if (sid, reason) in _PS_LOGGED:
+            return False
+        _PS_LOGGED.add((sid, reason))
+        return True
+
+
 def restart_stuck_post_sessions() -> int:
     """Start again the post-session job of every phase left `evaluating` for POST_SESSION_STUCK_S after its end with no
-    job running here (the backend restarted while it ran). Not a voice phase (the Orchestrator grades it) nor an OA still
-    waiting for the code runner (oa_regrade starts its job). Returns how many were started."""
+    job running here (the backend restarted while it ran). Not a voice phase (the Orchestrator grades it), an OA still
+    waiting for the code runner (oa_regrade starts its job), nor one whose job failed POST_SESSION_MAX_RESUMES times.
+    Returns how many were started."""
     from . import orchestrator as orch
     cutoff = now() - timedelta(seconds=POST_SESSION_STUCK_S)
     ids = []
     with db_session() as db:  # a plain read: run_post_session locks the rows itself
         for s in db.scalars(select(PhaseSession).where(PhaseSession.status == "evaluating")):
-            if orch.is_voice(s) or oa_grading_pending(s):
-                continue
-            if s.ended_at is None:  # every path to `evaluating` sets it: never guess how old this one is
-                logger.warning("post-session: session %s is evaluating with no end time; not resumed", s.id)
-            elif aware(s.ended_at) < cutoff:
-                ids.append(s.id)
+            try:  # one odd row (unexpected JSON) never stops the others or the rest of the sweep
+                if orch.is_voice(s) or oa_grading_pending(s):
+                    continue
+                if s.ended_at is None:  # every path to `evaluating` sets it: never guess how old this one is
+                    if _first_note(s.id, "no_end"):
+                        logger.warning("post-session: session %s is evaluating with no end time; not resumed", s.id)
+                elif aware(s.ended_at) < cutoff:
+                    ids.append(s.id)
+            except Exception:  # noqa: BLE001
+                if _first_note(s.id, "check_failed"):
+                    logger.exception("post-session: resume check failed for session %s", s.id)
     n = 0
     for sid in ids:
         with _JOBS_LOCK:  # checked and marked at once: never a second job beside one a normal start marked
             if sid in _PS_ACTIVE:
                 continue
-            _PS_ACTIVE.add(sid)
+            fails = _PS_FAILS.get(sid, 0)
+            if fails < POST_SESSION_MAX_RESUMES:
+                _PS_ACTIVE.add(sid)
+        if fails >= POST_SESSION_MAX_RESUMES:
+            if _first_note(sid, "gave_up"):
+                logger.error("post-session: session %s failed %d times; not resumed again (HR can re-evaluate it)",
+                             sid, fails)
+            continue
         try:  # one failing start never stops the others or the rest of the sweep
             start_post_session(sid)
             n += 1
@@ -1776,8 +1809,14 @@ def sweep_once():
     for rid in stale:
         finalize_part(rid)
     regrade_incomplete_oas()  # before the resume: an OA it completes is marked running by its start
-    restart_stuck_post_sessions()
-    restart_pending_rollups()
+    try:  # each resume step on its own: a failure in one never skips the steps after it
+        restart_stuck_post_sessions()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: post-session resume failed")
+    try:
+        restart_pending_rollups()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: roll-up resume failed")
     restart_stuck_server_proctors()
     retention()
 
