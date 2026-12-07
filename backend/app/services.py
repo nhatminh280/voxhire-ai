@@ -1384,6 +1384,26 @@ def lock_session(db, sid: str, case: bool = True) -> PhaseSession | None:
     return s
 
 
+def lock_case(db, cid: str) -> Case | None:
+    """The case row, re-read and locked until the commit: one completion (or other case-level write) at a time, each
+    seeing what the one before it committed. Same protocol as lock_session (see SESSION_LOCK): call it as the
+    transaction's first locking statement, before any change; a case-only caller takes no session row, so the order
+    case -> session holds. Raises on a pending or already flushed change with config.STRICT_LOCKS, else only logs."""
+    pending = len(db.new) + len(db.dirty) + len(db.deleted)
+    if pending:
+        logger.warning("lock_case with %d pending change(s) for case %s", pending, cid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_case called with pending changes (see SESSION_LOCK)")
+    if db.info.get("flushed_unlocked"):
+        logger.warning("lock_case after a write flushed in its transaction for case %s", cid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_case called after a write was flushed (see SESSION_LOCK)")
+    c = db.scalars(select(Case).where(Case.id == cid).with_for_update(**SESSION_LOCK)
+                   .execution_options(populate_existing=True)).first()
+    db.info["locked"] = True  # a flush from now on follows the order
+    return c
+
+
 def _refresh_from_live(db, s: PhaseSession) -> bool:
     """`_refresh_report_integrity` with the server check's own flag and not_checked list from the stored `live`."""
     live = s.live or {}

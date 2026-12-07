@@ -162,7 +162,9 @@ class CompleteIn(BaseModel):
 
 @router.post("/cases/{cid}/complete")
 def complete(cid: str, body: CompleteIn, db=Depends(get_db)):
-    c = get_case(db, cid)
+    c = sv.lock_case(db, cid)  # first: a double click / second tab waits here and sees completed_at, so one mail only
+    if not c:
+        raise HTTPException(404, "case_not_found")
     if c.completed_at:
         raise HTTPException(409, "already_completed")
     if body.decision not in ("hire", "reject"):
