@@ -409,7 +409,27 @@ def oa_minutes(s: PhaseSession) -> int:
     return int(oa.get("quiz_minutes", 15) or 0) + int(oa.get("coding_minutes", 45) or 0) if (oa.get("quiz") or oa.get("coding")) else s.duration_min
 
 
-def oa_grade(db, s: PhaseSession) -> dict:
+RUNNER_RETRY_DELAYS = (1, 2, 4, 8)  # seconds between tries while the code runner is busy (429) or unreachable (503)
+
+
+def _runner_grade(t: dict, lang: str, code: str, delays: tuple = RUNNER_RETRY_DELAYS) -> dict | None:
+    """runner.grade, tried again after each delay while the runner is busy or unreachable; None when it still is after
+    the last one. Any other runner error (422 language_unavailable...) raises at once."""
+    for delay in (*delays, None):
+        try:
+            return runner.grade(t, lang, code)
+        except HTTPException as e:
+            if e.status_code not in (429, 503):
+                raise
+        if delay is not None:
+            _sleep(delay)
+    return None
+
+
+def oa_grade(db, s: PhaseSession, delays: tuple = RUNNER_RETRY_DELAYS) -> dict:
+    """The OA result. A coding task the runner could not take (still busy after the retries) is `pending`, not scored 0:
+    the result is then `incomplete` (its score is over what was graded, provisional) and the sweeper grades it again
+    (oa_regrade) before the post-session job runs."""
     st = s.oa_state
     snap = st["snapshot"]
     quiz = []
@@ -425,19 +445,24 @@ def oa_grade(db, s: PhaseSession) -> dict:
                 "code": code, "passed": 0, "total": len(t["tests"]), "ratio": 0.0, "compiled": True}
         if code.strip() and code != (t.get("starter_code") or {}).get(lang):
             try:
-                g = runner.grade(t, lang, code)
-                item.update(passed=g["passed"], total=g["total"], ratio=g["ratio"], compiled=g["compile"]["ok"],
-                            compile_error=None if g["compile"]["ok"] else g["compile"]["stderr"][:2000])
+                g = _runner_grade(t, lang, code, delays)
+                if g is None:
+                    item["pending"] = True
+                else:
+                    item.update(passed=g["passed"], total=g["total"], ratio=g["ratio"], compiled=g["compile"]["ok"],
+                                compile_error=None if g["compile"]["ok"] else g["compile"]["stderr"][:2000])
             except HTTPException as e:
                 item["error"] = str(e.detail)
         coding.append(item)
     quiz_pct = round(100 * sum(q["correct"] for q in quiz) / len(quiz)) if quiz else None
-    coding_pct = round(100 * sum(c["ratio"] for c in coding) / len(coding)) if coding else None
+    graded = [c for c in coding if not c.get("pending")]
+    coding_pct = round(100 * sum(c["ratio"] for c in graded) / len(graded)) if graded else None
     w = snap["weights"]
     parts = [(w.get("quiz", 40), quiz_pct), (w.get("coding", 60), coding_pct)]
     parts = [(wt, v) for wt, v in parts if v is not None]
     score = round(sum(wt * v for wt, v in parts) / sum(wt for wt, _ in parts)) if parts and sum(wt for wt, _ in parts) else 0
-    return {"score": score, "quiz_pct": quiz_pct, "coding_pct": coding_pct, "quiz": quiz, "coding": coding}
+    return {"score": score, "quiz_pct": quiz_pct, "coding_pct": coding_pct, "quiz": quiz, "coding": coding,
+            "incomplete": len(graded) < len(coding)}
 
 
 OA_GRACE = timedelta(seconds=30)  # the sweeper submits this long after the deadline (a late save is still accepted)
@@ -463,8 +488,7 @@ def oa_submit(db, s: PhaseSession, auto: bool, if_overdue: bool = False):
         return
     graded = {k: st[k] for k in ("answers", "drafts", "language") if k in st}  # the answers that were graded
     # merged into oa_state as it is under the lock: a Run counted or an extend committed meanwhile is kept
-    runs = (s.oa_state or {}).get("runs") or {}  # and the result counts that Run too (the count read under the lock)
-    result = {**result, "coding": [{**c, "runs": runs.get(c["task_id"], c["runs"])} for c in result["coding"]]}
+    result = _with_runs(result, s.oa_state)
     st = {**(s.oa_state or {}), **graded, "submitted_at": now().isoformat(), "auto": auto, "result": result}
     s.oa_state = st
     s.status, s.ended_at = "evaluating", now()
@@ -472,7 +496,53 @@ def oa_submit(db, s: PhaseSession, auto: bool, if_overdue: bool = False):
     log(db, "oa_submitted", s.case_id, s.id, actor="system" if auto else "candidate", auto=auto, score=st["result"]["score"])
     db.commit()
     events.publish("oa_submitted", case_id=s.case_id, session_id=s.id)
-    start_post_session(s.id)
+    if not result["incomplete"]:  # else the sweeper grades the pending tasks again first (oa_regrade)
+        start_post_session(s.id)
+
+
+def _with_runs(result: dict, st: dict | None) -> dict:
+    """The result counting each task's Runs as read under the lock (a Run counted while it graded too)."""
+    runs = (st or {}).get("runs") or {}
+    return {**result, "coding": [{**c, "runs": runs.get(c["task_id"], c["runs"])} for c in result["coding"]]}
+
+
+def oa_regrade(sid: str) -> bool:
+    """Grade again a submitted OA whose result is incomplete (the code runner was busy), from the stored answers, drafts
+    and languages; the sweeper's single try per pass is the retry. Same protocol as oa_submit: the runner before any
+    row lock, then the result written only while the stored one is still incomplete (another regrade or an HR action
+    may have won meanwhile). Starts the post-session job and returns True when it wrote a complete result."""
+    with db_session() as db:
+        s = db.get(PhaseSession, sid)
+        if s is None or not ((s.oa_state or {}).get("result") or {}).get("incomplete"):
+            return False
+        result = oa_grade(db, s, delays=())  # the code runner, before any row lock
+        if result["incomplete"]:
+            return False  # still busy: the next sweep tries again
+        s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK)
+        fresh = (s.oa_state or {}) if s else {}
+        if not (fresh.get("result") or {}).get("incomplete"):
+            db.commit()  # nothing to write: let the locks go
+            return False
+        s.oa_state = {**fresh, "result": _with_runs(result, fresh)}
+        touch(s.case)
+        db.commit()
+    start_post_session(sid)
+    return True
+
+
+def regrade_incomplete_oas() -> int:
+    """oa_regrade for every submitted OA still waiting for a busy code runner. Returns how many were completed."""
+    with db_session() as db:
+        ids = [s.id for s in db.scalars(select(PhaseSession).where(PhaseSession.type == "oa",
+                                                                  PhaseSession.status == "evaluating"))
+               if ((s.oa_state or {}).get("result") or {}).get("incomplete")]
+    n = 0
+    for sid in ids:
+        try:  # one failing grade (a runner 500) never stops the others or the rest of the sweep
+            n += oa_regrade(sid)
+        except Exception:  # noqa: BLE001
+            logger.exception("OA regrade failed for session %s", sid)
+    return n
 
 
 # ─── post-session + roll-up jobs (threads; POC stand-in for a queue) ─────────
@@ -1575,6 +1645,7 @@ def sweep_once():
                                                                     RecordingPart.last_chunk_at < idle))]
     for rid in stale:
         finalize_part(rid)
+    regrade_incomplete_oas()
     restart_stuck_server_proctors()
     retention()
 
