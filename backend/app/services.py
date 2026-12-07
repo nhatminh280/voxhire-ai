@@ -412,14 +412,19 @@ def oa_minutes(s: PhaseSession) -> int:
 RUNNER_RETRY_DELAYS = (1, 2, 4, 8)  # seconds between tries while the code runner is busy (429) or unreachable (503)
 
 
+def _runner_busy(e: HTTPException) -> bool:
+    """A runner error that passes (busy, or unreachable for now); not a setup one such as code_runner_not_configured."""
+    return e.status_code == 429 or (e.status_code == 503 and str(e.detail).startswith("code_runner_unreachable"))
+
+
 def _runner_grade(t: dict, lang: str, code: str, delays: tuple = RUNNER_RETRY_DELAYS) -> dict | None:
     """runner.grade, tried again after each delay while the runner is busy or unreachable; None when it still is after
-    the last one. Any other runner error (422 language_unavailable...) raises at once."""
+    the last one. Any other runner error (422 language_unavailable, 503 code_runner_not_configured...) raises at once."""
     for delay in (*delays, None):
         try:
             return runner.grade(t, lang, code)
         except HTTPException as e:
-            if e.status_code not in (429, 503):
+            if not _runner_busy(e):
                 raise
         if delay is not None:
             _sleep(delay)
