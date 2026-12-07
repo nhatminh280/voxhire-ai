@@ -128,10 +128,7 @@ def test_shipped_interview_has_reasoning_off():
     a = load_settings(REPO_ROOT / "configs" / "llm.toml").for_agent(
         "interview"
     )
-    assert a.extra_body == {
-        "reasoning": {"enabled": False},
-        "provider": {"order": ["friendli", "coreweave"], "allow_fallbacks": True},
-    }
+    assert a.extra_body == {"reasoning": {"enabled": False}}
     assert a.max_tokens == 512
 
 
@@ -147,10 +144,7 @@ def test_shipped_config_has_fallback_and_guard():
     assert g.model == "google/gemma-4-31b-it"
     assert (g.temperature, g.max_tokens) == (0, 200)
     assert (g.timeout_s, g.first_token_timeout_s) == (6, 3)
-    assert g.extra_body == {
-        "reasoning": {"enabled": False},
-        "provider": {"order": ["friendli", "coreweave"], "allow_fallbacks": True},
-    }
+    assert g.extra_body == {"reasoning": {"enabled": False}}
     assert s.prices["minimax/minimax-m3"].input_per_m == 0.30
     assert s.prices["minimax/minimax-m3"].output_per_m == 1.20
     assert s.prices["google/gemini-3.1-flash-lite"].input_per_m == 0.25
