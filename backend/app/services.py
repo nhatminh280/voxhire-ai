@@ -1486,8 +1486,25 @@ def schedule_rollup(case_id: str):
 
 # ─── recordings ──────────────────────────────────────────────────────────────
 
+MAX_PARTS_PER_SESSION = 50  # a candidate token lives 45 days: bound what one link can write to disk
+MAX_CHUNKS_PER_PART = 5000
+MAX_SESSION_MEDIA_BYTES = 3_000_000_000
+
+
 def part_dir(sid: str) -> str:
     return os.path.join(config.MEDIA_DIR, sid, "rec")
+
+
+def session_media_bytes(sid: str) -> int:
+    """Bytes of every file stored for a session (recordings, frames, thumbnails); 0 when nothing was written yet."""
+    total = 0
+    for root, _dirs, files in os.walk(os.path.join(config.MEDIA_DIR, sid)):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:  # removed while walking
+                pass
+    return total
 
 
 def finalize_part(rid: str):
