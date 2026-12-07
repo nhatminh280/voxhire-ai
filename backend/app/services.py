@@ -839,7 +839,7 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
             with db_session() as db:
                 parts = [p for p in db.scalars(select(RecordingPart).where(RecordingPart.session_id == sid)
                                                .order_by(RecordingPart.started_at)) if p.status != "deleted"]
-                busy = any(p.status != "ready" for p in parts)
+                busy = any(p.status in ("recording", "processing") for p in parts)  # `failed` is final
             if not busy or waited >= wait_s:
                 break
             _sleep(poll_s)
@@ -1742,6 +1742,10 @@ def restart_pending_rollups() -> int:
 MAX_PARTS_PER_SESSION = 50  # a candidate token lives 45 days: bound what one link can write to disk
 MAX_CHUNKS_PER_PART = 5000
 MAX_SESSION_MEDIA_BYTES = 3_000_000_000
+FINALIZE_MAX_FAILS = 3      # merges of a part that time out or hit a disk error before it is given up (`failed`)
+PROCESSING_STUCK_S = 900    # a part `processing` this long after its last chunk, with no merge here, lost its merge
+_FIN_ACTIVE: set[str] = set()   # parts being merged in this process (guarded by _JOBS_LOCK)
+_FIN_FAILS: dict[str, int] = {}  # failed merges per part since its last success
 
 
 def part_dir(sid: str) -> str:
@@ -1761,8 +1765,22 @@ def session_media_bytes(sid: str) -> int:
 
 
 def finalize_part(rid: str):
-    """Concatenate the chunks and remux with ffmpeg so the video can seek (SOW-04 §7)."""
-    with db_session() as db:
+    """Concatenate the chunks and remux with ffmpeg so the video can seek (SOW-04 §7). A timeout or a disk error sends
+    the part back to `recording` (the idle sweep merges it again) until FINALIZE_MAX_FAILS, then `failed`; a merged part
+    drops its raw chunks. Marked in _FIN_ACTIVE while it runs: one merge of a part at a time in this process."""
+    with _JOBS_LOCK:
+        if rid in _FIN_ACTIVE:  # the finish route and a sweep can both start it
+            return
+        _FIN_ACTIVE.add(rid)
+    try:
+        _finalize_part(rid)
+    finally:
+        with _JOBS_LOCK:
+            _FIN_ACTIVE.discard(rid)
+
+
+def _finalize_part(rid: str):
+    with db_session() as db:  # committed before the merge: no lock is held across ffmpeg
         p = db.get(RecordingPart, rid)
         if p is None or p.status not in ("recording", "processing"):
             return
@@ -1771,26 +1789,77 @@ def finalize_part(rid: str):
     d = part_dir(sid)
     raw = os.path.join(d, f"{rid}.raw.webm")
     out = os.path.join(d, f"{rid}.webm")
-    with open(raw, "wb") as f:
-        for i in range(n):
-            cp = os.path.join(d, rid, f"{i:05d}.bin")
-            if os.path.exists(cp):
-                with open(cp, "rb") as c:
-                    shutil.copyfileobj(c, f)
-    ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-c", "copy", out],
-                        capture_output=True, timeout=600).returncode == 0
-    if not ok:
-        shutil.copy(raw, out)  # still plays from the start
-    os.remove(raw)
+    try:
+        with open(raw, "wb") as f:
+            for i in range(n):
+                cp = os.path.join(d, rid, f"{i:05d}.bin")
+                if os.path.exists(cp):
+                    with open(cp, "rb") as c:
+                        shutil.copyfileobj(c, f)
+        ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-c", "copy", out],
+                            capture_output=True, timeout=600).returncode == 0
+        if not ok:
+            shutil.copy(raw, out)  # still plays from the start
+    except (subprocess.TimeoutExpired, OSError):
+        _remove_quietly(raw, out)  # half-written: a retry writes both again from the chunks, which are kept
+        with _JOBS_LOCK:
+            fails = _FIN_FAILS.get(rid, 0) + 1
+            gave_up = fails >= FINALIZE_MAX_FAILS
+            if gave_up:
+                _FIN_FAILS.pop(rid, None)
+            else:
+                _FIN_FAILS[rid] = fails
+        with db_session() as db:
+            p = db.get(RecordingPart, rid)
+            if p is not None and p.status == "processing":
+                p.status = "failed" if gave_up else "recording"
+        if gave_up:  # `failed` is never merged again: logged once
+            logger.exception("recordings: merge of part %s failed %d times; given up", rid, fails)
+        else:
+            logger.warning("recordings: merge of part %s failed (%d); retried by the sweep", rid, fails, exc_info=True)
+        return
+    _remove_quietly(raw)
+    with _JOBS_LOCK:
+        _FIN_FAILS.pop(rid, None)
     with db_session() as db:
         db.get(RecordingPart, rid).status = "ready"
         s = db.get(PhaseSession, sid)
         analysed = s is not None and "server_proctor" in (s.live or {})
         risk = s is not None and s.report is not None and risk_enabled(s)
+    # only once `ready` is committed: a part left `processing` is merged again from these chunks
+    shutil.rmtree(os.path.join(d, rid), ignore_errors=True)
     if analysed or _server_proctor_running(sid):  # a part that came late: the server check runs again
         start_server_proctor(sid)
     elif risk:  # no check to refresh the report: the brain reads the part's final end itself
         start_risk(sid)
+
+
+def _remove_quietly(*paths: str):
+    for path in paths:
+        try:
+            os.remove(path)
+        except OSError:  # never written, or already gone
+            pass
+
+
+def restart_stuck_parts() -> int:
+    """Merge again every part left `processing` PROCESSING_STUCK_S after its last chunk with no merge running here (the
+    backend restarted while it merged). Returns how many merges it started."""
+    cutoff = now() - timedelta(seconds=PROCESSING_STUCK_S)
+    with db_session() as db:
+        ids = list(db.scalars(select(RecordingPart.id).where(RecordingPart.status == "processing",
+                                                             RecordingPart.last_chunk_at < cutoff)))
+    n = 0
+    for rid in ids:
+        try:  # one failing part never stops the others or the rest of the sweep
+            with _JOBS_LOCK:
+                if rid in _FIN_ACTIVE:
+                    continue
+            finalize_part(rid)
+            n += 1
+        except Exception:  # noqa: BLE001
+            logger.exception("recordings: merge resume failed for part %s", rid)
+    return n
 
 
 # ─── background loop: OA sweeper, idle recordings, retention ─────────────────
@@ -1807,7 +1876,14 @@ def sweep_once():
         stale = [p.id for p in db.scalars(select(RecordingPart).where(RecordingPart.status == "recording",
                                                                     RecordingPart.last_chunk_at < idle))]
     for rid in stale:
-        finalize_part(rid)
+        try:  # one failing part never stops the others or the rest of the sweep
+            finalize_part(rid)
+        except Exception:  # noqa: BLE001
+            logger.exception("recordings: merge failed for part %s", rid)
+    try:
+        restart_stuck_parts()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: recording merge resume failed")
     regrade_incomplete_oas()  # before the resume: an OA it completes is marked running by its start
     try:  # each resume step on its own: a failure in one never skips the steps after it
         restart_stuck_post_sessions()
@@ -1824,7 +1900,9 @@ def sweep_once():
 def retention():
     cutoff = now() - timedelta(days=config.RETENTION_DAYS)
     with db_session() as db:
-        old = db.scalars(select(RecordingPart).where(RecordingPart.status == "ready", RecordingPart.started_at < cutoff)).all()
+        # a `failed` part (merge given up) still holds the candidate's chunks: they go at the same age
+        old = db.scalars(select(RecordingPart).where(RecordingPart.status.in_(("ready", "failed")),
+                                                     RecordingPart.started_at < cutoff)).all()
         for p in old:
             s = db.get(PhaseSession, p.session_id)
             if s and s.case.legal_hold:
