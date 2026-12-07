@@ -12,6 +12,7 @@ import logging
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -909,11 +910,25 @@ def activity(cid: str, db=Depends(get_db)):
 sse = APIRouter(prefix="/api", tags=["events"])
 
 
+@sse.post("/events/ticket")
+def events_ticket(a: Actor = Depends(require_hr), db=Depends(get_db)):
+    u = db.get(User, a.sub)
+    return {"ticket": security.events_ticket(u.id, u.password_hash)}
+
+
+def _check_events_ticket(ticket: str) -> None:
+    c = security.decode(ticket)
+    if c.get("scope") != "events":  # an HR login JWT in the URL is refused
+        raise HTTPException(403, "events_ticket_only")
+    with sv.db_session() as d:
+        u = d.get(User, c.get("sub"))
+        if not u or c.get("pwf") != security.pw_fingerprint(u.password_hash):
+            raise HTTPException(401, "token_revoked")
+
+
 @sse.get("/events")
-async def stream(request: Request, token: str):
-    c = security.decode(token)
-    if c.get("scope") != "hr":
-        raise HTTPException(403, "hr_only")
+async def stream(request: Request, ticket: str):
+    await run_in_threadpool(_check_events_ticket, ticket)
     q = events.subscribe()
 
     async def gen():

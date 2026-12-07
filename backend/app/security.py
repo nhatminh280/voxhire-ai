@@ -60,6 +60,11 @@ def hr_token(user_id: str, password_hash: str) -> str:
     return encode({"scope": "hr", "sub": user_id, "pwf": pw_fingerprint(password_hash)}, 60 * 24 * 7)
 
 
+def events_ticket(user_id: str, password_hash: str) -> str:
+    """Opens only the HR live stream; goes in a URL (EventSource cannot send headers), so it is not a login."""
+    return encode({"scope": "events", "sub": user_id, "pwf": pw_fingerprint(password_hash)}, 60 * 12)
+
+
 def candidate_token(session_id: str, case_id: str, version: int) -> str:
     return encode({"scope": "candidate", "sub": session_id, "cid": case_id, "v": version}, 60 * 24 * 45)
 
