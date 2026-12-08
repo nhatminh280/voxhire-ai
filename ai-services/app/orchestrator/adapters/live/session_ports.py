@@ -34,7 +34,8 @@ def shared_call_logger() -> CallLogger:
     with _shared_logger_lock:
         if _shared_logger is None:
             settings = load_settings()
-            _shared_logger = CallLogger(settings.log_path, log_content=settings.log_content)
+            _shared_logger = CallLogger(settings.log_path, log_content=settings.log_content,
+                                       max_bytes=settings.log_max_bytes, backups=settings.log_backups)
         return _shared_logger
 
 

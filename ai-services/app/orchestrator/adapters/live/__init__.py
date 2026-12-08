@@ -34,7 +34,8 @@ def live_ports(notifier: NotifierPort | None = None, rules: InterviewRules | Non
     """Mock ports with the real LLM Interview Agent (settings and key from ``configs/llm.toml`` / env)."""
     settings = load_settings()
     client = LlmClient(settings, Budget(settings.budget_usd),
-                       CallLogger(settings.log_path, log_content=settings.log_content))
+                       CallLogger(settings.log_path, log_content=settings.log_content,
+                                  max_bytes=settings.log_max_bytes, backups=settings.log_backups))
     ports = mock_ports(notifier)
     ports.interview = LiveInterview(client, rules)
     return ports

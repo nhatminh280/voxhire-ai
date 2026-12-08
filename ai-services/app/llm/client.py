@@ -126,7 +126,10 @@ class LlmClient:
         self._settings = settings
         self._budget = budget or Budget(settings.budget_usd)
         self._logger = logger or CallLogger(
-            settings.log_path, settings.log_content
+            settings.log_path,
+            settings.log_content,
+            settings.log_max_bytes,
+            settings.log_backups,
         )
         self._http_client = http_client
         if env is None:
