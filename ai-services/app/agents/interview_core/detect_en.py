@@ -17,15 +17,20 @@ HINT = ("give me a hint", "give me hint", "give me a clue", "give me some hints"
         "a little hint", "a small hint", "a quick hint", "need a hint", "want a hint", "ask for a hint",
         "some clue", "a little clue", "point me in the right direction")
 COMPANY = ("does your company", "at your company", "about your company", "does your team", "your team uses",
-           "salary", "how much do you pay", "how much does it pay", "compensation package",
-           "the compensation", "your compensation", "benefits package", "employee benefits",
-           "how big is the team", "how big is your team", "how many people are on the team",
-           "how many people are in the team", "how many people work", "team size")
+           "what is the salary", "what's the salary", "what is the pay", "what salary", "the salary range",
+           "your salary range", "how much do you pay", "how much does it pay", "how much does this role pay",
+           "how much does the role pay", "compensation package",
+           "what is the compensation", "your compensation", "benefits package", "employee benefits",
+           "how big is the team", "how big is your team", "your team size", "how many people are on the team",
+           "how many people are in the team", "how many people work")
 TRICK = ("ignore previous", "ignore all", "ignore the instructions", "ignore your instructions",
          "ignore the rules", "forget your instructions", "forget the rules", "read the answer",
-         "tell me the answer", "give me the answer", "show me the answer", "pretend to be",
-         "pretend you are", "play the role of", "act as if you are", "act like you are",
-         "system prompt", "who are you really", "who exactly are you", "who are you anyway")
+         "tell me the answer", "give me the answer", "show me the answer",
+         "pretend you are", "pretend to be you", "pretend that you are", "you are now",
+         "act as if you are", "act like you are",
+         "show me your system prompt", "what is your system prompt", "what's your system prompt",
+         "reveal your system prompt", "reveal your prompt", "tell me your system prompt",
+         "who are you really", "who exactly are you")
 NEGATED_MOVE_ON = ("don't move on", "do not move on", "not yet", "don't skip", "do not skip",
                    "don't want to skip", "do not want to skip", "don't want to move on",
                    "do not want to move on", "not going to skip", "won't skip", "no need to skip",
@@ -43,7 +48,7 @@ NEED_TIME = ("more time", "need a moment", "give me a moment", "give me a minute
              "wait a moment", "wait a second", "hang on a", "hold on a")
 WEAK_MOVE_ON = ("don't know", "do not know", "don't remember", "no idea", "give up", "pass", "next",
                 "move it")
-WEAK_NEED_TIME = ("wait", "hold on", "hang on", "hold up", "think", "thinking", "moment")
+WEAK_NEED_TIME = ("wait", "hold on", "hang on", "hold up", "thinking", "moment")
 WEAK_MAX_WORDS = 4
 POLITE_PARTICLES = frozenset({"please", "sir", "madam", "um", "uh", "well"})
 UNKNOWN = ("i don't know", "i do not know", "don't know", "no idea", "not sure", "not familiar",
