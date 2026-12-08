@@ -289,6 +289,6 @@ export default {
     rollupAuto: 'Bản tổng hợp được tạo tự động sau khi mỗi giai đoạn hoàn tất.',
     stripCaps: 'Dải toàn vẹn của hồ sơ', stripTitle: '{n} thời điểm trong các giai đoạn có giám sát',
     recommendations: { strong_hire: 'Rất nên tuyển', hire: 'Nên tuyển', lean_hire: 'Nghiêng về tuyển', no_hire: 'Không nên tuyển', strong_no_hire: 'Chắc chắn không tuyển' },
-    scorecard: { strong_yes: 'Rất đồng ý', yes: 'Đồng ý', no: 'Không đồng ý', strong_no: 'Hoàn toàn không đồng ý' },
+    scorecard: { strong_yes: 'Rất nên tuyển', yes: 'Nên tuyển', no: 'Không nên tuyển', strong_no: 'Chắc chắn không tuyển' },
   },
 }
