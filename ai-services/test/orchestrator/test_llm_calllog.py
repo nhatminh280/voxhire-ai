@@ -56,3 +56,27 @@ def test_content_dropped_by_default_settings():
 
 def test_repo_config_does_not_log_content():
     assert load_settings(REPO / "configs/llm.toml").log_content is False
+
+
+def test_rename_race_does_not_fail_write(tmp_path, monkeypatch):
+    p = tmp_path / "c.jsonl"
+    log = CallLogger(p, log_content=True, max_bytes=100, backups=2)
+    log.write(_entry())
+
+    def boom(self, target):
+        raise FileNotFoundError("another process rotated it")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    log.write(_entry(response_text="after race"))
+    assert "after race" in p.read_text(encoding="utf-8")
+
+
+def test_open_error_does_not_fail_write(tmp_path, monkeypatch):
+    log = CallLogger(tmp_path / "c.jsonl", log_content=True)
+
+    def boom(self, *a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "open", boom)
+    log.write(_entry())
+    log.write(_entry())  # repeated failures stay silent too
