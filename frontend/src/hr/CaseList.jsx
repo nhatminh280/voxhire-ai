@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { errText, hr } from '../lib/api.js'
 import { fmtTime } from '../lib/format.js'
 import { STATE_LABEL, stepClass } from '../lib/phase.js'
 import { useHrEvents } from '../lib/events.js'
-import { Avatar, Button, Empty, Pill, Segmented, useToast } from '../components/ui.jsx'
+import { Avatar, Button, Empty, LoadError, Pill, Segmented, useToast } from '../components/ui.jsx'
 import DeleteDraft from './case/DeleteDraft.jsx'
 
 const NEEDS = {
@@ -19,9 +19,14 @@ export default function CaseList() {
   const nav = useNavigate()
   const toast = useToast()
   const [cases, setCases] = useState(null)
+  const [error, setError] = useState(null)
+  const loaded = useRef(false) // the list is on screen: a failed refresh then only toasts
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
-  const load = () => hr.get(`/cases?q=${encodeURIComponent(q)}`).then(setCases).catch((e) => toast(errText(e), true))
+  const load = () => hr.get(`/cases?q=${encodeURIComponent(q)}`).then((c) => { loaded.current = true; setCases(c); setError(null) }).catch((e) => {
+    if (loaded.current) toast(errText(e), true)
+    else setError(errText(e))
+  })
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t) }, [q]) // eslint-disable-line
   useHrEvents(() => load())
 
@@ -43,7 +48,8 @@ export default function CaseList() {
       <div className="row mb-16">
         <Segmented value={filter} onChange={setFilter} options={[['all', 'All'], ['action', `Needs my action · ${actionCount}`], ['open', 'Open'], ['done', 'Completed']]} />
       </div>
-      {!cases ? <div className="rows">{[1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 68 }} />)}</div>
+      {!cases && error ? <LoadError message={error} onRetry={() => { setError(null); load() }} />
+        : !cases ? <div className="rows">{[1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 68 }} />)}</div>
         : shown.length === 0 ? <Empty>No candidates here yet. <Link to="/interviews/new">Add the first one →</Link></Empty>
           : (
             <div className="rows">

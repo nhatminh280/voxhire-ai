@@ -1,7 +1,6 @@
 export const TZ = 'Asia/Ho_Chi_Minh'
 export const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('en-GB', { timeZone: TZ, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
 export const fmtClock = (iso) => iso ? new Date(iso).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'
-export const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' }) : '—'
 export const mmss = (s) => { s = Math.max(0, Math.floor(s)); const m = Math.floor(s / 60); return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` }
 export const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
 // <input type=datetime-local> value in the display zone (Asia/Ho_Chi_Minh = UTC+7, no DST)

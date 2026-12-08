@@ -10,7 +10,7 @@ import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.j
 import { useHrEvents } from '../lib/events.js'
 import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
 import { notProctored, PHASE_TITLE } from '../lib/phase.js'
-import { Button, Card, Field, Modal, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
+import { Button, Card, Field, Modal, LoadError, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
 import CompleteDialog from './case/CompleteDialog.jsx'
 
 function VideoModal({ jump, title, onClose }) {
@@ -320,7 +320,8 @@ function Decision({ data, reload }) {
       ) : (
         <div className="col gap-8 small">
           <div>Outcome mail: <span className={last?.mail_status === 'sent' ? 'ok-text' : 'warn-text'}>{last?.mail_status || '—'}</span> {last?.mail_sent_at && fmtTime(last.mail_sent_at)}</div>
-          {last?.mail_status?.startsWith('failed') && <Button size="sm" onClick={async () => { const r = await hr.post(`/cases/${c.id}/complete/resend`); toast(`Mail ${r.mail_status}`); reload() }}>Resend</Button>}
+          {/* "sending" that never resolves = the server stopped between committing the row and recording the result */}
+          {(last?.mail_status === 'sending' || last?.mail_status?.startsWith('failed')) && <Button size="sm" onClick={async () => { try { const r = await hr.post(`/cases/${c.id}/complete/resend`); toast(`Mail ${r.mail_status}`); reload() } catch (e) { toast(errText(e), true) } }}>Resend</Button>}
         </div>
       )}
       <details className="mt-16"><summary className="caps" style={{ cursor: 'pointer' }}>History · {data.decisions.length}</summary>
@@ -336,7 +337,10 @@ export default function FinalReport() {
   const toast = useToast()
   const [data, setData] = useState(null)
   const [video, setVideo] = useState(null)
-  const load = useCallback(() => hr.get(`/cases/${id}/report`).then(setData).catch((e) => toast(errText(e), true)), [id]) // eslint-disable-line
+  const [error, setError] = useState(null)
+  const shown = useRef(false) // a report is on screen: a failed refresh then only toasts
+  const load = useCallback(() => hr.get(`/cases/${id}/report`).then((d) => { shown.current = true; setData(d); setError(null) })
+    .catch((e) => { if (shown.current) toast(errText(e), true); else setError(errText(e)) }), [id]) // eslint-disable-line
   useEffect(() => { load() }, [load])
   useHrEvents(() => load(), id) // any live event reloads: report_ready, and integrity_updated after the server video check
   useEffect(() => { // Export PDF: the "For information" groups print open, then go back to how HR left them
@@ -348,8 +352,10 @@ export default function FinalReport() {
     return () => { window.removeEventListener('beforeprint', before); window.removeEventListener('afterprint', after) }
   }, [])
   const review = async (e, status) => { try { await hr.patch(`/sessions/${e.session_id}/integrity/${e.id}`, { review_status: status }); load() } catch (x) { toast(errText(x), true) } }
-  const bulk = async (p, kind) => { const note = prompt(`Dismiss every “${KIND_LABEL[kind]}” in Phase ${p.order}? Note:`); if (note !== null) { await hr.post(`/sessions/${p.id}/integrity/review`, { kind, review_status: 'dismissed', note }); load() } }
-  if (!data) return <div className="page"><div className="skeleton" style={{ height: 300 }} /></div>
+  const bulk = async (p, kind) => { const note = prompt(`Dismiss every “${KIND_LABEL[kind]}” in Phase ${p.order}? Note:`); if (note !== null) { try { await hr.post(`/sessions/${p.id}/integrity/review`, { kind, review_status: 'dismissed', note }); load() } catch (x) { toast(errText(x), true) } } }
+  if (!data) {
+    return <div className="page">{error ? <LoadError message={error} onRetry={() => { setError(null); load() }} /> : <div className="skeleton" style={{ height: 300 }} />}</div>
+  }
   const c = data.case
   const r = data.rollup
   return (
@@ -364,7 +370,7 @@ export default function FinalReport() {
             actions={<div className="row gap-8">
               {data.rollup_status === 'pending' && <Pill tone="ai" dot live>generating</Pill>}
               {data.rollup_stale && <Pill tone="human">out of date</Pill>}
-              <Button size="sm" onClick={async () => { await hr.post(`/cases/${c.id}/rollup`); toast('Refreshing…'); load() }}>⟳ refresh</Button>
+              <Button size="sm" onClick={async () => { try { await hr.post(`/cases/${c.id}/rollup`); toast('Refreshing…'); load() } catch (e) { toast(errText(e), true) } }}>⟳ refresh</Button>
             </div>}>
             {r ? <div className="col gap-8">
               <p>{r.summary}</p>

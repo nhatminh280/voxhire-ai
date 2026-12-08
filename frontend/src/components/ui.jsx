@@ -50,9 +50,13 @@ export const NumberStepper = ({ value, min = 0, max = 99, onChange, disabled }) 
   </span>
 )
 
-export const Bubble = ({ n, state = '' }) => <span className={`bubble ${state}`}>{String(n).padStart(2, '0')}</span>
 export const Avatar = ({ name }) => <span className="avatar">{initials(name)}</span>
 export const Spinner = () => <span className="spinner" />
+
+// A failed page load: the error and a retry, instead of a skeleton that never ends.
+export const LoadError = ({ message, onRetry }) => (
+  <div className="alert danger"><span>{message}</span><Button size="sm" className="right" onClick={onRetry}>Retry</Button></div>
+)
 
 export function CopyPill({ value, label = 'copy' }) {
   const [done, setDone] = useState(false)

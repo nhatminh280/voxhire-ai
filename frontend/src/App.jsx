@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
 import { hrToken } from './lib/api.js'
 import { Logo, Spinner } from './components/ui.jsx'
+import ErrorBoundary from './components/ErrorBoundary.jsx'
 import Login from './hr/Login.jsx'
 
 const CaseList = lazy(() => import('./hr/CaseList.jsx'))
@@ -39,13 +40,14 @@ function HrShell() {
         <NavLink className="btn ghost sm" to="/account">Account</NavLink>
         <button className="btn ghost sm" onClick={() => { hrToken.set(null); nav('/login') }}>Sign out</button>
       </header>
-      <Suspense fallback={<div className="page center"><Spinner /></div>}><Outlet /></Suspense>
+      <ErrorBoundary><Suspense fallback={<div className="page center"><Spinner /></div>}><Outlet /></Suspense></ErrorBoundary>
     </div>
   )
 }
 
 export default function App() {
   return (
+    <ErrorBoundary>
     <Suspense fallback={<div className="full-center"><Spinner /></div>}>
       <Routes>
         <Route path="/login" element={<Login />} />
@@ -63,5 +65,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/interviews" replace />} />
       </Routes>
     </Suspense>
+    </ErrorBoundary>
   )
 }
