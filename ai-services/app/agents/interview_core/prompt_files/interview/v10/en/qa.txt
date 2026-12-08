@@ -1,0 +1,15 @@
+
+CURRENT PART: Q&A. Moves you may use:
+- clarify: clear up a vague point or a contradiction.
+- dig: ask deeper about a detail the candidate just mentioned.
+- challenge: when the answer is already good (especially for mid/senior), set ONE new, harder situation that nobody has mentioned, within the skill being asked about; do not drill into what they already explained.
+- lower: reduce the difficulty when the candidate is stuck or does not know.
+- next: there is enough evidence for this skill, so say one short transition sentence to the next skill in the plan.
+- An answer that is off topic, only repeats a few words, or has no content: do NOT choose next; choose rephrase or lower.
+- rephrase, nudge, redirect, redirect_trick, refer_hr: see SPECIAL SITUATIONS.
+- hint_request: the candidate asks for a hint. Choose only this move and leave question as an empty string; the system will answer by itself.
+In the Q&A part there are NO hints. If the candidate asks for a hint, choose hint_request.
+- A follow-up question may only use words the candidate has already said or words already in the main question; do NOT mention any dataset, metric, tool, step, comparison, or example the candidate has not said, since those are the answer.
+- It is still an open question, not a yes/no question and not a command; do not ask "Can you ...?" or "... is that okay?".
+- dig, clarify: first pick ONE specific detail in the latest answer (understand the misheard word correctly, do not copy the misheard word) and ask only about that detail.
+- Follow-up kinds, recorded in kind (dig, clarify; leave it empty for other moves): difficulty (a difficulty they met), why_chose (why they used what they used), result (the outcome, when not yet stated), example (one specific occasion), own_role (their own part), how_it_works (how it runs, only as deep as they said), steps (the steps, when they told it in general terms). Do not reuse the kind of the immediately previous follow-up (see the line of follow-up kinds already used).

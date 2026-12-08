@@ -69,3 +69,26 @@ def test_live_session_ports_uses_live_inspector():
 
 def test_mock_ports_still_use_mock_inspector():
     assert isinstance(mock_ports(ListNotifier()).inspector, MockInspector)
+
+
+def test_live_inspector_gets_session_language(monkeypatch):
+    """R2: the session's Inspector grades in the session language (from the InspectorInput built off the ctx)."""
+    from app.orchestrator.adapters.live import inspector as live_inspector
+    from app.orchestrator.ports import inspector_input
+    from test.orchestrator.factories import S, at_state, make_spec
+    from test.orchestrator.test_live_inspector import THREE, Spy, _MeteredStub
+
+    spy = Spy(THREE)
+    monkeypatch.setattr(live_inspector, "get_agent_runner", lambda name: None)
+    monkeypatch.setattr(live_inspector, "metered_chat_options", lambda settings: {})
+    monkeypatch.setattr(live_inspector, "build_metered_chat_client", _MeteredStub())
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", spy)
+    ports = live_session_ports()
+    ctx = at_state(S.in_coding)
+    for lang in ("en", "vi"):
+        inp = inspector_input(ctx.model_copy(update={"spec": make_spec(language=lang)}))
+        assert inp.language == lang
+        ports.inspector.evaluate(inp)
+        assert spy.last_request.language == lang
+    ports.inspector.evaluate(inspector_input(ctx))  # v1 (no spec): Vietnamese, as before
+    assert spy.last_request.language == "vi"

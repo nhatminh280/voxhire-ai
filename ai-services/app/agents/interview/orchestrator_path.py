@@ -17,11 +17,12 @@ from typing import Literal
 import httpx
 
 from app.contracts import INTERVIEWER_ID_PATTERN, trim_asr
-from app.orchestrator.actions import END_STATES, FAILED_LINE
+from app.orchestrator.actions import END_STATES, failed_line
 
 logger = logging.getLogger(__name__)
 
 APOLOGY = "Xin lỗi, mình gặp chút trục trặc. Bạn nói lại giúp mình nhé?"  # (Claude chọn)
+APOLOGY_EN = "Sorry, I ran into a small problem. Could you say that again?"
 START_RETRY_S = 1.0  # R12: pause between the two create_session attempts
 END_RETRY_S = 1.0  # a backend end that returned False is retried once after this pause
 # I2: ui:problem is the backend's only sync point for current_problem_index, so a ui command that
@@ -289,8 +290,10 @@ class OrchestratorDriver:
                  contract: Literal["v1", "v2"] = "v1", event_ids: EventIds | None = None,
                  t0: Callable[[], float | None] = lambda: None,
                  candidate_in_room: Callable[[], bool] = lambda: True,
-                 speech_open: Callable[[], bool] | None = None) -> None:
+                 speech_open: Callable[[], bool] | None = None, language: str | None = "vi") -> None:
         self._client = client
+        # R2: the session language (the config's); the worker's own lines (apology, failure) are said in it
+        self._language = "vi" if str(language or "vi").strip().lower().startswith("vi") else "en"
         # v2: every event but ``tick`` carries an ``event_id`` (one EventIds per job, shared by all senders)
         self._v2 = contract == "v2"
         self._event_ids = (event_ids or EventIds(interview_id)) if self._v2 else None
@@ -831,7 +834,7 @@ class OrchestratorDriver:
             logger.warning("orchestrator bootstrap failed: %s", exc)
             if self.ended:  # the candidate already left: nobody to tell
                 return
-            await self.run([{"say": FAILED_LINE}, {"end": True}])
+            await self.run([{"say": failed_line(self._language)}, {"end": True}])
             return
         # M-3: the worker's own sends have returned (the GET waits for the server's session lock), and the greeting
         # below has not started playing: the fetch runs during it, as a background task that never blocks
@@ -857,7 +860,7 @@ class OrchestratorDriver:
             logger.warning("orchestrator bootstrap failed: %s", _why(exc))
             if self.ended:
                 return
-            await self.run([{"end": True}] if self.silent else [{"say": FAILED_LINE}, {"end": True}])
+            await self.run([{"end": True}] if self.silent else [{"say": failed_line(self._language)}, {"end": True}])
             return
         self._start_bootstrap_vocabulary()
         for resp in responses:
@@ -1145,7 +1148,7 @@ class OrchestratorDriver:
             return
         self._turn_failures += 1
         if self._turn_failures <= self._max_failures:
-            await self.run([{"say": APOLOGY}])
+            await self.run([{"say": APOLOGY_EN if self._language == "en" else APOLOGY}])
         else:
             await self.run([{"end": True}])
 

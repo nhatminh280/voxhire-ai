@@ -154,7 +154,9 @@ def _register_turn_detector_runner() -> None:
     """Import the turn-detector plugin in the main worker process, on the main thread.
 
     Importing it registers its inference runner, and the worker only starts its inference process (which serves
-    ``MultilingualModel``) for runners registered before ``run_app``. The job processes import it lazily.
+    ``MultilingualModel``) for runners registered before ``run_app``. It also registers the plugin, so on Linux
+    (forkserver) the worker preloads it into the forkserver and every job process starts with it loaded; the RAM
+    saving is ``num_idle_processes=1`` (``build_worker_options``), not a lazy import.
     """
     import livekit.plugins.turn_detector.multilingual  # noqa: F401
 

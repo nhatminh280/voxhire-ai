@@ -983,7 +983,8 @@ class SessionStore(SweepMixin):
         if ctx.state == S.in_coding and not ctx.post_problem_open:
             problem = {"index": ctx.problem_index, "total": len(ctx.directive.problems),
                        "deadline": ctx.deadline}
-        actions = actions_from_trace(trace, problem)
+        language = ctx.spec.language if ctx.spec is not None else "vi"  # a v1 session is Vietnamese
+        actions = actions_from_trace(trace, problem, language)
         if action_filter is not None:
             actions = action_filter(ctx, actions)
         extra: dict[str, Any] = {}

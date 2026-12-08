@@ -2,8 +2,8 @@
 
 Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
 A decision that cannot be made is still a 200 with ``kind="none"``; ``reason`` says why: ``decided`` (a real
-decision, a move-on included), ``unavailable`` (timeout, LLM error) or ``unsupported_lang`` (not
-Vietnamese). The backend runs its own code only when ``reason != "decided"``. Logs carry ids, kinds and counts only, never candidate words.
+decision, a move-on included), ``unavailable`` (timeout, LLM error) or ``unsupported_lang`` (neither
+Vietnamese nor English). The backend runs its own code only when ``reason != "decided"``. Logs carry ids, kinds and counts only, never candidate words.
 """
 
 import asyncio
@@ -117,7 +117,7 @@ class FollowupIn(BaseModel):
 @router.post("/followup", response_model=FollowupDecision)
 async def followup(body: FollowupIn) -> FollowupDecision:
     """One follow-up decision for the answer; on any failure or timeout ``kind="none"`` with ``reason="unavailable"``
-    (never 5xx). ``reason`` is ``decided`` for every real decision, ``unsupported_lang`` for a non-Vietnamese session."""
+    (never 5xx). ``reason`` is ``decided`` for every real decision, ``unsupported_lang`` for a session neither vi nor en."""
     question: dict[str, Any] = body.question.model_dump()
     try:
         decision = await asyncio.wait_for(

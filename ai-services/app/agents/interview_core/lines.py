@@ -90,6 +90,7 @@ REGEN_REASONS: dict[str, str] = {
     "calls_em": "đừng gọi ứng viên là \"em\", hãy xưng \"mình\" và gọi \"bạn\"",
     "code_symbols": "câu sẽ được đọc thành tiếng nên đừng dùng ký hiệu code, hãy nói bằng lời",
     "llm": "bộ kiểm cho rằng câu vi phạm quy tắc hỏi (ví dụ gợi ý đáp án hoặc dẫn dắt)",
+    "wrong_language": "câu không nói bằng ngôn ngữ của buổi phỏng vấn, hãy nói đúng ngôn ngữ đó",
 }
 
 # Structure v2: the candidate's questions after the test (Claude chọn)

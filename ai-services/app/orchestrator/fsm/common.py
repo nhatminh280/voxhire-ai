@@ -51,6 +51,7 @@ ENDED = frozenset({S.completed, S.failed, S.canceled})
 CODING_SIDE_TRIGGERS = frozenset({"coding_silence", "coding_speech"})  # coding side lines, not the pending question
 
 THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
+THANKS_EN = "Thank you for taking part in the interview. That brings us to the end."
 
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
 
@@ -68,6 +69,12 @@ def is_v2(c: InterviewContext) -> bool:
 def observe(c: InterviewContext) -> bool:
     """quan_sat: a human interviewer runs the conversation, the AI only listens."""
     return c.spec is not None and c.spec.mode == SessionMode.quan_sat
+
+
+def in_session_language(c: InterviewContext, vi: str, en: str) -> str:
+    """A fixed line the FSM speaks, in the session language: everything the candidate hears is in the case
+    language (R2). A v1 session (no spec) is Vietnamese."""
+    return en if c.spec is not None and c.spec.language == "en" else vi
 
 
 def silent(c: InterviewContext) -> bool:
@@ -492,7 +499,8 @@ def _finish(c: InterviewContext, at: float, reason: EndReason | None = None) -> 
         c.ended_at = at
     if reason is not None:
         c.end_reason = reason
-    thanks: list[Effect] = [] if silent(c) else [Say(text=THANKS)]  # thanks at the very end (#16)
+    line = in_session_language(c, THANKS, THANKS_EN)
+    thanks: list[Effect] = [] if silent(c) else [Say(text=line)]  # thanks at the very end (#16)
     return thanks + _evaluation_effects(c)
 
 

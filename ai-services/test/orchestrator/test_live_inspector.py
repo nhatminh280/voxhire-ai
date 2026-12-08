@@ -731,6 +731,16 @@ def test_mostly_silent_session_prefixes_next_steps(spy_agent, inspector_input_fx
     assert steps.endswith("Vòng 2")
 
 
+def test_english_session_reads_english_non_answers(spy_agent, inspector_input_fx):
+    # R2: "I don't know" (5+ words) is a non-answer only with the English heuristics; the note is English too
+    answers = ["Sorry, I don't know that.", "Honestly I have no idea.", "Um, I'm not sure about that one."]
+    inp = _with_turns(inspector_input_fx, answers)
+    assert _live().evaluate(inp).scorecard.next_steps == "Vòng 2"  # read as Vietnamese: real answers
+    steps = _live().evaluate(inp.model_copy(update={"language": "en"})).scorecard.next_steps
+    assert steps.startswith("Many answers were missing or very short (3/3).")
+    assert spy_agent.last_request.language == "en"
+
+
 def test_unknown_answered_by_the_encouragement_does_not_make_a_session_mostly_silent(spy_agent, inspector_input_fx):
     from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
     real = "Em dùng index và EXPLAIN để xem kế hoạch chạy của truy vấn."

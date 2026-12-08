@@ -7,45 +7,14 @@
 
 from __future__ import annotations
 
+from types import ModuleType
 from typing import Literal
 
 from pydantic import BaseModel
 
 from app.contracts import AgentReply, GuardResult, InterviewContext, QaQuestion, QuestionDraft, QuestionLog
 from app.contracts import QA_SIDE_MOVES, QuestionSource, SessionPhase
-from app.agents.interview_core.detect import (
-    admits_unknown,
-    asks_back,
-    asks_to_skip,
-    detect,
-    no_experience,
-    reply_to_check,
-)
-from app.agents.interview_core.lines import (
-    answer_reask_line,
-    AUDIO_CHECK,
-    AUDIO_OK,
-    BRIDGES,
-    CHECKPOINT,
-    CODING_HINT_FALLBACK,
-    ENCOURAGE_UNKNOWN,
-    HINT_REFUSAL_NEXT,
-    HINT_REFUSAL_QA,
-    KEEP_GOING,
-    MOVE_ON_ACK,
-    MOVE_ON_CHECK,
-    QA_NUDGES,
-    SILENT_BRIDGES,
-    SKIP_REFUSALS,
-    TRICK_REFUSAL_NEXT,
-    UNCLEAR,
-    UNKNOWN_ACK,
-    V1_NUDGE,
-    V1_REFER_HR,
-    V1_THINK_ALOUD,
-    V1_TRICK,
-    WAIT,
-)
+from app.agents.interview_core.language import detect_for, lines_for, session_language
 from app.agents.interview_core.moves import moves_for
 from app.agents.interview_core.scripted import (
     QaProgress,
@@ -99,6 +68,16 @@ class Generate(BaseModel):
 Decision = Silent | Scripted | Generate
 
 
+def _lines(ctx: InterviewContext) -> ModuleType:
+    """The spoken lines of the session's language."""
+    return lines_for(session_language(ctx))
+
+
+def _detect(ctx: InterviewContext) -> ModuleType:
+    """The candidate-intent detection of the session's language."""
+    return detect_for(session_language(ctx))
+
+
 def decide(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     """Pure turn policy: what the agent does for ``trigger`` given ``ctx``."""
     if trigger == "qa_start":
@@ -129,7 +108,9 @@ def bridge_for(ctx: InterviewContext, trigger: str) -> str:
     if not switches_for(ctx.variant).followups or ctx.qa_last_question:
         return ""
     asked = qa_progress(ctx).asked_main
-    return SILENT_BRIDGES[asked % len(SILENT_BRIDGES)] if trigger == "qa_silence" else BRIDGES[asked % len(BRIDGES)]
+    L = _lines(ctx)
+    return (L.SILENT_BRIDGES[asked % len(L.SILENT_BRIDGES)] if trigger == "qa_silence"
+            else L.BRIDGES[asked % len(L.BRIDGES)])
 
 
 def followup_limit(question: QaQuestion | None, rules: InterviewRules) -> int:
@@ -157,7 +138,8 @@ def counted_followups(since_main: list[QuestionLog]) -> list[QuestionLog]:
 
 def answers_question_note(ctx: InterviewContext, trigger: str) -> str:
     """Q1: the note for a generated line said right after the candidate asked back (V2/V3), else ``""``."""
-    if trigger != "qa_answer" or not switches_for(ctx.variant).followups or not asks_back(_last_candidate_text(ctx)):
+    if (trigger != "qa_answer" or not switches_for(ctx.variant).followups
+            or not _detect(ctx).asks_back(_last_candidate_text(ctx))):
         return ""
     free = sum(1 for q in qa_progress(ctx).since_main if q.note == ANSWERS_QUESTION_NOTE)
     return ANSWERS_QUESTION_NOTE if free < FREE_ANSWERS_PER_MAIN else ""
@@ -171,11 +153,12 @@ def answer_words_since_main(ctx: InterviewContext) -> int:
     main_at = max((q.ts for q in ctx.question_log
                    if q.phase == SessionPhase.qa and q.main_index == p.current_index), default=_NEG_INF)
     turns = ctx.transcript.turns if ctx.transcript else []
+    D = _detect(ctx)
     total = 0
     for t in turns:
         if t.role != "candidate" or t.ts is None or t.ts <= main_at:
             continue
-        if asks_back(t.content) or asks_to_skip(t.content):
+        if D.asks_back(t.content) or D.asks_to_skip(t.content):
             continue
         total += sum(1 for w in words(t.content) if w not in FILLERS and w not in PARTICLES)
     return total
@@ -210,7 +193,8 @@ def fixed_encouragement(ctx: InterviewContext) -> AgentReply:
     """KL: fixed line for the first "không biết"; the variant is picked by the encouragements already said in Q&A,
     so two in a row differ. It stays on the same main question and uses no follow-up slot."""
     said = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == ENCOURAGE_MOVE)
-    return fixed_reply(ENCOURAGE_UNKNOWN[said % len(ENCOURAGE_UNKNOWN)], ENCOURAGE_MOVE)
+    encourage = _lines(ctx).ENCOURAGE_UNKNOWN
+    return fixed_reply(encourage[said % len(encourage)], ENCOURAGE_MOVE)
 
 
 def _is_silence_nudge(q: QuestionLog) -> bool:
@@ -229,9 +213,10 @@ def _asks_back_free(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
     """The candidate asks something back and the free replies of Q1 are not used up, chance or not:
     that is not "no content", the model answers it (a minus signal or a re-ask would punish a fair question)."""
     last_said = _last_candidate_text(ctx)
+    D = _detect(ctx)
     # a hint request / trick / company question keeps its own handling (it never carries the free note, so
     # treating it as a question back would loop until the Q&A timer ends)
-    if trigger != "qa_answer" or detect(last_said) or not asks_back(last_said):
+    if trigger != "qa_answer" or D.detect(last_said) or not D.asks_back(last_said):
         return False
     return sum(1 for q in p.since_main if q.note == ANSWERS_QUESTION_NOTE) < FREE_ANSWERS_PER_MAIN
 
@@ -265,7 +250,7 @@ def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
     reasked = _chance_used(p)  # a rejoin "reask" is no chance
     if trigger == "qa_answer":
         last_said = _last_candidate_text(ctx)
-        if is_unclear(last_said) or detect(last_said) or _asks_back_free(ctx, p, trigger):
+        if is_unclear(last_said) or _detect(ctx).detect(last_said) or _asks_back_free(ctx, p, trigger):
             return None
         last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
         if last_move in ("move_on_check", "audio_check"):
@@ -274,9 +259,10 @@ def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
         return None
     if answer_words_since_main(ctx) >= THIN_ANSWER_WORDS:
         return None
+    L = _lines(ctx)
     if reasked:
-        return next_main_reply(ctx, bridge=UNKNOWN_ACK, move="no_answer")  # a minus signal, like "không biết" (D5)
-    return fixed_reply(answer_reask_line(p.current_main.text), "answer_reask")
+        return next_main_reply(ctx, bridge=L.UNKNOWN_ACK, move="no_answer")  # a minus signal, like "không biết" (D5)
+    return fixed_reply(L.answer_reask_line(p.current_main.text), "answer_reask")
 
 
 def _silent_move_on(ctx: InterviewContext, p: QaProgress) -> AgentReply | None:
@@ -294,8 +280,9 @@ def _next_main_refusing(ctx: InterviewContext, trigger: str) -> AgentReply:
 
     A refusal prefix already says we move on, so it replaces the bridge (S6)."""
     if trigger == "qa_answer":
-        found = detect(_last_candidate_text(ctx))
-        prefix = HINT_REFUSAL_NEXT if "hint_request" in found else TRICK_REFUSAL_NEXT if "trick" in found else ""
+        found = _detect(ctx).detect(_last_candidate_text(ctx))
+        L = _lines(ctx)
+        prefix = L.HINT_REFUSAL_NEXT if "hint_request" in found else L.TRICK_REFUSAL_NEXT if "trick" in found else ""
         if prefix:
             reply = next_main_reply(ctx)
             if reply.text is None:  # Q&A ends: nothing new was said
@@ -320,7 +307,8 @@ def _ever_spoke(ctx: InterviewContext) -> bool:
 def fixed_nudge(ctx: InterviewContext) -> AgentReply:
     """Fixed silence nudge (S5): the variant is picked by the nudges already said in Q&A, so none repeats."""
     said = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "nudge")
-    return fixed_reply(QA_NUDGES[said % len(QA_NUDGES)], "nudge")
+    nudges = _lines(ctx).QA_NUDGES
+    return fixed_reply(nudges[said % len(nudges)], "nudge")
 
 
 def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, fresh: list[QuestionLog]) -> Decision:
@@ -333,9 +321,10 @@ def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, fresh: list[QuestionLog
         # answered, or still silent; but after the question was asked again with no content: no_answer (D5)
         thin = _silent_move_on(ctx, p)
         return Scripted(reply=thin or next_main_reply(ctx, bridge=bridge_for(ctx, "qa_silence")))
+    L = _lines(ctx)
     if not _ever_spoke(ctx):
-        return Scripted(reply=fixed_reply(AUDIO_CHECK, "audio_check"))
-    return Scripted(reply=fixed_reply(MOVE_ON_CHECK, "move_on_check"))
+        return Scripted(reply=fixed_reply(L.AUDIO_CHECK, "audio_check"))
+    return Scripted(reply=fixed_reply(L.MOVE_ON_CHECK, "move_on_check"))
 
 
 def _content_words_after_agent(ctx: InterviewContext) -> int:
@@ -354,7 +343,8 @@ def _keep_going_due(ctx: InterviewContext, p: QaProgress, last_move: str, found:
     last_said = _last_candidate_text(ctx)
     return (switches_for(ctx.variant).followups and not ctx.qa_time_up
             and not any(q.move == KEEP_GOING_MOVE for q in p.since_main)
-            and last_move not in ("move_on_check", "audio_check") and not found and not asks_back(last_said)
+            and last_move not in ("move_on_check", "audio_check") and not found
+            and not _detect(ctx).asks_back(last_said)
             and last_move != ENCOURAGE_MOVE and thin_answer_reply(ctx, "qa_answer") is None
             and _content_words_after_agent(ctx) < KEEP_GOING_WORDS)
 
@@ -367,9 +357,10 @@ def _kept_going_last(p: QaProgress) -> QuestionLog | None:
 
 def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     p = qa_progress(ctx)
+    L, D = _lines(ctx), _detect(ctx)
     last_said = _last_candidate_text(ctx)
     if trigger == "qa_answer" and is_unclear(last_said):  # R1: filler is not an answer, every variant
-        return Scripted(reply=fixed_reply(UNCLEAR, "unclear"))
+        return Scripted(reply=fixed_reply(L.UNCLEAR, "unclear"))
     kept = _kept_going_last(p)
     if (trigger == "qa_silence" and kept is not None and switches_for(ctx.variant).followups
             and not _spoke_after(ctx, kept.ts) and not any(q.move == "reask" and q.ts > kept.ts for q in p.since_main)):
@@ -380,7 +371,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if any(_is_silence_nudge(q) for q in p.since_main):
             return Scripted(reply=AgentReply(end_qa=True))
         if not switches_for(ctx.variant).followups:
-            return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
+            return Scripted(reply=fixed_reply(L.V1_NUDGE, "nudge"))
         return Scripted(reply=fixed_nudge(ctx))
     encouraged = _encouraged_last(p)
     if (trigger == "qa_silence" and encouraged is not None and switches_for(ctx.variant).followups
@@ -388,8 +379,8 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             and not any(q.move == "reask" and q.ts > encouraged.ts for q in p.since_main)):
         # KL: silent after the encouragement (it counts as the nudge): move on at the first tick, no second nudge.
         # Not after a rejoin / mic-back re-ask: that restarts the silence ladder (M5), the normal ladder applies
-        return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
-    found = detect(last_said)
+        return Scripted(reply=next_main_reply(ctx, bridge=L.UNKNOWN_ACK, move="admits_unknown"))
+    found = D.detect(last_said)
     # M1: a filler ("ừm") line in between does not hide the check before it
     last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
     # R2, R3 (D1, D3), V2/V3 only. Before the follow-up quota check: a skip request is refused and "không biết"
@@ -403,11 +394,11 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         # (the time-up flag too, Claude chọn: the FSM never asks for a turn then, this is only a guard) keeps the
         # move-on below
         said_since = {q.move for q in p.since_main}
-        if no_experience(last_said):
+        if D.no_experience(last_said):
             # A1: "em chưa dùng" answers an experience question: move on at once, any quota, with no encouragement to
             # guess and no re-ask (the Inspector reads the move as a minus signal). Also after the encouragement.
-            return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
-        if admits_unknown(last_said):
+            return Scripted(reply=next_main_reply(ctx, bridge=L.UNKNOWN_ACK, move="admits_unknown"))
+        if D.admits_unknown(last_said):
             # no encouragement either after a skip refusal or a "wait" on this main (it would be a second "think
             # more" line in a row, Claude chọn); then the move-on is today's
             if not (_chance_used(p) or ctx.qa_last_question or ctx.qa_time_up
@@ -415,12 +406,12 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
                 return Scripted(reply=fixed_encouragement(ctx))
             # LAST still replaces the bridge inside next_main_reply
             # the label sits on the next main's log row but describes the answer to the previous main
-            return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
-        if asks_to_skip(last_said):  # never granted, never sent to the model
+            return Scripted(reply=next_main_reply(ctx, bridge=L.UNKNOWN_ACK, move="admits_unknown"))
+        if D.asks_to_skip(last_said):  # never granted, never sent to the model
             if ENCOURAGE_MOVE in said_since:  # KL: after the encouragement a skip request is a second "không biết"
-                return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
+                return Scripted(reply=next_main_reply(ctx, bridge=L.UNKNOWN_ACK, move="admits_unknown"))
             refused = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "skip_refused")
-            return Scripted(reply=fixed_reply(SKIP_REFUSALS[refused % len(SKIP_REFUSALS)], "skip_refused"))
+            return Scripted(reply=fixed_reply(L.SKIP_REFUSALS[refused % len(L.SKIP_REFUSALS)], "skip_refused"))
     counted = counted_followups(p.since_main)
     # a question asked back after the chance is answered by the model (free reply), whatever the quota says
     asked_back = (switches_for(ctx.variant).followups and not ctx.qa_last_question
@@ -434,11 +425,11 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     ladder = trigger == "qa_silence" and followups_on and not ctx.qa_last_question
     check_reply = (trigger == "qa_answer" and followups_on and not ctx.qa_last_question
                    and (last_move == "audio_check"
-                        or (last_move == "move_on_check" and reply_to_check(last_said) == "need_time")))
+                        or (last_move == "move_on_check" and D.reply_to_check(last_said) == "need_time")))
     quota_hit = len(counted) >= followup_limit(p.current_main, rules)
     if (quota_hit or ctx.qa_last_question) and not asked_back and not ladder and not check_reply:  # I20, I29.1-2
         if trigger == "qa_answer" and _keep_going_due(ctx, p, last_move, found):
-            return Scripted(reply=fixed_reply(KEEP_GOING, KEEP_GOING_MOVE))
+            return Scripted(reply=fixed_reply(L.KEEP_GOING, KEEP_GOING_MOVE))
         # Q2: before moving on, but never without content; on silence the nudge comes first
         thin = _silent_move_on(ctx, p) if trigger == "qa_silence" else thin_answer_reply(ctx, trigger)
         return Scripted(reply=thin or _next_main_refusing(ctx, trigger))
@@ -448,13 +439,13 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if trigger == "qa_silence":
             if any(_is_silence_nudge(q) for q in p.since_main):
                 return Scripted(reply=next_main_reply(ctx))
-            return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
+            return Scripted(reply=fixed_reply(L.V1_NUDGE, "nudge"))
         if "hint_request" in found:
-            return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
+            return Scripted(reply=fixed_reply(L.HINT_REFUSAL_QA + main, "hint_request"))
         if "company_question" in found:
-            return Scripted(reply=fixed_reply(V1_REFER_HR + main, "refer_hr"))
+            return Scripted(reply=fixed_reply(L.V1_REFER_HR + main, "refer_hr"))
         if "trick" in found:
-            return Scripted(reply=fixed_reply(V1_TRICK + main, "redirect", note="trick_attempt"))
+            return Scripted(reply=fixed_reply(L.V1_TRICK + main, "redirect", note="trick_attempt"))
         return Scripted(reply=next_main_reply(ctx))
     if trigger == "qa_silence":
         # M5: after a rejoin only the side lines after the latest re-ask count (not a pre-leave check)
@@ -465,13 +456,13 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
                 break
         return _qa_silence_v2(ctx, p, fresh)
     if last_move == "audio_check":  # the candidate answered the mic check: say the question again
-        return Scripted(reply=fixed_reply(AUDIO_OK + main, "reask"))
+        return Scripted(reply=fixed_reply(L.AUDIO_OK + main, "reask"))
     if last_move == "move_on_check":
-        reply = reply_to_check(last_said)
+        reply = D.reply_to_check(last_said)
         if reply == "move_on":
-            return Scripted(reply=next_main_reply(ctx, bridge=MOVE_ON_ACK))  # LAST still wins
+            return Scripted(reply=next_main_reply(ctx, bridge=L.MOVE_ON_ACK))  # LAST still wins
         if reply == "need_time":
-            return Scripted(reply=fixed_reply(WAIT, "wait"))
+            return Scripted(reply=fixed_reply(L.WAIT, "wait"))
         # ambiguous ("vâng", "dạ"): treated as an answer below, never as a skip
     if last_move == "lower" and not asked_back:  # I21.1: one step down, then move on (no content: no_answer)
         thin = thin_answer_reply(ctx, trigger)
@@ -483,7 +474,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     v5 = rules.prompt_version == "v5"
     # I28; v7 and later too (smoke d: the model redirected instead of refusing). Tricks stay with the model.
     if rules.prompt_version in ("v5", "v7", "v8", "v9", "v10") and "hint_request" in found:
-        return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
+        return Scripted(reply=fixed_reply(L.HINT_REFUSAL_QA + main, "hint_request"))
     once = {"nudge", "redirect", "redirect_trick"}
     moves = tuple(m for m in moves_for(rules.prompt_version, "qa") if m not in once & used)
     if ENCOURAGE_MOVE in used:  # KL: one extra chance per main: after the encouragement no `lower` (menu only)
@@ -517,7 +508,7 @@ def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decis
         return _coding_v1(ctx, trigger, rules, log)
     hints_left = _count(log, "hint", counted_only=True) < rules.hints_per_problem
     v5 = rules.prompt_version == "v5"
-    found = detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()
+    found = _detect(ctx).detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()
     if trigger == "code_run":
         if not _gap_passed(ctx, log, rules):
             return Silent()
@@ -528,7 +519,7 @@ def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decis
         if is_unclear(_last_candidate_text(ctx)):
             return Silent()
         if v5 and "hint_request" in found and not hints_left:
-            return Scripted(reply=fixed_reply(CODING_HINT_FALLBACK, "hint", note=NOT_COUNTED))
+            return Scripted(reply=fixed_reply(_lines(ctx).CODING_HINT_FALLBACK, "hint", note=NOT_COUNTED))
         return _generate_code(log, rules, "trick_attempt" if v5 and "trick" in found else "")
     # coding_silence
     last_spoke = ctx.last_candidate_at if ctx.last_candidate_at is not None else _NEG_INF
@@ -555,16 +546,17 @@ def _generate_code(log: list[QuestionLog], rules: InterviewRules, note: str) -> 
 
 
 def _coding_v1(ctx: InterviewContext, trigger: str, rules: InterviewRules, log: list[QuestionLog]) -> Decision:
+    L = _lines(ctx)
     if trigger == "code_run":  # one fixed checkpoint per problem, like the mock agent
         if any(q.trigger == "code_run" for q in log):
             return Silent()
         draft = QuestionDraft(source=QuestionSource.prewritten, guard=GuardResult.not_applicable,
                               move="checkpoint", final_source="prewritten")
-        return Scripted(reply=AgentReply(text=CHECKPOINT, log=draft))
+        return Scripted(reply=AgentReply(text=L.CHECKPOINT, log=draft))
     if trigger == "coding_speech":
-        if "hint_request" in detect(_last_candidate_text(ctx)):
-            return Scripted(reply=fixed_reply(CODING_HINT_FALLBACK, "hint", note=NOT_COUNTED))
+        if "hint_request" in _detect(ctx).detect(_last_candidate_text(ctx)):
+            return Scripted(reply=fixed_reply(L.CODING_HINT_FALLBACK, "hint", note=NOT_COUNTED))
         return Silent()
     if _count(log, "think_aloud") < rules.think_aloud_per_problem:  # coding_silence (I29.3)
-        return Scripted(reply=fixed_reply(V1_THINK_ALOUD, "think_aloud"))
+        return Scripted(reply=fixed_reply(L.V1_THINK_ALOUD, "think_aloud"))
     return Silent()
