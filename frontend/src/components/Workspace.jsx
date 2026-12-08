@@ -7,6 +7,7 @@ import { client } from '../lib/api.js'
 import { seedDoc, useYSync } from '../lib/ysync.js'
 import { SharedEditor, useAutosave } from './Notepad.jsx'
 import { useData } from './CallStage.jsx'
+import { useT } from '../i18n/I18nProvider.jsx'
 import { Segmented } from './ui.jsx'
 
 const enc = new TextEncoder()
@@ -62,14 +63,16 @@ export function useScratch({ room, sid, token, canSave }) {
 }
 
 export function WorkspaceButton({ ws, setWs }) {
+  const { t } = useT()
   return ws.open
-    ? <button className="btn sm ghost" onClick={() => setWs(false)} title="Close the workspace for everyone">Close workspace</button>
-    : <button className="btn sm" onClick={() => setWs(true)} title="Open a shared editor or whiteboard for everyone">＋ Open workspace</button>
+    ? <button className="btn sm ghost" onClick={() => setWs(false)} title={t('candidate.workspace.closeTitle')}>{t('candidate.workspace.close')}</button>
+    : <button className="btn sm" onClick={() => setWs(true)} title={t('candidate.workspace.openTitle')}>{t('candidate.workspace.open')}</button>
 }
 
 const COLORS = ['#00E599', '#F9FAFB', '#F59E0B', '#ff6b6b']
 
 function Whiteboard({ doc, canEdit, height }) {
+  const { t } = useT()
   const wrap = useRef(null)
   const cv = useRef(null)
   const cur = useRef(null)
@@ -132,22 +135,22 @@ function Whiteboard({ doc, canEdit, height }) {
   return (
     <div className="editor-shell" data-proctor-allow>
       <div className="editor-bar">
-        <span className="caps">Whiteboard · shared</span>
+        <span className="caps">{t('candidate.workspace.whiteboardShared')}</span>
         <span className="spacer" />
         {canEdit && <>
-          <div className="row gap-4" role="radiogroup" aria-label="Pen colour">
+          <div className="row gap-4" role="radiogroup" aria-label={t('candidate.workspace.penColour')}>
             {COLORS.map((c) => (
-              <button key={c} type="button" role="radio" aria-checked={!erase && color === c} aria-label={`Pen ${c}`}
+              <button key={c} type="button" role="radio" aria-checked={!erase && color === c} aria-label={t('candidate.workspace.pen', { c })}
                 className={`swatch ${!erase && color === c ? 'on' : ''}`} style={{ background: c }} onClick={() => { setColor(c); setErase(false) }} />
             ))}
           </div>
-          <button type="button" className={`btn sm ${erase ? 'warn' : 'ghost'}`} aria-pressed={erase} onClick={() => setErase(!erase)}>Eraser</button>
-          <button type="button" className="btn sm ghost" onClick={() => arr?.length && arr.delete(0, arr.length)}>Clear</button>
+          <button type="button" className={`btn sm ${erase ? 'warn' : 'ghost'}`} aria-pressed={erase} onClick={() => setErase(!erase)}>{t('candidate.workspace.eraser')}</button>
+          <button type="button" className="btn sm ghost" onClick={() => arr?.length && arr.delete(0, arr.length)}>{t('candidate.workspace.clear')}</button>
         </>}
       </div>
       <div ref={wrap} className="wb" style={{ height }}>
         <canvas ref={cv} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-          style={{ cursor: canEdit ? (erase ? 'cell' : 'crosshair') : 'default' }} aria-label="Shared whiteboard" />
+          style={{ cursor: canEdit ? (erase ? 'cell' : 'crosshair') : 'default' }} aria-label={t('candidate.workspace.whiteboardAria')} />
       </div>
     </div>
   )
@@ -155,20 +158,21 @@ function Whiteboard({ doc, canEdit, height }) {
 
 /** The workspace panel. `scratch` = useScratch(...). */
 export function Workspace({ room, scratch, ws, setWs, canEdit, height = 420 }) {
+  const { t } = useT()
   return (
     <div className="col gap-8">
       <div className="row">
-        <span className="caps">Workspace</span>
+        <span className="caps">{t('candidate.workspace.title')}</span>
         {canEdit
-          ? <Segmented value={ws.tool} options={[['editor', 'Editor'], ['whiteboard', 'Whiteboard']]} onChange={(t) => setWs(true, t)} />
+          ? <Segmented value={ws.tool} options={[['editor', t('candidate.workspace.editor')], ['whiteboard', t('candidate.workspace.whiteboard')]]} onChange={(t) => setWs(true, t)} />
           : <span className="pill dim">{ws.tool}</span>}
         <span className="spacer" />
-        {canEdit && <button className="btn sm ghost" onClick={() => setWs(false)}>Close</button>}
+        {canEdit && <button className="btn sm ghost" onClick={() => setWs(false)}>{t('candidate.workspace.closeShort')}</button>}
       </div>
       {ws.tool === 'whiteboard'
         ? <Whiteboard doc={scratch.doc} canEdit={canEdit} height={height} />
         : <SharedEditor room={room} doc={scratch.doc} version={scratch.version} textName="scratch" synced={scratch.synced}
-            lang={scratch.lang} setLang={scratch.setLang} langTopic="scratch-lang" langKey="scratch" canEdit={canEdit} caps="Editor · shared" height={height} />}
+            lang={scratch.lang} setLang={scratch.setLang} langTopic="scratch-lang" langKey="scratch" canEdit={canEdit} caps={t('candidate.workspace.editorShared')} height={height} />}
     </div>
   )
 }

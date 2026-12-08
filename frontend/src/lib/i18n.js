@@ -3,6 +3,9 @@ export const LANGS = ['en', 'vi']
 
 export const normLang = (x) => (typeof x === 'string' && x.trim().toLowerCase().startsWith('vi') ? 'vi' : 'en')
 
+// The candidate UI language: the candidate's own pick (override), else the case (interview) language, else the browser.
+export const candidateLang = ({ caseLang, override, browser } = {}) => normLang(override || caseLang || browser)
+
 // 'link_revoked' -> 'link revoked'
 export const humanize = (code) => String(code ?? '').replaceAll('_', ' ')
 

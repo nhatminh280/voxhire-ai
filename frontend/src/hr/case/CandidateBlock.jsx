@@ -4,11 +4,9 @@ import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { initialForm } from '../../lib/forms.js'
 import { normEmail, normPhone } from '../../lib/normalize.js'
-import { DOC_ACCEPT, DOC_MAX_BYTES, DOC_MAX_CHARS } from '../../lib/docText.js'
+import { DOC_ACCEPT, DOC_MAX_CHARS, docErrorText } from '../../lib/docText.js'
 import { Button, Field, Modal, Pill, Segmented, useToast } from '../../components/ui.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
-
-const DOC_ERRORS = ['too_large', 'unsupported', 'old_word', 'scanned', 'empty', 'encrypted']
 
 export function useLookup(email, phone, excludeCase) {
   const [res, setRes] = useState(null)
@@ -86,7 +84,7 @@ function LoadFromFile({ what, current, onText }) {
       toast(t(cut ? 'hr.file.readCut' : 'hr.file.read', { what, name: file.name, chars: text.length.toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-GB'), max: DOC_MAX_CHARS.toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-GB') }))
     } catch (err) {
       if (!err?.code) console.warn('reading the file failed', err) // a library error: the console keeps it for a bug report
-      toast(t(`hr.docError.${DOC_ERRORS.includes(err?.code) ? err.code : 'unknown'}`, { mb: DOC_MAX_BYTES / 1024 / 1024 }), true)
+      toast(docErrorText(err?.code, t), true)
     } finally {
       setBusy(false)
     }

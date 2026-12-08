@@ -10,10 +10,11 @@ export const getCamMic = () => navigator.mediaDevices.getUserMedia({
   audio: { echoCancellation: true, noiseSuppression: true },
 })
 
-export const mediaErrorText = (e) => {
-  if (e?.name === 'NotAllowedError') return 'Camera or microphone access was blocked. Allow it in the address bar (the camera icon) and try again.'
-  if (e?.name === 'NotFoundError') return 'No camera or microphone was found. Connect one and try again.'
-  if (e?.name === 'NotReadableError') return 'The camera or microphone is used by another app. Close it and try again.'
+// getUserMedia errors in the UI language (t); an unknown error keeps the browser's own message.
+export const mediaErrorText = (e, t) => {
+  if (t && e?.name === 'NotAllowedError') return t('media.denied')
+  if (t && e?.name === 'NotFoundError') return t('media.notFound')
+  if (t && e?.name === 'NotReadableError') return t('media.inUse')
   return e?.message || String(e)
 }
 

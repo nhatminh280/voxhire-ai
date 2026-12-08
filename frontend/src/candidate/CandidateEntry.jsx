@@ -4,10 +4,10 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { client, errText, scopedToken } from '../lib/api.js'
 import { fmtTime } from '../lib/format.js'
-import { PHASE_TITLE } from '../lib/phase.js'
 import { getCamMic, isPhone, mediaErrorText, useMicLevel } from '../lib/media.js'
 import { screenCheckable } from '../lib/integrity.js'
 import { Button, Card, Logo, Pill, Spinner } from '../components/ui.jsx'
+import { CandidateLangToggle, useCaseLang, useT } from '../i18n/I18nProvider.jsx'
 
 const OATest = lazy(() => import('./OATest.jsx'))
 const ScreeningAI = lazy(() => import('./ScreeningAI.jsx'))
@@ -37,6 +37,7 @@ export function StatusPage({ tone = 'ok', icon = '✓', title, children, actions
 }
 
 export function CandidateBar({ title, children }) {
+  const { sid } = useParams()
   return (
     <header className="topbar">
       <Logo />
@@ -44,21 +45,24 @@ export function CandidateBar({ title, children }) {
       <span className="label-mono muted">{title}</span>
       <div className="spacer" />
       {children}
+      <CandidateLangToggle sid={sid} />
     </header>
   )
 }
 
 function Countdown({ to, onDone }) {
+  const { t } = useT()
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
   const left = Math.max(0, new Date(to).getTime() - now)
   useEffect(() => { if (left === 0) onDone?.() }, [left === 0]) // eslint-disable-line react-hooks/exhaustive-deps
   const d = Math.floor(left / 86400e3), h = Math.floor(left / 3600e3) % 24, m = Math.floor(left / 60e3) % 60, s = Math.floor(left / 1e3) % 60
   const pad = (x) => String(x).padStart(2, '0')
-  return <span className="countdown" role="timer">{d > 0 && `${d}d `}{pad(h)}:{pad(m)}:{pad(s)}</span>
+  return <span className="countdown" role="timer">{d > 0 && `${t('candidate.daysShort', { n: d })} `}{pad(h)}:{pad(m)}:{pad(s)}</span>
 }
 
-function DeviceCheck({ stream, setStream, needCamera }) {
+function DeviceCheck({ stream, setStream }) {
+  const { t } = useT()
   const vref = useRef(null)
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -66,26 +70,26 @@ function DeviceCheck({ stream, setStream, needCamera }) {
   useEffect(() => { if (vref.current && stream) vref.current.srcObject = stream }, [stream])
   const turnOn = async () => {
     setBusy(true); setErr(null)
-    try { setStream(await getCamMic()) } catch (e) { setErr(mediaErrorText(e)) } finally { setBusy(false) }
+    try { setStream(await getCamMic()) } catch (e) { setErr(mediaErrorText(e, t)) } finally { setBusy(false) }
   }
   const cam = stream?.getVideoTracks()[0]
   return (
-    <Card caps="Step 1" title="Camera and microphone">
+    <Card caps={t('candidate.device.step')} title={t('candidate.device.title')}>
       <div className="preview">
         {stream ? <video ref={vref} autoPlay muted playsInline className="mirror" /> : (
           <div className="preview-empty">
-            <span className="muted small">{needCamera ? 'Your camera and microphone are needed for this phase.' : 'Your microphone and camera are needed.'}</span>
-            <Button variant="primary" onClick={turnOn} loading={busy}>Turn on camera &amp; mic</Button>
+            <span className="muted small">{t('candidate.device.needed')}</span>
+            <Button variant="primary" onClick={turnOn} loading={busy}>{t('candidate.device.turnOn')}</Button>
           </div>
         )}
-        {stream && <span className="preview-tag"><i className="dot live" />{cam?.label?.slice(0, 40) || 'Camera'}</span>}
+        {stream && <span className="preview-tag"><i className="dot live" />{cam?.label?.slice(0, 40) || t('candidate.device.cameraFallback')}</span>}
       </div>
-      {err && <div className="alert danger mt-16"><span>{err}</span><Button size="sm" className="right" onClick={turnOn}>Retry</Button></div>}
+      {err && <div className="alert danger mt-16"><span>{err}</span><Button size="sm" className="right" onClick={turnOn}>{t('common.retry')}</Button></div>}
       {stream && (
         <div className="row mt-16 wrap">
-          <span className="caps">Mic level</span>
-          <span className="meter wide" aria-label="Microphone level"><i style={{ width: `${Math.round(level * 100)}%` }} /></span>
-          <span className={`small ${level > 0.08 ? 'ok-text' : 'muted'}`}>{level > 0.08 ? 'We can hear you' : 'Say something to test'}</span>
+          <span className="caps">{t('candidate.device.micLevel')}</span>
+          <span className="meter wide" aria-label={t('candidate.device.micLevelAria')}><i style={{ width: `${Math.round(level * 100)}%` }} /></span>
+          <span className={`small ${level > 0.08 ? 'ok-text' : 'muted'}`}>{level > 0.08 ? t('candidate.device.heard') : t('candidate.device.sayTest')}</span>
         </div>
       )}
     </Card>
@@ -93,23 +97,23 @@ function DeviceCheck({ stream, setStream, needCamera }) {
 }
 
 function ConsentText({ info }) {
+  const { t } = useT()
   const proctored = info.proctoring !== 'off'
+  const recorded = info.type === 'oa' ? 'candidate.consent.recordedOa' : 'candidate.consent.recordedLive'
   return (
     <div className="consent-text small">
-      <p><b>What is recorded.</b> Your camera and microphone are recorded during this phase{info.type === 'oa' ? '' : ', together with a speech-to-text transcript'}.
-        The recording, transcript and any images are kept for <b>{info.retention_days} days</b>, then deleted.</p>
+      <p><b>{t('candidate.consent.recordedHead')}</b> {t(recorded, { days: info.retention_days })}</p>
       {proctored && <>
-        <p><b>What is checked.</b> While you work, the page notes moments when you look away from the screen, another person appears on camera,
-          a phone is visible, you leave the page or switch windows, or a device (camera, microphone, speaker, second screen) is plugged in or removed.
-          USB devices cannot be checked by a web browser.</p>
-        <p>Nothing is decided automatically: <b>a person reviews every flagged moment</b>, and nothing interrupts you during the session.</p>
+        <p><b>{t('candidate.consent.checkedHead')}</b> {t('candidate.consent.checkedBody')}</p>
+        <p>{t('candidate.consent.checkedReview')}</p>
       </>}
-      <p><b>Who processes the data.</b> Speech-to-text and the AI evaluation run through external providers; the video stays on our servers.</p>
+      <p><b>{t('candidate.consent.processedHead')}</b> {t('candidate.consent.processedBody')}</p>
     </div>
   )
 }
 
 function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
+  const { t, lang } = useT()
   const [agree, setAgree] = useState(info.consented)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
@@ -117,22 +121,19 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
   const w = info.window
   const resume = info.status === 'in_progress'
   const open = w.open || resume
-  const title = PHASE_TITLE[info.type]
+  const title = t(`phase.${info.type}`)
   const proctored = info.proctoring !== 'off'
   // a proctored phase needs the second-screen check (Chrome / Edge on a computer): checked by feature, not by name
   const noScreenCheck = proctored && !phone && !screenCheckable()
+  const min = info.duration_min
   const rules = {
-    oa: [`${info.duration_min} minutes, one sitting — the timer starts when you press Start and keeps running if you close the page.`,
-      'Answer the quiz questions and solve the coding tasks in any order; your work saves automatically.',
-      'Stay on this page with your face visible. Use only the built-in editor.'],
+    oa: [t('candidate.rules.oa1', { min }), t('candidate.rules.oa2'), t('candidate.rules.oa3')],
     screening: info.mode === 'ai_led' && info.voice
-      ? ['An AI interviewer talks with you in a voice call; answer by speaking, as with a person.', 'It waits until you finish and may ask a short follow-up.',
-        `Find a quiet room. Planned length: about ${info.duration_min} minutes.`]
+      ? [t('candidate.rules.voice1'), t('candidate.rules.voice2'), t('candidate.rules.voice3', { min })]
       : info.mode === 'ai_led'
-      ? ['An AI assistant reads each question aloud; answer by speaking.', 'Press Done (or the space bar) when you finish an answer. You can ask it to repeat a question.',
-        'Find a quiet room. Use Chrome or Edge for the best speech recognition.']
-      : ['A video call with the interviewer.', 'Find a quiet room with good light.', `Planned length: ${info.duration_min} minutes.`],
-    interview: ['A video call with one or more interviewers.', 'Some parts use a shared code notepad — no code is run.', 'Stay on this page with your face visible.'],
+      ? [t('candidate.rules.ai1'), t('candidate.rules.ai2'), t('candidate.rules.ai3')]
+      : [t('candidate.rules.human1'), t('candidate.rules.human2'), t('candidate.rules.human3', { min })],
+    interview: [t('candidate.rules.interview1'), t('candidate.rules.interview2'), t('candidate.rules.interview3')],
   }[info.type]
 
   const start = async () => {
@@ -140,7 +141,7 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
     try {
       if (!info.consented) await client(token).post(`/c/${sid}/consent`, { accepted: true, proctoring: info.proctoring }) // what this screen said
       onStart()
-    } catch (e) { setErr(errText(e)) } finally { setBusy(false) }
+    } catch (e) { setErr(errText(e, t)) } finally { setBusy(false) }
   }
 
   return (
@@ -155,48 +156,48 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
             <h1>{title}</h1>
           </div>
         </div>
-        {phone && <div className="alert warn mb-16"><span>This phase needs a desktop or laptop computer with a camera (Chrome or Edge). Please open this link on a computer.</span></div>}
-        {noScreenCheck && <div className="alert warn mb-16"><span>This browser cannot run the checks of this phase. Please open this link in Chrome or Edge on a computer.</span></div>}
+        {phone && <div className="alert warn mb-16"><span>{t('candidate.lobby.phoneWarn')}</span></div>}
+        {noScreenCheck && <div className="alert warn mb-16"><span>{t('candidate.lobby.noScreenCheck')}</span></div>}
         <div className="lobby">
           <div className="col gap-16">
-            <DeviceCheck stream={stream} setStream={setStream} needCamera />
-            <Card caps="Step 2" title="Consent">
+            <DeviceCheck stream={stream} setStream={setStream} />
+            <Card caps={t('candidate.consent.step')} title={t('candidate.consent.title')}>
               <ConsentText info={info} />
               <label className="check mt-16">
                 <input type="checkbox" checked={agree} disabled={info.consented} onChange={(e) => setAgree(e.target.checked)} />
-                <span>I understand and agree to the recording{proctored ? ' and the checks' : ''} described above.</span>
+                <span>{t(proctored ? 'candidate.consent.agreeChecks' : 'candidate.consent.agree')}</span>
               </label>
             </Card>
           </div>
           <div className="col gap-16">
-            <Card caps="When">
+            <Card caps={t('candidate.lobby.when')}>
               <div className="kv">
-                <span>Scheduled</span><span className="mono">{fmtTime(w.scheduled_at)}</span>
-                <span>Duration</span><span className="mono">{info.duration_min} min</span>
-                <span>Opens</span><span className="mono">{fmtTime(w.opens_at)}</span>
+                <span>{t('candidate.lobby.scheduled')}</span><span className="mono">{fmtTime(w.scheduled_at, lang)}</span>
+                <span>{t('candidate.lobby.duration')}</span><span className="mono">{t('candidate.lobby.minutes', { n: min })}</span>
+                <span>{t('candidate.lobby.opens')}</span><span className="mono">{fmtTime(w.opens_at, lang)}</span>
               </div>
               {!open && !w.closed && w.opens_at && (
                 <div className="cradle mt-16 center col gap-4">
-                  <span className="caps">Opens in</span>
+                  <span className="caps">{t('candidate.lobby.opensIn')}</span>
                   <Countdown to={w.opens_at} onDone={reload} />
-                  <span className="small muted">You can join 15 minutes before the start time.</span>
+                  <span className="small muted">{t('candidate.lobby.joinEarly')}</span>
                 </div>
               )}
-              {w.closed && !resume && <div className="alert danger mt-16"><span>The time window for this phase has closed. Please contact HR.</span></div>}
+              {w.closed && !resume && <div className="alert danger mt-16"><span>{t('candidate.lobby.windowClosed')}</span></div>}
               {info.can_reschedule && (
-                <Link className="small mt-16" style={{ display: 'inline-block' }} to={`/interview/${sid}/reschedule?t=${encodeURIComponent(token)}`}>Can't make this time?</Link>
+                <Link className="small mt-16" style={{ display: 'inline-block' }} to={`/interview/${sid}/reschedule?t=${encodeURIComponent(token)}`}>{t('candidate.lobby.cantMake')}</Link>
               )}
             </Card>
-            <Card caps="Before you start">
-              <ul className="rules">{(proctored ? [...rules, 'Sit alone and unplug any second screen before you start.'] : rules).map((r) => <li key={r}>{r}</li>)}</ul>
-              {proctored && <p className="small muted mt-8">For the first few seconds, look straight at the screen so the camera can calibrate.</p>}
+            <Card caps={t('candidate.lobby.before')}>
+              <ul className="rules">{(proctored ? [...rules, t('candidate.rules.proctored')] : rules).map((r) => <li key={r}>{r}</li>)}</ul>
+              {proctored && <p className="small muted mt-8">{t('candidate.lobby.calibrate')}</p>}
             </Card>
             {err && <div className="alert danger"><span>{err}</span></div>}
             <Button variant="primary" size="lg" onClick={start} loading={busy}
               disabled={phone || noScreenCheck || !open || !stream || !agree || (w.closed && !resume)}>
-              {resume ? 'Resume' : 'Start'} {title.toLowerCase()} →
+              {t(resume ? 'candidate.lobby.resume' : 'candidate.lobby.start', { phase: title.toLowerCase() })}
             </Button>
-            {!stream && <span className="small muted-2 center">Turn on your camera and microphone to continue.</span>}
+            {!stream && <span className="small muted-2 center">{t('candidate.lobby.turnOnHint')}</span>}
           </div>
         </div>
       </main>
@@ -206,17 +207,20 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
 
 export default function CandidateEntry() {
   const { sid } = useParams()
+  const { t } = useT()
   const token = useCandidateToken(sid)
   const [info, setInfo] = useState(null)
   const [err, setErr] = useState(null)
   const [stage, setStage] = useState('lobby') // lobby | run | thanks
   const [stream, setStream] = useState(null)
+  // before `info` arrives (a 410 / 401 / 404 page) this is the browser language; then the case language, unless the candidate picked one
+  useCaseLang(info?.language, sid)
 
   const load = useCallback(async () => {
     try { setInfo(await client(token).get(`/c/${sid}`)); setErr(null) } catch (e) { setErr(e) }
   }, [sid, token])
   useEffect(() => { if (token) load() }, [load, token])
-  useEffect(() => () => stream?.getTracks().forEach((t) => t.stop()), [stream])
+  useEffect(() => () => stream?.getTracks().forEach((tr) => tr.stop()), [stream])
   // Re-check the window every 30 s while waiting in the lobby.
   useEffect(() => {
     if (stage !== 'lobby' || !info || info.window.open) return
@@ -224,23 +228,23 @@ export default function CandidateEntry() {
     return () => clearInterval(id)
   }, [stage, info, load])
 
-  const done = useCallback(() => { setStage('thanks'); stream?.getTracks().forEach((t) => t.stop()) }, [stream])
+  const done = useCallback(() => { setStage('thanks'); stream?.getTracks().forEach((tr) => tr.stop()) }, [stream])
 
-  if (!token) return <StatusPage tone="danger" icon="!" title="This link is incomplete">Open the link exactly as it appears in your email.</StatusPage>
+  if (!token) return <StatusPage tone="danger" icon="!" title={t('candidate.incomplete.title')}>{t('candidate.incomplete.body')}</StatusPage>
   if (err) {
-    if (err.status === 410) return <StatusPage tone="warn" icon="↻" title="This link was replaced">Your interview time was changed, so this link no longer works. Check your latest email for the new link.</StatusPage>
-    if (err.status === 401 || err.status === 403) return <StatusPage tone="danger" icon="!" title="This link is not valid">It may be incomplete or for another step. Open the latest link from your email.</StatusPage>
-    if (err.status === 404) return <StatusPage tone="danger" icon="?" title="Not found">This phase does not exist any more.</StatusPage>
-    return <StatusPage tone="danger" icon="!" title="Something went wrong" actions={<Button onClick={load}>Try again</Button>}>{errText(err)}</StatusPage>
+    if (err.status === 410) return <StatusPage tone="warn" icon="↻" title={t('candidate.replaced.title')}>{t('candidate.replaced.body')}</StatusPage>
+    if (err.status === 401 || err.status === 403) return <StatusPage tone="danger" icon="!" title={t('candidate.invalid.title')}>{t('candidate.invalid.body')}</StatusPage>
+    if (err.status === 404) return <StatusPage tone="danger" icon="?" title={t('candidate.notFound.title')}>{t('candidate.notFound.body')}</StatusPage>
+    return <StatusPage tone="danger" icon="!" title={t('candidate.wentWrong')} actions={<Button onClick={load}>{t('common.tryAgain')}</Button>}>{errText(err, t)}</StatusPage>
   }
   if (!info) return <div className="full-center"><Spinner /></div>
   if (stage === 'thanks' || ['evaluating', 'done'].includes(info.status)) {
-    return <StatusPage title="Thank you!">You have finished this step. HR will contact you about the next steps by email. You can close this page.</StatusPage>
+    return <StatusPage title={t('candidate.thanks.title')}>{t('candidate.thanks.body')}</StatusPage>
   }
-  if (info.case_completed) return <StatusPage tone="dim" icon="■" title="This process is closed">HR has completed this hiring process. Thank you for your time.</StatusPage>
-  if (info.status === 'canceled') return <StatusPage tone="warn" icon="✕" title="This phase was canceled">HR canceled this step. They will contact you if anything changes.</StatusPage>
-  if (info.status === 'skipped') return <StatusPage tone="dim" icon="→" title="Nothing to do here">This step is not part of your process.</StatusPage>
-  if (info.state === 'expired') return <StatusPage tone="warn" icon="⏱" title="The time window has closed">This phase was not started in time. Please contact HR to arrange a new time.</StatusPage>
+  if (info.case_completed) return <StatusPage tone="dim" icon="■" title={t('candidate.closed.title')}>{t('candidate.closed.body')}</StatusPage>
+  if (info.status === 'canceled') return <StatusPage tone="warn" icon="✕" title={t('candidate.canceled.title')}>{t('candidate.canceled.body')}</StatusPage>
+  if (info.status === 'skipped') return <StatusPage tone="dim" icon="→" title={t('candidate.skipped.title')}>{t('candidate.skipped.body')}</StatusPage>
+  if (info.state === 'expired') return <StatusPage tone="warn" icon="⏱" title={t('candidate.expired.title')}>{t('candidate.expired.body')}</StatusPage>
 
   if (stage === 'lobby') return <Lobby sid={sid} token={token} info={info} reload={load} onStart={() => { setInfo({ ...info, consented: true }); setStage('run') }} stream={stream} setStream={setStream} />
 

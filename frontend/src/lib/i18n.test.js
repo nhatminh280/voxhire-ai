@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flatKeys, hasKey, humanize, normLang, translate } from './i18n.js'
+import { candidateLang, flatKeys, hasKey, humanize, normLang, translate } from './i18n.js'
 import { errText } from './api.js'
 import { fmtHM, fmtTime } from './format.js'
 
@@ -56,4 +56,13 @@ test('fmtHM and fmtTime by locale', () => {
   assert.equal(fmtHM(iso, 'en'), '14:05')
   assert.notEqual(fmtTime(iso, 'vi'), fmtTime(iso, 'en'))
   assert.equal(fmtTime(null), '—')
+})
+
+test('candidateLang: override, then case language, then the browser', () => {
+  assert.equal(candidateLang({ caseLang: 'vi', override: null }), 'vi')
+  assert.equal(candidateLang({ caseLang: 'vi', override: 'en' }), 'en')
+  assert.equal(candidateLang({ caseLang: 'en', override: 'vi', browser: 'en-US' }), 'vi')
+  assert.equal(candidateLang({ caseLang: undefined, override: null, browser: 'en-US' }), 'en')
+  assert.equal(candidateLang({ caseLang: undefined, override: null, browser: 'vi-VN' }), 'vi')
+  assert.equal(candidateLang({}), 'en')
 })

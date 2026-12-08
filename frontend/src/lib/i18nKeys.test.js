@@ -27,12 +27,14 @@ function walk(dir) {
 }
 
 test('every static t("a.b") key used in source exists in en and vi', () => {
-  const re = /(?<![\w.$])t\(\s*(['"])([\w.]+)\1/g
+  // t('a.b') and tFor(lang, 'a.b'): a template-literal key (dynamic) is not checked here
+  const re = /(?<![\w.$])t\(\s*(['"])([\w.]+)\1|(?<![\w.$])tFor\(\s*[\w.]+\s*,\s*(['"])([\w.]+)\3/g
   const bad = []
   for (const f of walk(SRC)) {
     const text = readFileSync(f, 'utf8')
     for (const m of text.matchAll(re)) {
-      for (const lang of ['en', 'vi']) if (!hasKey(DICTS, lang, m[2])) bad.push(`${f.slice(SRC.length)}: ${m[2]} (${lang})`)
+      const key = m[2] || m[4]
+      for (const lang of ['en', 'vi']) if (!hasKey(DICTS, lang, key)) bad.push(`${f.slice(SRC.length)}: ${key} (${lang})`)
     }
   }
   assert.deepEqual(bad, [])

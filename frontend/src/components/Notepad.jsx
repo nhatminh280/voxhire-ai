@@ -7,6 +7,7 @@ import { MonacoBinding } from 'y-monaco'
 import { client } from '../lib/api.js'
 import { NOTEPAD_LANGS } from '../lib/monaco.js'
 import { seedDoc, useYSync } from '../lib/ysync.js'
+import { useT } from '../i18n/I18nProvider.jsx'
 import { useData } from './CallStage.jsx'
 
 const LANG_LABEL = { plaintext: 'Plain text', cpp: 'C++', csharp: 'C#', javascript: 'JavaScript', typescript: 'TypeScript', sql: 'SQL', json: 'JSON' }
@@ -15,6 +16,7 @@ const te = new TextEncoder()
 
 /** Monaco bound to `doc.getText(textName)` + a language picker synced on `langTopic`. */
 export function SharedEditor({ room, doc, version, textName, synced, lang, setLang, langTopic, langKey, canEdit, caps, height = 420, children }) {
+  const { t } = useT()
   useData(room, langTopic, (m) => { if (m.key === langKey && NOTEPAD_LANGS.includes(m.language)) setLang(m.language) })
   const pick = (l) => {
     setLang(l)
@@ -24,11 +26,11 @@ export function SharedEditor({ room, doc, version, textName, synced, lang, setLa
     <div className="editor-shell" data-proctor-allow>
       <div className="editor-bar">
         <span className="caps">{caps}</span>
-        {!synced && <span className="row gap-8 small muted"><span className="spinner" />syncing…</span>}
+        {!synced && <span className="row gap-8 small muted"><span className="spinner" />{t('candidate.workspace.syncing')}</span>}
         <span className="spacer" />
         {children}
         {canEdit ? (
-          <select className="select np-lang" value={lang} onChange={(e) => pick(e.target.value)} aria-label="Editor language">
+          <select className="select np-lang" value={lang} onChange={(e) => pick(e.target.value)} aria-label={t('candidate.workspace.editorLang')}>
             {NOTEPAD_LANGS.map((l) => <option key={l} value={l}>{langLabel(l)}</option>)}
           </select>
         ) : <span className="pill dim">{langLabel(lang)}</span>}
