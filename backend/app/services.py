@@ -275,8 +275,7 @@ def event_dict(e: IntegrityEvent) -> dict:
             "reviewed_by": (e.details or {}).get("reviewed_by"), "session_id": e.session_id}
 
 
-def integrity_counts(db, sid: str) -> dict:
-    evs = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.counted.is_(True))).all()
+def _counts_of(evs: list) -> dict:
     # a stale server event is not counted (it can be confirmed), nor a browser event the server took back (as the report)
     live = [e for e in evs if not (e.details or {}).get("stale") and not evaluator.server_rejected(e.kind, e.details)]
     return {"total": sum(1 for e in live if e.review_status != "dismissed"),
@@ -284,8 +283,51 @@ def integrity_counts(db, sid: str) -> dict:
             "unreviewed": sum(1 for e in live if e.review_status == "unreviewed")}
 
 
-def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
-    req = open_request(db, s.id)
+def integrity_counts(db, sid: str) -> dict:
+    return _counts_of(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
+                                                              IntegrityEvent.counted.is_(True))).all())
+
+
+def integrity_counts_many(db, sids: list[str]) -> dict[str, dict]:
+    """integrity_counts for many sessions in one query (the counting needs each event's details, so it is
+    summed in Python rather than by GROUP BY). Every id in `sids` has an entry."""
+    by: dict[str, list] = {sid: [] for sid in sids}
+    if sids:
+        for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id.in_(sids),
+                                                         IntegrityEvent.counted.is_(True))):
+            by[e.session_id].append(e)
+    return {sid: _counts_of(evs) for sid, evs in by.items()}
+
+
+def open_requests_many(db, sids: list[str]) -> dict[str, RescheduleRequest]:
+    """open_request for many sessions in one query (the first row per session, as open_request returns)."""
+    out: dict[str, RescheduleRequest] = {}
+    if sids:
+        for r in db.scalars(select(RescheduleRequest).where(RescheduleRequest.session_id.in_(sids),
+                                                            RescheduleRequest.status == "open")):
+            out.setdefault(r.session_id, r)
+    return out
+
+
+def last_decisions_many(db, cids: list[str]) -> dict:
+    """The latest CaseDecision of each case, in one query."""
+    from .entities import CaseDecision
+    out: dict = {}
+    if cids:
+        for d in db.scalars(select(CaseDecision).where(CaseDecision.case_id.in_(cids))
+                            .order_by(CaseDecision.decided_at.desc())):
+            out.setdefault(d.case_id, d)
+    return out
+
+
+_FETCH = object()  # "look it up": the default of the optional pre-fetched arguments below
+
+
+def session_dict(db, s: PhaseSession, full: bool = True, *, req=_FETCH, counts=_FETCH) -> dict:
+    """`req` (the open reschedule request) and `counts` (integrity counts) may be handed in pre-fetched by a
+    list caller; left out, they are queried here."""
+    if req is _FETCH:
+        req = open_request(db, s.id)
     d = {"id": s.id, "order": s.order, "type": s.type, "mode": s.mode, "status": s.status,
          "state": phase_state(db, s), "skipped_reason": s.skipped_reason, "scheduled_at": iso(s.scheduled_at),
          "duration_min": s.duration_min, "hr_decision": s.hr_decision, "hr_evaluation": s.hr_evaluation,
@@ -302,7 +344,7 @@ def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
     d["risk_alert"] = risk_alert(s)  # live HR alert of a running phase 1/3 (HR views only: never sent to the candidate)
     if full:
         d["structure"] = s.structure or {}
-        d["integrity"] = integrity_counts(db, s.id) if integrity_shown(s) else None
+        d["integrity"] = (integrity_counts(db, s.id) if counts is _FETCH else counts) if integrity_shown(s) else None
         d["report_ready"] = s.report is not None
         if s.type == "oa" and s.oa_state:
             st = s.oa_state
@@ -312,16 +354,19 @@ def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
     return d
 
 
-def case_dict(db, c: Case, full: bool = True) -> dict:
-    sessions = [session_dict(db, s, full) for s in c.sessions]
+def case_dict(db, c: Case, full: bool = True, *, pre: dict | None = None) -> dict:
+    """`pre` = {"requests", "counts", "decisions"} from the *_many helpers (case_dicts does it for a list)."""
+    pre = pre or {}
+    sessions = [session_dict(db, s, full, **({"req": pre["requests"].get(s.id)} if "requests" in pre else {}),
+                             **({"counts": pre["counts"].get(s.id)} if "counts" in pre else {})) for s in c.sessions]
     current = next((s for s in sessions if s["state"] not in ("done", "skipped") or s["hr_decision"] in (None, "hold")), sessions[-1])
     integ = {"confirmed": 0, "unreviewed": 0}
     for s in c.sessions:
         if integrity_shown(s):
-            ic = integrity_counts(db, s.id)
+            ic = pre["counts"][s.id] if "counts" in pre else integrity_counts(db, s.id)
             integ["confirmed"] += ic["confirmed"]
             integ["unreviewed"] += ic["unreviewed"]
-    last = db.scalars(select_decisions(c.id)).first()
+    last = pre["decisions"].get(c.id) if "decisions" in pre else db.scalars(select_decisions(c.id)).first()
     return {"id": c.id, "candidate_id": c.candidate_id, "candidate_name": c.candidate_name,
             "candidate_email": c.candidate_email, "candidate_phone": c.candidate_phone, "position": c.position,
             "language": c.language, "jd_text": c.jd_text if full else None, "cv_text": c.cv_text if full else None,
@@ -330,6 +375,16 @@ def case_dict(db, c: Case, full: bool = True) -> dict:
             "rollup_status": c.rollup_status, "integrity": integ, "sessions": sessions,
             "current_order": current["order"], "outcome_mail_status": last.mail_status if last else None,
             "needs_action": needs_action(c, sessions, last), "deletable": deletable(c)}
+
+
+def case_dicts(db, cases: list[Case], full: bool = False) -> list[dict]:
+    """case_dict for a list with a fixed number of queries: sessions and interviewers must be loaded already
+    (selectinload); the rest is one query per kind instead of one per case or phase."""
+    sess = [s for c in cases for s in c.sessions]
+    pre = {"requests": open_requests_many(db, [s.id for s in sess]),
+           "counts": integrity_counts_many(db, [s.id for s in sess if integrity_shown(s)]),
+           "decisions": last_decisions_many(db, [c.id for c in cases])}
+    return [case_dict(db, c, full, pre=pre) for c in cases]
 
 
 def deletable(c: Case) -> bool:
@@ -409,7 +464,32 @@ def oa_minutes(s: PhaseSession) -> int:
     return int(oa.get("quiz_minutes", 15) or 0) + int(oa.get("coding_minutes", 45) or 0) if (oa.get("quiz") or oa.get("coding")) else s.duration_min
 
 
-def oa_grade(db, s: PhaseSession) -> dict:
+RUNNER_RETRY_DELAYS = (1, 2, 4, 8)  # seconds between tries while the code runner is busy (429) or unreachable (503)
+
+
+def _runner_busy(e: HTTPException) -> bool:
+    """A runner error that passes (busy, or unreachable for now); not a setup one such as code_runner_not_configured."""
+    return e.status_code == 429 or (e.status_code == 503 and str(e.detail).startswith("code_runner_unreachable"))
+
+
+def _runner_grade(t: dict, lang: str, code: str, delays: tuple = RUNNER_RETRY_DELAYS) -> dict | None:
+    """runner.grade, tried again after each delay while the runner is busy or unreachable; None when it still is after
+    the last one. Any other runner error (422 language_unavailable, 503 code_runner_not_configured...) raises at once."""
+    for delay in (*delays, None):
+        try:
+            return runner.grade(t, lang, code)
+        except HTTPException as e:
+            if not _runner_busy(e):
+                raise
+        if delay is not None:
+            _sleep(delay)
+    return None
+
+
+def oa_grade(db, s: PhaseSession, delays: tuple = RUNNER_RETRY_DELAYS) -> dict:
+    """The OA result. A coding task the runner could not take (still busy after the retries) is `pending`, not scored 0:
+    the result is then `incomplete` (its score is over what was graded, provisional) and the sweeper grades it again
+    (oa_regrade) before the post-session job runs."""
     st = s.oa_state
     snap = st["snapshot"]
     quiz = []
@@ -425,19 +505,24 @@ def oa_grade(db, s: PhaseSession) -> dict:
                 "code": code, "passed": 0, "total": len(t["tests"]), "ratio": 0.0, "compiled": True}
         if code.strip() and code != (t.get("starter_code") or {}).get(lang):
             try:
-                g = runner.grade(t, lang, code)
-                item.update(passed=g["passed"], total=g["total"], ratio=g["ratio"], compiled=g["compile"]["ok"],
-                            compile_error=None if g["compile"]["ok"] else g["compile"]["stderr"][:2000])
+                g = _runner_grade(t, lang, code, delays)
+                if g is None:
+                    item["pending"] = True
+                else:
+                    item.update(passed=g["passed"], total=g["total"], ratio=g["ratio"], compiled=g["compile"]["ok"],
+                                compile_error=None if g["compile"]["ok"] else g["compile"]["stderr"][:2000])
             except HTTPException as e:
                 item["error"] = str(e.detail)
         coding.append(item)
     quiz_pct = round(100 * sum(q["correct"] for q in quiz) / len(quiz)) if quiz else None
-    coding_pct = round(100 * sum(c["ratio"] for c in coding) / len(coding)) if coding else None
+    graded = [c for c in coding if not c.get("pending")]
+    coding_pct = round(100 * sum(c["ratio"] for c in graded) / len(graded)) if graded else None
     w = snap["weights"]
     parts = [(w.get("quiz", 40), quiz_pct), (w.get("coding", 60), coding_pct)]
     parts = [(wt, v) for wt, v in parts if v is not None]
     score = round(sum(wt * v for wt, v in parts) / sum(wt for wt, _ in parts)) if parts and sum(wt for wt, _ in parts) else 0
-    return {"score": score, "quiz_pct": quiz_pct, "coding_pct": coding_pct, "quiz": quiz, "coding": coding}
+    return {"score": score, "quiz_pct": quiz_pct, "coding_pct": coding_pct, "quiz": quiz, "coding": coding,
+            "incomplete": len(graded) < len(coding)}
 
 
 OA_GRACE = timedelta(seconds=30)  # the sweeper submits this long after the deadline (a late save is still accepted)
@@ -463,8 +548,7 @@ def oa_submit(db, s: PhaseSession, auto: bool, if_overdue: bool = False):
         return
     graded = {k: st[k] for k in ("answers", "drafts", "language") if k in st}  # the answers that were graded
     # merged into oa_state as it is under the lock: a Run counted or an extend committed meanwhile is kept
-    runs = (s.oa_state or {}).get("runs") or {}  # and the result counts that Run too (the count read under the lock)
-    result = {**result, "coding": [{**c, "runs": runs.get(c["task_id"], c["runs"])} for c in result["coding"]]}
+    result = _with_runs(result, s.oa_state)
     st = {**(s.oa_state or {}), **graded, "submitted_at": now().isoformat(), "auto": auto, "result": result}
     s.oa_state = st
     s.status, s.ended_at = "evaluating", now()
@@ -472,10 +556,76 @@ def oa_submit(db, s: PhaseSession, auto: bool, if_overdue: bool = False):
     log(db, "oa_submitted", s.case_id, s.id, actor="system" if auto else "candidate", auto=auto, score=st["result"]["score"])
     db.commit()
     events.publish("oa_submitted", case_id=s.case_id, session_id=s.id)
-    start_post_session(s.id)
+    if not result["incomplete"]:  # else the sweeper grades the pending tasks again first (oa_regrade)
+        start_post_session(s.id)
+
+
+def oa_grading_pending(s: PhaseSession) -> bool:
+    """An OA submitted with a coding task the code runner has not graded yet (its result is provisional)."""
+    return s.type == "oa" and bool(((s.oa_state or {}).get("result") or {}).get("incomplete"))
+
+
+def _with_runs(result: dict, st: dict | None) -> dict:
+    """The result counting each task's Runs as read under the lock (a Run counted while it graded too)."""
+    runs = (st or {}).get("runs") or {}
+    return {**result, "coding": [{**c, "runs": runs.get(c["task_id"], c["runs"])} for c in result["coding"]]}
+
+
+def oa_regrade(sid: str) -> bool:
+    """Grade again a submitted OA whose result is incomplete (the code runner was busy), from the stored answers, drafts
+    and languages; the sweeper's single try per pass is the retry. Same protocol as oa_submit: the runner before any
+    row lock, then the result written only while the stored one is still incomplete (another regrade or an HR action
+    may have won meanwhile). Starts the post-session job and returns True when it wrote a complete result."""
+    with db_session() as db:
+        s = db.get(PhaseSession, sid)
+        if s is None or not ((s.oa_state or {}).get("result") or {}).get("incomplete"):
+            return False
+        result = oa_grade(db, s, delays=())  # the code runner, before any row lock
+        if result["incomplete"]:
+            return False  # still busy: the next sweep tries again
+        s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK)
+        fresh = (s.oa_state or {}) if s else {}
+        if not (fresh.get("result") or {}).get("incomplete"):
+            db.commit()  # nothing to write: let the locks go
+            return False
+        s.oa_state = {**fresh, "result": _with_runs(result, fresh)}
+        touch(s.case)
+        log(db, "oa_regraded", s.case_id, s.id, actor="system", score=result["score"])
+        db.commit()
+    start_post_session(sid)
+    return True
+
+
+def regrade_incomplete_oas() -> int:
+    """oa_regrade for every submitted OA still waiting for a busy code runner. Returns how many were completed."""
+    with db_session() as db:
+        ids = [s.id for s in db.scalars(select(PhaseSession).where(PhaseSession.type == "oa",
+                                                                  PhaseSession.status == "evaluating"))
+               if ((s.oa_state or {}).get("result") or {}).get("incomplete")]
+    n = 0
+    for sid in ids:
+        try:  # one failing grade (a runner 500) never stops the others or the rest of the sweep
+            n += oa_regrade(sid)
+        except Exception:  # noqa: BLE001
+            logger.exception("OA regrade failed for session %s", sid)
+    return n
 
 
 # ─── post-session + roll-up jobs (threads; POC stand-in for a queue) ─────────
+# A restart drops the jobs in flight (daemon threads): the sweeper starts again the ones whose mark is not set here. The
+# backend is one process (one uvicorn worker), so these sets know every running job.
+
+_JOBS_LOCK = threading.Lock()
+_PS_ACTIVE: set[str] = set()      # sessions whose post-session job is running (or about to) in this process
+_ROLLUP_ACTIVE: set[str] = set()  # cases whose roll-up job is running (or about to)
+_ROLLUP_AGAIN: set[str] = set()   # a roll-up was asked while it ran: its job makes one more pass
+POST_SESSION_STUCK_S = 600        # an `evaluating` phase ended longer ago than this, with no job here, lost its job
+# after this many failed runs of a session's job the sweeper stops resuming it (each run is a paid LLM call); a start
+# from a route (HR's re-evaluate) still runs it, and a written report clears the count
+POST_SESSION_MAX_RESUMES = 3
+_PS_FAILS: dict[str, int] = {}    # failed runs per session since its last written report
+_PS_LOGGED: set[tuple[str, str]] = set()  # (session, reason) already logged as not resumed: once, not every sweep
+
 
 def _segments(db, sid: str) -> list[Segment]:
     return list(db.scalars(select(Segment).where(Segment.session_id == sid).order_by(Segment.order)))
@@ -518,7 +668,23 @@ def run_post_session(sid: str, wait_s: float = 0):
     """Grade the phase and write its report. Two short transactions with no lock across the LLM call; each run takes the
     next grading generation (live["grading_gen"]) in the first, and the second writes only while it is still the latest
     (#23): a run that started earlier, on older evidence, never overwrites a later one's report. A scorecard sent while
-    the phase is being graded sets live["regrade_pending"] (room.put_scorecard): the run that writes grades once more."""
+    the phase is being graded sets live["regrade_pending"] (room.put_scorecard): the run that writes grades once more.
+    Marked in _PS_ACTIVE while it runs, so the sweeper (restart_stuck_post_sessions) never starts it a second time."""
+    with _JOBS_LOCK:
+        _PS_ACTIVE.add(sid)
+    again = False
+    try:
+        again = _post_session(sid, wait_s)
+    finally:
+        with _JOBS_LOCK:
+            if not again:  # else the next run keeps the mark: no sweep slips in between the two
+                _PS_ACTIVE.discard(sid)
+    if again:
+        start_post_session(sid)
+
+
+def _post_session(sid: str, wait_s: float) -> bool:
+    """run_post_session's work. → True when a scorecard came while it graded (one more run is needed)."""
     if wait_s:
         time.sleep(wait_s)  # let the last transcript lines / chunks arrive
     again = superseded = False
@@ -526,7 +692,10 @@ def run_post_session(sid: str, wait_s: float = 0):
         with db_session() as db:
             s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK); held for a few ms
             if s is None:
-                return
+                return False
+            if oa_grading_pending(s):  # only oa_regrade moves it on, once the runner graded every task
+                logger.warning("post-session: OA %s still waits for the code runner; no report written", sid)
+                return False
             # once per session: a re-evaluate or another scorecard keeps the earlier check (late parts go through
             # finalize_part), and a check that is running now is not started a second time
             checking = server_proctor_enabled(s)
@@ -556,7 +725,7 @@ def run_post_session(sid: str, wait_s: float = 0):
             # now, not from the events read before the call
             s = lock_session(db, sid)
             if s is None:
-                return
+                return False
             from_v2 = bool(orch.state_of(s).get("report_v2"))
             if from_v2:
                 # the Inspector's report came through the Orchestrator (#17): rebuilt from it (as it is now, under the
@@ -579,18 +748,24 @@ def run_post_session(sid: str, wait_s: float = 0):
                     s.status = "done"
                 touch(s.case)
             case_id = s.case_id
+        if not (superseded or rep is None):  # the report is written: the failures before it no longer count
+            with _JOBS_LOCK:
+                _PS_FAILS.pop(sid, None)
+                _PS_LOGGED.discard((sid, "gave_up"))
         if checking and (superseded or rep is None):  # the later run found the flag set: the check is still this run's
             start_server_proctor(sid)
         if superseded or rep is None:
-            return
+            return False
         events.publish("report_ready", case_id=case_id, session_id=sid)
         if checking:  # a separate job, after the report is out: it never delays it
             start_server_proctor(sid)
         schedule_rollup(case_id)
-        if again:
-            start_post_session(sid)
+        return again
     except Exception:  # noqa: BLE001
         logger.exception("post-session job failed for %s", sid)
+        with _JOBS_LOCK:  # counted for the sweeper's resume only: a start from a route always runs
+            _PS_FAILS[sid] = _PS_FAILS.get(sid, 0) + 1
+        return False
 
 
 def voice_report_integrity(db, s: PhaseSession) -> bool:
@@ -719,7 +894,7 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
             with db_session() as db:
                 parts = [p for p in db.scalars(select(RecordingPart).where(RecordingPart.session_id == sid)
                                                .order_by(RecordingPart.started_at)) if p.status != "deleted"]
-                busy = any(p.status != "ready" for p in parts)
+                busy = any(p.status in ("recording", "processing") for p in parts)  # `failed` is final
             if not busy or waited >= wait_s:
                 break
             _sleep(poll_s)
@@ -1384,6 +1559,26 @@ def lock_session(db, sid: str, case: bool = True) -> PhaseSession | None:
     return s
 
 
+def lock_case(db, cid: str) -> Case | None:
+    """The case row, re-read and locked until the commit: one completion (or other case-level write) at a time, each
+    seeing what the one before it committed. Same protocol as lock_session (see SESSION_LOCK): call it as the
+    transaction's first locking statement, before any change; a case-only caller takes no session row, so the order
+    case -> session holds. Raises on a pending or already flushed change with config.STRICT_LOCKS, else only logs."""
+    pending = len(db.new) + len(db.dirty) + len(db.deleted)
+    if pending:
+        logger.warning("lock_case with %d pending change(s) for case %s", pending, cid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_case called with pending changes (see SESSION_LOCK)")
+    if db.info.get("flushed_unlocked"):
+        logger.warning("lock_case after a write flushed in its transaction for case %s", cid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_case called after a write was flushed (see SESSION_LOCK)")
+    c = db.scalars(select(Case).where(Case.id == cid).with_for_update(**SESSION_LOCK)
+                   .execution_options(populate_existing=True)).first()
+    db.info["locked"] = True  # a flush from now on follows the order
+    return c
+
+
 def _refresh_from_live(db, s: PhaseSession) -> bool:
     """`_refresh_report_integrity` with the server check's own flag and not_checked list from the stored `live`."""
     live = s.live or {}
@@ -1410,7 +1605,67 @@ def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) 
 
 
 def start_post_session(sid: str, wait_s: float = 0):
-    threading.Thread(target=run_post_session, args=(sid, wait_s), daemon=True).start()
+    with _JOBS_LOCK:
+        _PS_ACTIVE.add(sid)  # before the thread runs: a sweep meanwhile does not start a second one
+    try:
+        threading.Thread(target=run_post_session, args=(sid, wait_s), daemon=True).start()
+    except BaseException:
+        with _JOBS_LOCK:
+            _PS_ACTIVE.discard(sid)
+        raise
+
+
+def _first_note(sid: str, reason: str) -> bool:
+    """True the first time a session is not resumed for this reason (it is logged then, not at every sweep)."""
+    with _JOBS_LOCK:
+        if (sid, reason) in _PS_LOGGED:
+            return False
+        _PS_LOGGED.add((sid, reason))
+        return True
+
+
+def restart_stuck_post_sessions() -> int:
+    """Start again the post-session job of every phase left `evaluating` for POST_SESSION_STUCK_S after its end with no
+    job running here (the backend restarted while it ran). Not a voice phase (the Orchestrator grades it), an OA still
+    waiting for the code runner (oa_regrade starts its job), nor one whose job failed POST_SESSION_MAX_RESUMES times.
+    Returns how many were started."""
+    from . import orchestrator as orch
+    cutoff = now() - timedelta(seconds=POST_SESSION_STUCK_S)
+    ids = []
+    with db_session() as db:  # a plain read: run_post_session locks the rows itself
+        for s in db.scalars(select(PhaseSession).where(PhaseSession.status == "evaluating")):
+            try:  # one odd row (unexpected JSON) never stops the others or the rest of the sweep
+                if orch.is_voice(s) or oa_grading_pending(s):
+                    continue
+                if s.ended_at is None:  # every path to `evaluating` sets it: never guess how old this one is
+                    if _first_note(s.id, "no_end"):
+                        logger.warning("post-session: session %s is evaluating with no end time; not resumed", s.id)
+                elif aware(s.ended_at) < cutoff:
+                    ids.append(s.id)
+            except Exception:  # noqa: BLE001
+                if _first_note(s.id, "check_failed"):
+                    logger.exception("post-session: resume check failed for session %s", s.id)
+    n = 0
+    for sid in ids:
+        with _JOBS_LOCK:  # checked and marked at once: never a second job beside one a normal start marked
+            if sid in _PS_ACTIVE:
+                continue
+            fails = _PS_FAILS.get(sid, 0)
+            if fails < POST_SESSION_MAX_RESUMES:
+                _PS_ACTIVE.add(sid)
+        if fails >= POST_SESSION_MAX_RESUMES:
+            if _first_note(sid, "gave_up"):
+                logger.error("post-session: session %s failed %d times; not resumed again (HR can re-evaluate it)",
+                             sid, fails)
+            continue
+        try:  # one failing start never stops the others or the rest of the sweep
+            start_post_session(sid)
+            n += 1
+        except Exception:  # noqa: BLE001
+            with _JOBS_LOCK:
+                _PS_ACTIVE.discard(sid)
+            logger.exception("post-session: resume failed for session %s", sid)
+    return n
 
 
 def risk_summary(db, s: PhaseSession) -> tuple[str | None, int]:
@@ -1446,9 +1701,32 @@ ROLLUP_TRIES = 3
 
 
 def run_rollup(case_id: str):
-    """Write the case's roll-up. Two runs can overlap (an HR review schedules one, the risk job that follows it another):
-    the input is read again at the write, and a run made from an older input does it again (ROLLUP_TRIES in all), so
-    the slower LLM call of an older run never overwrites a newer roll-up (#33)."""
+    """Write the case's roll-up. One job per case at a time (_ROLLUP_ACTIVE): a roll-up asked while it runs (an HR
+    review, then the risk job that follows it) makes it pass once more, after the write of this pass, so a newer input
+    is never missed. Marked while it runs, so the sweeper (restart_pending_rollups) never starts it a second time."""
+    with _JOBS_LOCK:
+        _ROLLUP_ACTIVE.add(case_id)
+    again, passes = True, 0
+    while again:
+        ok = False
+        try:
+            if passes:  # shown (and, after a restart, resumed) as pending until this pass writes
+                with db_session() as db:
+                    db.get(Case, case_id).rollup_status = "pending"
+            passes += 1
+            _rollup_pass(case_id)
+            ok = True
+        finally:
+            with _JOBS_LOCK:
+                again = ok and case_id in _ROLLUP_AGAIN
+                _ROLLUP_AGAIN.discard(case_id)
+                if not again:
+                    _ROLLUP_ACTIVE.discard(case_id)
+
+
+def _rollup_pass(case_id: str):
+    """One roll-up write. The input is read again at the write, and a pass made from an older input does it again
+    (ROLLUP_TRIES in all), so the slower LLM call of an older input never overwrites a newer roll-up (#33)."""
     try:
         with db_session() as db:
             c = db.get(Case, case_id)
@@ -1475,24 +1753,89 @@ def run_rollup(case_id: str):
             db.get(Case, case_id).rollup_status = "failed"
 
 
-def schedule_rollup(case_id: str):
+def schedule_rollup(case_id: str) -> bool:
+    """Mark the case's roll-up pending and start its job; while its job runs, that job passes once more instead (never
+    two at once, never a request lost). → False when no phase is graded or skipped yet (nothing to roll up)."""
     with db_session() as db:
         c = db.get(Case, case_id)
         if not any(s.status in ("done", "skipped") for s in c.sessions):
-            return
+            return False
         c.rollup_status = "pending"
-    threading.Thread(target=run_rollup, args=(case_id,), daemon=True).start()
+    with _JOBS_LOCK:  # the job's last check of _ROLLUP_AGAIN is under this lock too: it sees this request or has ended
+        if case_id in _ROLLUP_ACTIVE:
+            _ROLLUP_AGAIN.add(case_id)
+            return True
+        _ROLLUP_ACTIVE.add(case_id)  # before the thread runs: a sweep meanwhile does not start a second one
+    try:
+        threading.Thread(target=run_rollup, args=(case_id,), daemon=True).start()
+    except BaseException:
+        with _JOBS_LOCK:
+            _ROLLUP_ACTIVE.discard(case_id)
+        raise
+    return True
+
+
+def restart_pending_rollups() -> int:
+    """Start again the roll-up of every case still `pending` with no job running here (the backend restarted while it
+    ran). Returns how many were started."""
+    with db_session() as db:  # a plain read: the job takes no row lock
+        ids = list(db.scalars(select(Case.id).where(Case.rollup_status == "pending")))
+    n = 0
+    for cid in ids:
+        with _JOBS_LOCK:
+            if cid in _ROLLUP_ACTIVE:
+                continue
+        try:  # one failing start never stops the others or the rest of the sweep
+            n += bool(schedule_rollup(cid))  # a job started between the check and here only gets one more pass
+        except Exception:  # noqa: BLE001
+            logger.exception("roll-up: resume failed for case %s", cid)
+    return n
 
 
 # ─── recordings ──────────────────────────────────────────────────────────────
+
+MAX_PARTS_PER_SESSION = 50  # a candidate token lives 45 days: bound what one link can write to disk
+MAX_CHUNKS_PER_PART = 5000
+MAX_SESSION_MEDIA_BYTES = 3_000_000_000
+FINALIZE_MAX_FAILS = 3      # merges of a part that time out or hit a disk error before it is given up (`failed`)
+PROCESSING_STUCK_S = 900    # a part `processing` this long after its last chunk, with no merge here, lost its merge
+_FIN_ACTIVE: set[str] = set()   # parts being merged in this process (guarded by _JOBS_LOCK)
+_FIN_FAILS: dict[str, int] = {}  # failed merges per part since its last success
+
 
 def part_dir(sid: str) -> str:
     return os.path.join(config.MEDIA_DIR, sid, "rec")
 
 
+def session_media_bytes(sid: str) -> int:
+    """Bytes of every file stored for a session (recordings, frames, thumbnails); 0 when nothing was written yet."""
+    total = 0
+    for root, _dirs, files in os.walk(os.path.join(config.MEDIA_DIR, sid)):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:  # removed while walking
+                pass
+    return total
+
+
 def finalize_part(rid: str):
-    """Concatenate the chunks and remux with ffmpeg so the video can seek (SOW-04 §7)."""
-    with db_session() as db:
+    """Concatenate the chunks and remux with ffmpeg so the video can seek (SOW-04 §7). A timeout or a disk error sends
+    the part back to `recording` (the idle sweep merges it again) until FINALIZE_MAX_FAILS, then `failed`; a merged part
+    drops its raw chunks. Marked in _FIN_ACTIVE while it runs: one merge of a part at a time in this process."""
+    with _JOBS_LOCK:
+        if rid in _FIN_ACTIVE:  # the finish route and a sweep can both start it
+            return
+        _FIN_ACTIVE.add(rid)
+    try:
+        _finalize_part(rid)
+    finally:
+        with _JOBS_LOCK:
+            _FIN_ACTIVE.discard(rid)
+
+
+def _finalize_part(rid: str):
+    with db_session() as db:  # committed before the merge: no lock is held across ffmpeg
         p = db.get(RecordingPart, rid)
         if p is None or p.status not in ("recording", "processing"):
             return
@@ -1501,26 +1844,77 @@ def finalize_part(rid: str):
     d = part_dir(sid)
     raw = os.path.join(d, f"{rid}.raw.webm")
     out = os.path.join(d, f"{rid}.webm")
-    with open(raw, "wb") as f:
-        for i in range(n):
-            cp = os.path.join(d, rid, f"{i:05d}.bin")
-            if os.path.exists(cp):
-                with open(cp, "rb") as c:
-                    shutil.copyfileobj(c, f)
-    ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-c", "copy", out],
-                        capture_output=True, timeout=600).returncode == 0
-    if not ok:
-        shutil.copy(raw, out)  # still plays from the start
-    os.remove(raw)
+    try:
+        with open(raw, "wb") as f:
+            for i in range(n):
+                cp = os.path.join(d, rid, f"{i:05d}.bin")
+                if os.path.exists(cp):
+                    with open(cp, "rb") as c:
+                        shutil.copyfileobj(c, f)
+        ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-c", "copy", out],
+                            capture_output=True, timeout=600).returncode == 0
+        if not ok:
+            shutil.copy(raw, out)  # still plays from the start
+    except (subprocess.TimeoutExpired, OSError):
+        _remove_quietly(raw, out)  # half-written: a retry writes both again from the chunks, which are kept
+        with _JOBS_LOCK:
+            fails = _FIN_FAILS.get(rid, 0) + 1
+            gave_up = fails >= FINALIZE_MAX_FAILS
+            if gave_up:
+                _FIN_FAILS.pop(rid, None)
+            else:
+                _FIN_FAILS[rid] = fails
+        with db_session() as db:
+            p = db.get(RecordingPart, rid)
+            if p is not None and p.status == "processing":
+                p.status = "failed" if gave_up else "recording"
+        if gave_up:  # `failed` is never merged again: logged once
+            logger.exception("recordings: merge of part %s failed %d times; given up", rid, fails)
+        else:
+            logger.warning("recordings: merge of part %s failed (%d); retried by the sweep", rid, fails, exc_info=True)
+        return
+    _remove_quietly(raw)
+    with _JOBS_LOCK:
+        _FIN_FAILS.pop(rid, None)
     with db_session() as db:
         db.get(RecordingPart, rid).status = "ready"
         s = db.get(PhaseSession, sid)
         analysed = s is not None and "server_proctor" in (s.live or {})
         risk = s is not None and s.report is not None and risk_enabled(s)
+    # only once `ready` is committed: a part left `processing` is merged again from these chunks
+    shutil.rmtree(os.path.join(d, rid), ignore_errors=True)
     if analysed or _server_proctor_running(sid):  # a part that came late: the server check runs again
         start_server_proctor(sid)
     elif risk:  # no check to refresh the report: the brain reads the part's final end itself
         start_risk(sid)
+
+
+def _remove_quietly(*paths: str):
+    for path in paths:
+        try:
+            os.remove(path)
+        except OSError:  # never written, or already gone
+            pass
+
+
+def restart_stuck_parts() -> int:
+    """Merge again every part left `processing` PROCESSING_STUCK_S after its last chunk with no merge running here (the
+    backend restarted while it merged). Returns how many merges it started."""
+    cutoff = now() - timedelta(seconds=PROCESSING_STUCK_S)
+    with db_session() as db:
+        ids = list(db.scalars(select(RecordingPart.id).where(RecordingPart.status == "processing",
+                                                             RecordingPart.last_chunk_at < cutoff)))
+    n = 0
+    for rid in ids:
+        try:  # one failing part never stops the others or the rest of the sweep
+            with _JOBS_LOCK:
+                if rid in _FIN_ACTIVE:
+                    continue
+            finalize_part(rid)
+            n += 1
+        except Exception:  # noqa: BLE001
+            logger.exception("recordings: merge resume failed for part %s", rid)
+    return n
 
 
 # ─── background loop: OA sweeper, idle recordings, retention ─────────────────
@@ -1537,7 +1931,26 @@ def sweep_once():
         stale = [p.id for p in db.scalars(select(RecordingPart).where(RecordingPart.status == "recording",
                                                                     RecordingPart.last_chunk_at < idle))]
     for rid in stale:
-        finalize_part(rid)
+        try:  # one failing part never stops the others or the rest of the sweep
+            finalize_part(rid)
+        except Exception:  # noqa: BLE001
+            logger.exception("recordings: merge failed for part %s", rid)
+    try:
+        restart_stuck_parts()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: recording merge resume failed")
+    try:  # before the resume: an OA it completes is marked running by its start
+        regrade_incomplete_oas()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: OA regrade failed")
+    try:  # each resume step on its own: a failure in one never skips the steps after it
+        restart_stuck_post_sessions()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: post-session resume failed")
+    try:
+        restart_pending_rollups()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: roll-up resume failed")
     restart_stuck_server_proctors()
     retention()
 
@@ -1545,7 +1958,9 @@ def sweep_once():
 def retention():
     cutoff = now() - timedelta(days=config.RETENTION_DAYS)
     with db_session() as db:
-        old = db.scalars(select(RecordingPart).where(RecordingPart.status == "ready", RecordingPart.started_at < cutoff)).all()
+        # a `failed` part (merge given up) still holds the candidate's chunks: they go at the same age
+        old = db.scalars(select(RecordingPart).where(RecordingPart.status.in_(("ready", "failed")),
+                                                     RecordingPart.started_at < cutoff)).all()
         for p in old:
             s = db.get(PhaseSession, p.session_id)
             if s and s.case.legal_hold:

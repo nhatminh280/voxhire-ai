@@ -6,6 +6,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { client, errText } from '../lib/api.js'
 import { LANG_LABEL, mmss } from '../lib/format.js'
+import { createOnce } from '../lib/once.js'
 import { MONACO_LANG } from '../lib/monaco.js'
 import { useProctoring } from '../lib/proctor.js'
 import { useRecorder } from '../lib/recorder.js'
@@ -110,14 +111,21 @@ export default function OATest({ sid, token, info, stream, onDone }) {
     await Promise.all(pending.map(({ id, run }) => { clearTimeout(id); return run() }))
   }, [])
 
-  const submit = useCallback(async (auto) => {
-    if (finished.current) return
-    setSubmitting(true)
-    try { await flush() } catch { /* best effort */ }
-    try { await api.post(`/c/${sid}/oa/submit`) } catch (e) { if (e.status !== 409) { setSubmitting(false); toast(errText(e), true); return } }
-    finished.current = true
-    if (auto) toast('Time is up — your test was submitted.')
-    onDone()
+  // Single flight: the 500 ms clock re-fires the overdue submit and the button can be double-clicked, so one request
+  // runs at a time; a failed attempt toasts once and re-opens the guard so the next tick (or click) retries.
+  const once = useRef(createOnce())
+  const submit = useCallback((auto) => {
+    if (finished.current) return undefined
+    return once.current.run(async () => {
+      setSubmitting(true)
+      try { await flush() } catch { /* best effort */ }
+      try { await api.post(`/c/${sid}/oa/submit`) } catch (e) {
+        if (e.status !== 409) { setSubmitting(false); toast(errText(e), true); once.current.reset(); return }
+      }
+      finished.current = true
+      if (auto) toast('Time is up — your test was submitted.')
+      onDone()
+    })
   }, [api, sid, flush, onDone, toast])
 
   useEffect(() => {

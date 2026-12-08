@@ -91,7 +91,8 @@ def is_voice(s: PhaseSession) -> bool:
     o = (s.live or {}).get("orch") or {}
     if "voice" in o:
         return bool(o["voice"])
-    return config.voice_screening()
+    # R2 removes the language check once the interviewer speaks English.
+    return config.voice_screening() and (s.case.language or "en") == "vi"
 
 
 def lock_web_speech(s: PhaseSession):

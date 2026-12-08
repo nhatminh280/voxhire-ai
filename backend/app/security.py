@@ -9,6 +9,8 @@ import jwt
 from fastapi import Depends, Header, HTTPException, Query
 
 from . import config
+from .db import get_db
+from .entities import User
 
 
 def hash_password(pw: str) -> str:
@@ -49,8 +51,18 @@ def decode(token: str) -> dict:
         raise HTTPException(401, "invalid_token")
 
 
-def hr_token(user_id: str) -> str:
-    return encode({"scope": "hr", "sub": user_id}, 60 * 24 * 7)
+def pw_fingerprint(password_hash: str) -> str:
+    """Short digest of the stored hash: changes with every password change, reveals nothing useful."""
+    return sha256(password_hash)[:16]
+
+
+def hr_token(user_id: str, password_hash: str) -> str:
+    return encode({"scope": "hr", "sub": user_id, "pwf": pw_fingerprint(password_hash)}, 60 * 24 * 7)
+
+
+def events_ticket(user_id: str, password_hash: str) -> str:
+    """Opens only the HR live stream; goes in a URL (EventSource cannot send headers), so it is not a login."""
+    return encode({"scope": "events", "sub": user_id, "pwf": pw_fingerprint(password_hash)}, 60 * 12)
 
 
 def candidate_token(session_id: str, case_id: str, version: int) -> str:
@@ -76,13 +88,17 @@ class Actor:
         return self.sub
 
 
-def actor(authorization: str = Header(default=""), token: str = Query(default="")) -> Actor:
+def actor(authorization: str = Header(default=""), token: str = Query(default=""), db=Depends(get_db)) -> Actor:
     raw = authorization.removeprefix("Bearer ").strip() or token
     if not raw:
         raise HTTPException(401, "missing_token")
     c = decode(raw)
     if c.get("scope") not in ("hr", "candidate", "interviewer"):
         raise HTTPException(401, "invalid_token")
+    if c["scope"] == "hr":  # a password change (or a token minted before pwf existed) revokes the token
+        u = db.get(User, c["sub"])
+        if not u or c.get("pwf") != pw_fingerprint(u.password_hash):
+            raise HTTPException(401, "token_revoked")
     return Actor(c["scope"], c["sub"], c)
 
 

@@ -53,7 +53,7 @@ function BankPicker({ api, sid, onShow, disabled }) {
   const [sel, setSel] = useState('')
   const [preview, setPreview] = useState(false)
   useEffect(() => {
-    api.get(`/room/${sid}/bank`).catch((e) => (e.status === 404 ? api.get('/bank/problems?kind=dsa') : Promise.reject(e)))
+    api.get(`/room/${sid}/bank`)
       .then(setList).catch((e) => { setList([]); setNote(e.status === 403 ? 'The problem bank is not available to this link.' : errText(e)) })
   }, [api, sid])
   if (!list) return <div className="skeleton" style={{ height: 38 }} />

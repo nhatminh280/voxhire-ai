@@ -66,7 +66,7 @@ export default function Bank() {
             <div className="row gap-4">
               <Button size="sm" variant="ghost" onClick={() => setPreview(p)}>preview</Button>
               {p.status === 'approved' && <Button size="sm" variant="ghost" onClick={() => setEdit(p)}>edit</Button>}
-              {p.status === 'draft' && <Button size="sm" variant="primary" onClick={async () => { await hr.post(`/bank/problems/${p.ref}/approve`); toast('Approved'); load() }}>approve</Button>}
+              {p.status === 'draft' && <Button size="sm" variant="primary" onClick={async () => { try { await hr.post(`/bank/problems/${p.ref}/approve`); toast('Approved'); load() } catch (e) { toast(errText(e), true) } }}>approve</Button>}
             </div>
           </div>))}</div>
       )}

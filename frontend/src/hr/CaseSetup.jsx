@@ -1,12 +1,12 @@
 // ONE screen per candidate (SOW-08 §2): candidate block on top, progress Phase 1 → 2 → 3, the phase panel.
 // /interviews/new renders the same screen with the phases greyed until the candidate is saved.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { errText, hr } from '../lib/api.js'
 import { fmtTime } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
 import { PHASE_TITLE, STATE_LABEL } from '../lib/phase.js'
-import { Button, Pill, useToast } from '../components/ui.jsx'
+import { Button, LoadError, Pill, useToast } from '../components/ui.jsx'
 import CandidateBlock from './case/CandidateBlock.jsx'
 import DeleteDraft from './case/DeleteDraft.jsx'
 import PhasePanel from './case/PhasePanel.jsx'
@@ -43,22 +43,28 @@ export default function CaseSetup() {
   const nav = useNavigate()
   const toast = useToast()
   const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const shown = useRef(false) // the case is on screen: a failed refresh then only toasts
   const [active, setActive] = useState(null)
   const load = useCallback(() => {
     if (!id) return
     hr.get(`/cases/${id}`).then((c) => {
       setData(c)
+      shown.current = true
+      setError(null)
       setActive((a) => a ?? (c.sessions.find((s) => !(s.state === 'done' && s.hr_decision === 'pass') && s.state !== 'skipped')?.order || 3))
-    }).catch((e) => toast(errText(e), true))
+    }).catch((e) => { if (shown.current) toast(errText(e), true); else setError(errText(e)) })
   }, [id]) // eslint-disable-line
-  useEffect(() => { setData(null); setActive(null); load() }, [load])
+  useEffect(() => { shown.current = false; setData(null); setActive(null); setError(null); load() }, [load])
   useHrEvents((e) => {
     load()
     if (e.type === 'reschedule_requested') toast('A candidate asked for another time')
     if (e.type === 'report_ready') toast('A phase report is ready')
   }, id)
 
-  if (id && !data) return <div className="page"><div className="skeleton" style={{ height: 160 }} /></div>
+  if (id && !data) {
+    return <div className="page">{error ? <LoadError message={error} onRetry={() => { setError(null); load() }} /> : <div className="skeleton" style={{ height: 160 }} />}</div>
+  }
   const s = data?.sessions.find((x) => x.order === active)
   return (
     <div className="page">
