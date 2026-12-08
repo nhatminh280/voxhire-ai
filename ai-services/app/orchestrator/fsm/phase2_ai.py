@@ -62,10 +62,20 @@ CLOSING_TRIGGERS = frozenset({"closing_start", "closing_answer"})  # structure v
 # phrase must say it outright ("không ạ" alone ends many real questions: "...remote không ạ?"),
 # and a bare "no" only counts as the WHOLE utterance.
 _DONE_ASKING = ("không có câu hỏi", "không còn câu hỏi", "hết câu hỏi", "không có thắc mắc",
-                "không còn thắc mắc", "no more questions", "no questions", "that's all", "nothing else")
+                "không còn thắc mắc", "no more questions", "no questions", "that's all", "nothing else",
+                "don't have any questions", "don't have any more questions", "do not have any questions",
+                "do not have any more questions")
+# English replies that only mean "done" as the WHOLE utterance ("I'm good at Python, ..." is not one), with an
+# optional "no"/"nope" before and "thanks"/"thank you" after: "No, I'm good, thanks." / "That's it, thank you."
+_DONE_SHORT_EN = frozenset(
+    f"{pre}{core}{post}"
+    for pre in ("", "no ", "nope ")
+    for core in ("i'm good", "i'm all set", "that's it")
+    for post in ("", " thanks", " thank you", " thank you so much", " thanks a lot")
+)
 _DONE_SHORT = frozenset({"không", "dạ không", "không ạ", "dạ không ạ", "không có", "dạ không có",
                          "dạ không có ạ", "không có ạ", "hết rồi", "dạ hết rồi", "hết rồi ạ", "no",
-                         "no thanks", "no thank you", "nope"})
+                         "no thanks", "no thank you", "nope"}) | _DONE_SHORT_EN
 
 MIC_OFF = "Hình như micro của bạn đang tắt, bạn bật lên giúp mình nhé."  # S2 (user's wording)
 MIC_OFF_EN = "It looks like your microphone is off. Could you turn it on for me?"
@@ -397,7 +407,7 @@ def _review_asked(c: InterviewContext) -> bool:
 
 def is_done_asking(text: str) -> bool:
     """Closing part: the candidate says they have no (more) questions."""
-    low = " ".join(text.lower().replace(",", " ").replace(".", " ").replace("!", " ").split())
+    low = " ".join(text.lower().replace("\u2019", "'").replace(",", " ").replace(".", " ").replace("!", " ").split())
     if "?" in low:
         return False  # still asking something
     return low in _DONE_SHORT or any(p in low for p in _DONE_ASKING)

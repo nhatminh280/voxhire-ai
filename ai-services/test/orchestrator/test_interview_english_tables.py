@@ -227,3 +227,20 @@ def test_detect_en_no_overtrigger_on_answers():
     assert detect_en.admits_unknown("I don't know Redis well but I used Memcached") is False
     assert detect_en.reply_to_check("next, I would add an index") == ""
     assert detect_en.reply_to_check("I think so") == ""
+
+
+@pytest.mark.parametrize("q", ["How would you rank matches in a dating app?",
+                               "How did you validate the disease prediction model?",
+                               "Which database backed the wedding platform you built?",
+                               "How did the dating platform handle abuse reports?",
+                               "What features fed your disease detection pipeline?"])
+def test_english_guard_product_phrases_not_personal(q):
+    # F5: a personal word naming a product or model is a technical topic
+    assert "personal_topic" not in check_rules(q, "dig", ("dig",), [], "en")
+
+
+@pytest.mark.parametrize("q", ["Are you dating anyone right now?", "Do you have any disease?",
+                               "When is your wedding?", "Have you had any illness this year?",
+                               "Is your wedding soon?", "Does your religion affect project deadlines?"])
+def test_english_guard_personal_phrases_still_blocked(q):
+    assert "personal_topic" in check_rules(q, "dig", ("dig",), [], "en")

@@ -50,6 +50,26 @@ _EXCLUDED_EN = (
     "health check", "health checks", "healthcheck", "medical record", "medical records", "medical device",
     "child process", "child processes", "child node", "child nodes", "column family", "column families",
 )
+# A personal-looking word right before a product noun names a product, model or dataset ("dating app", "disease
+# prediction model", "wedding platform"): that span is blanked out first. "Are you dating anyone", "any disease?",
+# "your wedding" have no product noun right after the word, so they still block.
+_PRODUCT_WORDS_EN = (
+    "dating", "wedding", "weddings", "marriage", "disease", "diseases", "illness", "illnesses", "pregnancy",
+    "maternity", "parental leave", "sick leave", "disability", "birthday",
+)
+_PRODUCT_NOUNS_EN = (
+    "app", "apps", "application", "applications", "platform", "platforms", "site", "sites", "website",
+    "websites", "service", "services", "system", "systems", "product", "products", "startup", "marketplace",
+    "model", "models", "prediction", "predictions", "detection", "classifier", "classification", "dataset",
+    "datasets", "data", "pipeline", "pipelines", "api", "apis", "feature", "features", "module", "tracker",
+    "tracking", "portal", "engine", "algorithm", "database", "schema", "software", "chatbot", "bot", "booking",
+    "planning", "planner", "matching", "recommendation", "recommendations", "reminder", "reminders", "registry",
+    "dashboard", "analytics",
+)
+_PRODUCT_USE_EN = re.compile(
+    rf"(?<!\w)(?:{'|'.join(map(re.escape, _PRODUCT_WORDS_EN))})\s+"
+    rf"(?:{'|'.join(map(re.escape, _PRODUCT_NOUNS_EN))})(?!\w)"
+)
 _WRONG_LANGUAGE_OK = ("résumé", "café", "naïve", "cliché", "fiancé", "fiancée")
 _CODE_SYMBOLS = re.compile(r"[`^\[\]{}]|==|[^\W\d_]_[^\W\d_]")
 
@@ -110,6 +130,7 @@ def _check_rules_en(
     hay = fold(text)
     for phrase in _EXCLUDED_EN:
         hay = re.sub(rf"(?<!\w){re.escape(phrase)}(?!\w)", " ", hay)
+    hay = _PRODUCT_USE_EN.sub(" ", hay)
     if contains_phrase(hay, _PERSONAL_EN):
         reasons.append("personal_topic")
     draft = _words(text)
