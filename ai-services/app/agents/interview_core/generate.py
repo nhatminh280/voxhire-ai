@@ -129,6 +129,7 @@ def generate(
             answer, record = client.call_with_record(
                 agent, messages, result_type, interview_id=interview_id,
                 provider_rotate=rotate, provider_ignore=ignore,
+                timeout_s=budget.time_left(),
             )
         except _RETRYABLE as exc:
             _note(exc, errors, call_ids)

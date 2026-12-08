@@ -26,7 +26,7 @@ from app.contracts import (
 )
 from app.agents.interview_core.context import build_context
 from app.agents.interview_core.detect import detect
-from app.agents.interview_core.generate import GenerationFailed, TurnBudget, generate
+from app.agents.interview_core.generate import MIN_CALL_WINDOW_S, GenerationFailed, TurnBudget, generate
 from app.agents.interview_core.guard import GuardOutcome, run_guard
 from app.agents.interview_core.lines import (
     CLOSING_DEFER,
@@ -247,9 +247,10 @@ class LiveInterview:
         context_text: str, budget: TurnBudget, interview_id: str,
     ) -> GuardOutcome:
         """One guard run inside the budget; with no guard call left only hard rules run."""
-        client = self._client if budget.guard_left() > 0 and budget.time_left() > 0 else None
+        client = self._client if budget.guard_left() > 0 and budget.time_left() >= MIN_CALL_WINDOW_S else None
         budget.spend_guard()
-        return run_guard(text, move, allowed, earlier, context_text, client, self._rules, interview_id)
+        return run_guard(text, move, allowed, earlier, context_text, client, self._rules, interview_id,
+                         timeout_s=budget.time_left())
 
     @staticmethod
     def _failed_in_a_row(ctx: InterviewContext) -> int:
