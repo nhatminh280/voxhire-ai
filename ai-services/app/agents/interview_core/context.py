@@ -11,7 +11,7 @@ import re
 import unicodedata
 
 from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewState, QaQuestion, QuestionLog, SessionPhase, TranscriptTurn
-from app.agents.interview_core.detect import detect
+from app.agents.interview_core.language import Lang, detect_for, session_language
 from app.agents.interview_core.moves import has_kinds
 from app.agents.interview_core.policy import counted_followups, followup_limit
 from app.agents.interview_core.scripted import qa_progress
@@ -19,10 +19,99 @@ from app.orchestrator.fsm import RE_ASK_MOVES, planned_qa
 from app.orchestrator.config import InterviewRules
 
 _LEVEL = {Difficulty.easy: "dễ", Difficulty.medium: "vừa", Difficulty.hard: "khó"}
+_LEVEL_EN = {Difficulty.easy: "easy", Difficulty.medium: "medium", Difficulty.hard: "hard"}
 _CODE_PHASES = (SessionPhase.coding, SessionPhase.project)
 _NOT_ASKED = ("hint", "think_aloud", "explain", "review")  # own counters or scripted lines, not "đã hỏi"
 _CV_FALLBACK_CHARS = 300
 _KINDS_SHOWN = 12  # Claude chọn: the kinds line stays short in a long session
+
+# The context text in each session language; the Vietnamese one is the benchmark layout above, the English one
+# mirrors it label for label.
+_TEXT: dict[Lang, dict[str, str]] = {
+    "vi": {
+        "position": "- **Vị trí:** {position}. JD: {jd}.",
+        "skill": "K{n} {skill}",
+        "current": '▶ **{label}** — câu chính: "{text}"',
+        "plan": "- **Kế hoạch:** {parts}.",
+        "probe": "- Hướng hỏi tiếp gợi ý: {probe}",
+        "turns": "\n\n**Lượt thoại**\n",
+        "followups": "hỏi tiếp K{n}: {used}/{limit}",
+        "nudges": "nhắc im lặng đã dùng: {n}/1",
+        "redirects": "kéo về đã dùng: {n}/1",
+        "left": "còn {left}",
+        "last": "câu cuối",
+        "status": "- **Trạng thái:** {parts}.",
+        "kinds": "- **Kiểu hỏi tiếp đã dùng:** {kinds} (gần nhất: {latest}).",
+        "candidate": "**ƯV:**",
+        "agent_followup": "**Agent (hỏi tiếp {n}):**",
+        "agent_reask": "**Agent (nhắc lại):**",
+        "silence": "*[im lặng {gap} giây]*",
+        "ran": ", đã chạy {mss}",
+        "part": "- **Phần:** {part}, bài {n}/{total} ({level}, {minutes}'){ran} · Python · {position}.",
+        "statement": "- **Đề:** {statement}",
+        "reply": ' → ƯV: "{reply}"',
+        "none_asked": "chưa có",
+        "think": "- **Nhắc nói to đã dùng:** {n}/{limit}",
+        "event": "- **Sự kiện:** {event}.",
+        "said": "- **Lời ƯV:** {said}",
+        "said_none": "(không có)",
+        "hints": "- **Gợi ý đã dùng:** {n}/{limit}{hints} · **Đã hỏi trong bài:** {asked}.",
+        "test_none": "- **Test:** chưa chạy.",
+        "test_now": "vừa chạy",
+        "test_fail": " Fail: {input} mong đợi {expected}, nhận {got}.",
+        "test": "- **Test ({when}):** {passed}/{total} pass.{fails}",
+        "ev_silence": "im lâu",
+        "ev_fail": "test fail",
+        "ev_pass": "vừa chạy code, test qua hết",
+        "ev_hint": "ƯV xin gợi ý",
+        "ev_asks": "ƯV hỏi",
+        "ev_says": "ƯV nói",
+    },
+    "en": {
+        "position": "- **Position:** {position}. JD: {jd}.",
+        "skill": "S{n} {skill}",
+        "current": '▶ **{label}** — main question: "{text}"',
+        "plan": "- **Plan:** {parts}.",
+        "probe": "- Suggested follow-up direction: {probe}",
+        "turns": "\n\n**Turns**\n",
+        "followups": "follow-ups S{n}: {used}/{limit}",
+        "nudges": "silence nudges used: {n}/1",
+        "redirects": "redirects used: {n}/1",
+        "left": "{left} left",
+        "last": "last question",
+        "status": "- **Status:** {parts}.",
+        "kinds": "- **Follow-up kinds used:** {kinds} (latest: {latest}).",
+        "candidate": "**Candidate:**",
+        "agent_followup": "**Agent (follow-up {n}):**",
+        "agent_reask": "**Agent (re-ask):**",
+        "silence": "*[silent for {gap} seconds]*",
+        "ran": ", running for {mss}",
+        "part": "- **Part:** {part}, problem {n}/{total} ({level}, {minutes}'){ran} · Python · {position}.",
+        "statement": "- **Problem:** {statement}",
+        "reply": ' → Candidate: "{reply}"',
+        "none_asked": "none yet",
+        "think": "- **Think-aloud reminders used:** {n}/{limit}",
+        "event": "- **Event:** {event}.",
+        "said": "- **Candidate said:** {said}",
+        "said_none": "(nothing)",
+        "hints": "- **Hints used:** {n}/{limit}{hints} · **Asked in this problem:** {asked}.",
+        "test_none": "- **Test:** not run yet.",
+        "test_now": "just run",
+        "test_fail": " Fail: {input} expected {expected}, got {got}.",
+        "test": "- **Test ({when}):** {passed}/{total} pass.{fails}",
+        "ev_silence": "long silence",
+        "ev_fail": "test fail",
+        "ev_pass": "just ran the code, all tests passed",
+        "ev_hint": "candidate asks for a hint",
+        "ev_asks": "candidate asks",
+        "ev_says": "candidate speaks",
+    },
+}
+
+
+def _text(ctx: InterviewContext) -> dict[str, str]:
+    """The context labels of the session's language."""
+    return _TEXT[session_language(ctx)]
 
 
 def build_context(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
@@ -53,24 +142,25 @@ def _left(seconds: float) -> str:
 
 def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     p = qa_progress(ctx)
+    T = _text(ctx)
     planned = planned_qa(ctx)  # B11: the HR-approved set when there is one (same list as qa_progress)
-    head = [f"- **Vị trí:** {ctx.request.position}. JD: "
-            f"{', '.join(s.name for s in ctx.plan.jd_skills) if ctx.plan else ''}."]
+    head = [T["position"].format(position=ctx.request.position,
+                                 jd=", ".join(s.name for s in ctx.plan.jd_skills) if ctx.plan else "")]
     cv = _cv(ctx, p.current_main)
     if cv:
         head.append(f"- **CV:** {cv}")
     parts = []
     for i, q in enumerate(planned):
-        label = f"K{i + 1} {q.skill}"
+        label = T["skill"].format(n=i + 1, skill=q.skill)
         if p.current_index is not None and i < p.current_index:
             parts.append(f"✓ {label}")
         elif i == p.current_index:
-            parts.append(f'▶ **{label}** — câu chính: "{q.text}"')
+            parts.append(T["current"].format(label=label, text=q.text))
         else:
             parts.append(f"○ {label}")
-    head.append(f"- **Kế hoạch:** {' · '.join(parts)}.")
+    head.append(T["plan"].format(parts=" · ".join(parts)))
     if p.current_main and p.current_main.probe:
-        head.append(f"- Hướng hỏi tiếp gợi ý: {p.current_main.probe}")
+        head.append(T["probe"].format(probe=p.current_main.probe))
     head.append(_status(ctx, trigger, rules, p))
     kinds = _kinds_used(ctx, rules)
     if kinds:
@@ -80,7 +170,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
 
     def render() -> str:
         lines = [f"{n}. {t[0]}" for n, t in enumerate(turns, 1)]
-        return "\n".join(head) + "\n\n**Lượt thoại**\n" + "\n".join(lines) + "\n"
+        return "\n".join(head) + T["turns"] + "\n".join(lines) + "\n"
 
     # Oldest turns go first; every turn from the current main question on is protected.
     while _words(render()) > rules.context_word_cap:
@@ -130,16 +220,17 @@ def _status(ctx: InterviewContext, trigger: str, rules: InterviewRules, p) -> st
     nudges = sum(1 for q in since if q.move == "nudge" or q.trigger == "qa_silence")
     redirects = sum(1 for q in since if q.move == "redirect")
     index = p.current_index if p.current_index is not None else p.asked_main
-    parts = [f"hỏi tiếp K{index + 1}: {len(counted)}/{followup_limit(p.current_main, rules)}"]
+    T = _text(ctx)
+    parts = [T["followups"].format(n=index + 1, used=len(counted), limit=followup_limit(p.current_main, rules))]
     if trigger == "qa_silence" or nudges > 0:
-        parts.append(f"nhắc im lặng đã dùng: {nudges}/1")
+        parts.append(T["nudges"].format(n=nudges))
     if redirects > 0:
-        parts.append(f"kéo về đã dùng: {redirects}/1")
+        parts.append(T["redirects"].format(n=redirects))
     if ctx.deadline is not None and ctx.turn_requested_at is not None:
-        parts.append(f"còn {_left(ctx.deadline - ctx.turn_requested_at)}")
+        parts.append(T["left"].format(left=_left(ctx.deadline - ctx.turn_requested_at)))
     if ctx.qa_last_question:
-        parts.append("câu cuối")
-    return f"- **Trạng thái:** {' · '.join(parts)}."
+        parts.append(T["last"])
+    return T["status"].format(parts=" · ".join(parts))
 
 
 def _kinds_used(ctx: InterviewContext, rules: InterviewRules) -> str | None:
@@ -149,7 +240,7 @@ def _kinds_used(ctx: InterviewContext, rules: InterviewRules) -> str | None:
     used = [q.kind for q in ctx.question_log if q.phase == SessionPhase.qa and q.kind][-_KINDS_SHOWN:]
     if not used:
         return None
-    return f"- **Kiểu hỏi tiếp đã dùng:** {', '.join(used)} (gần nhất: {used[-1]})."
+    return _text(ctx)["kinds"].format(kinds=", ".join(used), latest=used[-1])
 
 
 def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bool]]:
@@ -164,6 +255,7 @@ def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bo
     reask_at = {q.turn_index for q in p.since_main if q.move in RE_ASK_MOVES
                 and q.turn_index is not None}
     main_ids = {q.turn_index for q in mains}
+    T = _text(ctx)
 
     if main_idx is not None:
         before = [(i, t) for i, t in qa if i < main_idx]
@@ -174,18 +266,18 @@ def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bo
     out = []
     for i, t in kept:
         if t.role == "candidate":
-            label = "**ƯV:**"
+            label = T["candidate"]
         elif i in follow_pos and i not in main_ids:
-            label = f"**Agent (hỏi tiếp {follow_pos[i]}):**"
+            label = T["agent_followup"].format(n=follow_pos[i])
         elif i in reask_at and i not in main_ids:
-            label = "**Agent (nhắc lại):**"
+            label = T["agent_reask"]
         else:
             label = "**Agent:**"
         out.append((f"{label} {t.content}", i, main_idx is not None and i >= main_idx))
     if trigger == "qa_silence" and kept and kept[-1][1].role == "agent":
         gap = _silence(ctx, kept[-1][1])
         if gap is not None:
-            out.append((f"*[im lặng {gap} giây]*", -1, True))
+            out.append((T["silence"].format(gap=gap), -1, True))
     return out
 
 
@@ -206,11 +298,13 @@ def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     spec = ctx.directive.problems[ctx.problem_index]
     problem = ctx.assignment.problems[ctx.problem_index]
     part = "project" if ctx.directive.coding_mode == CodingMode.project else "coding interview"
-    ran = f", đã chạy {_mss(now - started)}" if now is not None and started is not None else ""
+    T = _text(ctx)
+    level = (_LEVEL_EN if session_language(ctx) == "en" else _LEVEL)[spec.difficulty]
+    ran = T["ran"].format(mss=_mss(now - started)) if now is not None and started is not None else ""
     lines = [
-        f"- **Phần:** {part}, bài {ctx.problem_index + 1}/{len(ctx.directive.problems)} "
-        f"({_LEVEL[spec.difficulty]}, {spec.minutes}'){ran} · Python · {ctx.request.position}.",
-        f"- **Đề:** {' '.join(problem.statement.split())}",
+        T["part"].format(part=part, n=ctx.problem_index + 1, total=len(ctx.directive.problems), level=level,
+                         minutes=spec.minutes, ran=ran, position=ctx.request.position),
+        T["statement"].format(statement=" ".join(problem.statement.split())),
         "- **Code:**",
         "  ```python",
         *[f"  {ln}" if ln else "" for ln in ctx.latest_code.splitlines()],
@@ -248,26 +342,26 @@ def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     hint_text = ""
     for q in hints:
         r = replies(q.turn_index)
-        hint_text += f' — {at(q)}Agent: "{q.text}"' + (f' → ƯV: "{r}"' if r else "")
+        hint_text += f' — {at(q)}Agent: "{q.text}"' + (T["reply"].format(reply=r) if r else "")
 
     def asked_line(items: list[QuestionLog]) -> str:
         parts = []
         for q in items:
             r = replies(q.turn_index)
-            parts.append(f'{at(q)}"{q.text}"' + (f' → ƯV: "{r}"' if r else ""))
-        return "; ".join(parts) if parts else "chưa có"
+            parts.append(f'{at(q)}"{q.text}"' + (T["reply"].format(reply=r) if r else ""))
+        return "; ".join(parts) if parts else T["none_asked"]
 
     tail = [
-        f"- **Nhắc nói to đã dùng:** {think}/{rules.think_aloud_per_problem}"
+        T["think"].format(n=think, limit=rules.think_aloud_per_problem)
         if think > 0 or trigger == "coding_silence" else None,
-        f"- **Sự kiện:** {_event(ctx, trigger, heard)}.",
-        f"- **Lời ƯV:** {said or '(không có)'}",
+        T["event"].format(event=_event(ctx, trigger, heard)),
+        T["said"].format(said=said or T["said_none"]),
     ]
     tail = [ln for ln in tail if ln]
 
     def render(items: list[QuestionLog]) -> str:
-        hint_line = (f"- **Gợi ý đã dùng:** {len(hints)}/{rules.hints_per_problem}{hint_text}"
-                     f" · **Đã hỏi trong bài:** {asked_line(items)}.")
+        hint_line = T["hints"].format(n=len(hints), limit=rules.hints_per_problem, hints=hint_text,
+                                      asked=asked_line(items))
         return "\n".join(lines + [hint_line] + tail) + "\n"
 
     while _words(render(asked)) > rules.context_word_cap and len(asked) > 1:
@@ -277,26 +371,28 @@ def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
 
 def _test_line(ctx: InterviewContext, trigger: str) -> str:
     run = ctx.last_run
+    T = _text(ctx)
     if run is None:
-        return "- **Test:** chưa chạy."
+        return T["test_none"]
     if trigger == "code_run" or ctx.problem_started_at is None:
-        when = "vừa chạy"
+        when = T["test_now"]
     else:
         when = _mss(run.ts - ctx.problem_started_at)
-    fails = "".join(f" Fail: {f.input} mong đợi {f.expected}, nhận {f.got}." for f in run.failures)
-    return f"- **Test ({when}):** {run.passed}/{run.total} pass.{fails}"
+    fails = "".join(T["test_fail"].format(input=f.input, expected=f.expected, got=f.got) for f in run.failures)
+    return T["test"].format(when=when, passed=run.passed, total=run.total, fails=fails)
 
 
 def _event(ctx: InterviewContext, trigger: str, said: str) -> str:
+    T = _text(ctx)
     if trigger == "coding_silence":
-        return "im lâu"
+        return T["ev_silence"]
     if trigger == "code_run":
         run = ctx.last_run
         failed = run is not None and (run.failures or run.passed < run.total)
-        return "test fail" if failed else "vừa chạy code, test qua hết"
-    found = detect(said)
+        return T["ev_fail"] if failed else T["ev_pass"]
+    found = detect_for(session_language(ctx)).detect(said)
     if "hint_request" in found:
-        return "ƯV xin gợi ý"
+        return T["ev_hint"]
     if "company_question" in found or "?" in said:
-        return "ƯV hỏi"
-    return "ƯV nói"
+        return T["ev_asks"]
+    return T["ev_says"]

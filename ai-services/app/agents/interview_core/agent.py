@@ -25,19 +25,10 @@ from app.contracts import (
     SessionPhase,
 )
 from app.agents.interview_core.context import build_context
-from app.agents.interview_core.detect import detect
 from app.agents.interview_core.generate import MIN_CALL_WINDOW_S, GenerationFailed, TurnBudget, generate
 from app.agents.interview_core.guard import GuardOutcome, run_guard
-from app.agents.interview_core.lines import (
-    CLOSING_DEFER,
-    CLOSING_INVITE,
-    CODING_HINT_FALLBACK,
-    CODING_SAFE_LINE,
-    CODING_SAFE_LINE_2,
-    HINT_REFUSAL_QA,
-    REGEN_REASONS,
-    ask_back_fallback_line,
-)
+from app.agents.interview_core.language import Lang, detect_for, lines_for, session_language
+from app.agents.interview_core.lines import REGEN_REASONS
 from app.agents.interview_core.moves import KIND_MOVES, has_focus, has_kinds, turn_model
 from app.agents.interview_core.policy import (
     Generate, Scripted, Silent, ANSWERS_QUESTION_NOTE, ask_back_free, answers_question_note, bridge_for, decide,
@@ -53,6 +44,7 @@ logger = logging.getLogger(__name__)
 _ERROR_TYPE = re.compile(r"(?:^|; )(Llm\w{1,30}):")  # "Type: text; Type: text" -> type names only
 
 TAIL = "\n\nHãy chọn nước đi và câu nói tiếp theo của bạn."
+_TAIL: dict[Lang, str] = {"vi": TAIL, "en": "\n\nChoose your move and your next line."}
 _GENERATED = QuestionSource.generated
 
 
@@ -76,6 +68,46 @@ Quy tắc:
 - Nếu ứng viên nói đã hết câu hỏi: answer là một câu cảm ơn ngắn và done=true.
 Trả về JSON: {"answer": "...", "done": false}"""
 
+_CLOSING_SYS_EN = """You are the company's interviewer, in the FINAL PART of the interview: the candidate asks
+questions.
+Rules:
+- Answer only from the COMPANY FACTS below. Do not make up salary, benefits, dates, interview results
+  or anything else that is not in the list.
+- A question the facts do not cover: say the HR team will get back to the candidate by email.
+- Speak naturally, at most 2 sentences, as "I" to "you", then ask "Do you have any other questions?".
+- If the candidate says they have no more questions: answer is one short thank-you sentence and done=true.
+Always reply in English.
+Return JSON: {"answer": "...", "done": false}"""
+
+# The closing call in each session language: system prompt, speaker names, the no-facts line and the user message
+_CLOSING: dict[Lang, dict[str, str]] = {
+    "vi": {"system": _CLOSING_SYS, "candidate": "Ứng viên", "agent": "Bạn",
+           "no_facts": "(không có — mọi câu hỏi đều chuyển cho HR)",
+           "user": "THÔNG TIN CÔNG TY:\n{known}\n\nHỘI THOẠI:\n{talk}"},
+    "en": {"system": _CLOSING_SYS_EN, "candidate": "Candidate", "agent": "You",
+           "no_facts": "(none: every question goes to HR)",
+           "user": "COMPANY FACTS:\n{known}\n\nCONVERSATION:\n{talk}"},
+}
+
+# Told to the model in an English session when the guard blocks its draft (same codes as ``lines.REGEN_REASONS``)
+_REGEN_REASONS_EN: dict[str, str] = {
+    "too_long": "the line is too long, say it shorter (at most 35 words)",
+    "not_one_question": "the line must have exactly one question mark, that is exactly one question",
+    "imperative": "do not open with a command such as \"Please explain\", ask naturally",
+    "personal_topic": "the line touches the candidate's private life, ask only about their professional skills",
+    "repeats_earlier": "the line is almost the same as a question already asked, ask about something else",
+    "move_not_allowed": "this move is not allowed at the current step, choose another move",
+    "calls_em": "address the candidate as \"you\"",
+    "code_symbols": "the line is read aloud, so do not use code symbols, say it in words",
+    "llm": "the checker found the line breaks a questioning rule (for example hinting at the answer or leading)",
+    "wrong_language": "the line is not in English, the interview is conducted in English",
+}
+_REGEN: dict[Lang, tuple[dict[str, str], str]] = {
+    "vi": (REGEN_REASONS, "Câu vừa rồi bị chặn vì: {reasons}. Hãy chọn lại nước đi và viết câu khác tránh các lỗi đó."),
+    "en": (_REGEN_REASONS_EN, "Your last line was blocked because: {reasons}. "
+                              "Choose your move again and write a different line that avoids these problems."),
+}
+
 
 class LiveInterview:
     """LLM-backed Interview Agent behind the Interview port."""
@@ -93,7 +125,7 @@ class LiveInterview:
     def next_turn(self, ctx: InterviewContext, trigger: str) -> AgentReply:
         """What the agent says next (or nothing) for ``trigger``."""
         if trigger == "closing_start":
-            return fixed_reply(CLOSING_INVITE, "closing_invite")
+            return fixed_reply(lines_for(session_language(ctx)).CLOSING_INVITE, "closing_invite")
         if trigger == "closing_answer":
             return self._closing_answer(ctx)
         budget = TurnBudget(self._rules, self._clock)
@@ -113,10 +145,11 @@ class LiveInterview:
         self, ctx: InterviewContext, trigger: str, decision: Generate, budget: TurnBudget
     ) -> AgentReply:
         rules = self._rules
+        lang = session_language(ctx)
         context_text = build_context(ctx, trigger, rules)
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": load_interview_prompt(rules.prompt_version, decision.phase)},
-            {"role": "user", "content": context_text + TAIL},
+            {"role": "system", "content": load_interview_prompt(rules.prompt_version, decision.phase, lang)},
+            {"role": "user", "content": context_text + _TAIL[lang]},
         ]
         turn_type = turn_model(decision.moves, has_kinds(rules.prompt_version, decision.phase),
                                has_focus(rules.prompt_version, decision.phase))
@@ -157,7 +190,7 @@ class LiveInterview:
                 fields["note"] = "trick_attempt"
             if move == "hint_request" and decision.phase == "qa":
                 main = qa_progress(ctx).current_main
-                return fixed_reply(HINT_REFUSAL_QA + (main.text if main else ""), move,
+                return fixed_reply(lines_for(lang).HINT_REFUSAL_QA + (main.text if main else ""), move,
                                    **{k: v for k, v in fields.items() if k != "move"})
             if move == "next" and decision.phase == "qa":
                 thin = thin_answer_reply(ctx, trigger)  # Q2: no content yet, so the model's "next" is not obeyed
@@ -172,7 +205,7 @@ class LiveInterview:
             if not guard_on:
                 return _spoken(text, fields, GuardResult.off, "llm")
             outcome = self._guard(text, move, decision.moves, earlier, context_text,
-                                  budget, ctx.interview_id)
+                                  budget, ctx.interview_id, lang)
             if outcome.call_id:
                 call_ids.append(outcome.call_id)
             if outcome.latency_s is not None:
@@ -194,7 +227,7 @@ class LiveInterview:
                 {"role": "assistant",
                  "content": json.dumps({"move": move, **_steering(gen.answer, move), "question": text},
                                        ensure_ascii=False)},
-                {"role": "user", "content": _regen_message(outcome)},
+                {"role": "user", "content": _regen_message(outcome, lang)},
             ]
             try:
                 gen = generate(self._client, rules.generation_agents, messages, turn_type,
@@ -217,40 +250,43 @@ class LiveInterview:
     def _closing_answer(self, ctx: InterviewContext) -> AgentReply:
         """Answer the candidate's question from HR's facts only (structure v2).
         Any LLM failure defers the question to HR: never an invented answer."""
+        lang = session_language(ctx)
+        words, defer = _CLOSING[lang], lines_for(lang).CLOSING_DEFER
         facts = list(ctx.request.overrides.closing_facts) if ctx.request.overrides else []
         turns = [t for t in (ctx.transcript.turns if ctx.transcript else [])
                  if t.phase == SessionPhase.closing][-6:]
-        talk = "\n".join(f"{'Ứng viên' if t.role == 'candidate' else 'Bạn'}: {t.content}" for t in turns)
-        known = "\n".join(f"- {f}" for f in facts) or "(không có — mọi câu hỏi đều chuyển cho HR)"
+        talk = "\n".join(f"{words['candidate'] if t.role == 'candidate' else words['agent']}: {t.content}"
+                         for t in turns)
+        known = "\n".join(f"- {f}" for f in facts) or words["no_facts"]
         messages = [
-            {"role": "system", "content": _CLOSING_SYS},
-            {"role": "user", "content": f"THÔNG TIN CÔNG TY:\n{known}\n\nHỘI THOẠI:\n{talk}"},
+            {"role": "system", "content": words["system"]},
+            {"role": "user", "content": words["user"].format(known=known, talk=talk)},
         ]
         try:
             reply = self._client.call("interview", messages, ClosingAnswer, interview_id=ctx.interview_id)
             text = " ".join(reply.answer.split())
         except Exception as exc:  # noqa: BLE001 - defer to HR, never invent
             logger.warning("closing answer failed: %s", str(exc)[:160])
-            return fixed_reply(CLOSING_DEFER, "closing_defer")
+            return fixed_reply(defer, "closing_defer")
         fields = {"source": QuestionSource.generated, "guard": GuardResult.not_applicable,
                   "final_source": "llm", "move": "closing_answer"}
         if reply.done:  # M8: no LLM goodbye; the FSM's THANKS is the only one
             return AgentReply(text=None, log=QuestionDraft(**fields), end_qa=True)
         if not text:
-            return fixed_reply(CLOSING_DEFER, "closing_defer")
+            return fixed_reply(defer, "closing_defer")
         return AgentReply(text=text, log=QuestionDraft(**fields), end_qa=False)
 
     # --- pieces ---------------------------------------------------------------
 
     def _guard(
         self, text: str, move: str, allowed: tuple[str, ...], earlier: list[str],
-        context_text: str, budget: TurnBudget, interview_id: str,
+        context_text: str, budget: TurnBudget, interview_id: str, language: Lang = "vi",
     ) -> GuardOutcome:
         """One guard run inside the budget; with no guard call left only hard rules run."""
         client = self._client if budget.guard_left() > 0 and budget.time_left() >= MIN_CALL_WINDOW_S else None
         budget.spend_guard()
         return run_guard(text, move, allowed, earlier, context_text, client, self._rules, interview_id,
-                         timeout_s=budget.time_left())
+                         timeout_s=budget.time_left(), language=language)
 
     @staticmethod
     def _failed_in_a_row(ctx: InterviewContext) -> int:
@@ -271,6 +307,8 @@ class LiveInterview:
         Every call logs one warning (ids, branch, codes and error types; never speech or drafts).
         """
         fields = {**fields, "guard": guard, "final_source": "safe_fallback"}
+        lang = session_language(ctx)
+        L = lines_for(lang)
         thin = thin_answer_reply(ctx, trigger) if phase == "qa" and trigger == "qa_answer" else None
         if thin is not None and thin.log is not None:  # Q2: no content yet, so the safe line does not move on
             branch = "qa_thin"
@@ -283,17 +321,17 @@ class LiveInterview:
             branch = "qa_ask_back"
             keep = ("prompt_version", "model", "gen_latency_s", "guard_latency_s", "guard_error", "llm_error",
                     "llm_call_ids", "context_text", "draft_text", "guard_reasons", "guard", "final_source")
-            reply = fixed_reply(ask_back_fallback_line(qa_progress(ctx).current_main.text), "ask_back_reask",
+            reply = fixed_reply(L.ask_back_fallback_line(qa_progress(ctx).current_main.text), "ask_back_reask",
                                 note=ANSWERS_QUESTION_NOTE, **{k: fields[k] for k in keep if k in fields})
         elif phase == "qa":
             branch = "qa"
             reply = next_main_reply(ctx, bridge=bridge_for(ctx, trigger), **fields)
         else:
             no_move = {k: v for k, v in fields.items() if k != "move"}
-            found = detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()
+            found = detect_for(lang).detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()
             if "hint_request" in found:
                 branch = "hint"
-                reply = fixed_reply(CODING_HINT_FALLBACK, "hint",
+                reply = fixed_reply(L.CODING_HINT_FALLBACK, "hint",
                                     **{**no_move, "note": "not_counted", "final_source": "fixed"})
             elif trigger == "coding_speech":  # (Claude chọn) own move, source fixed: no quota, no 2' gap
                 branch = "safe_line"
@@ -314,10 +352,11 @@ class LiveInterview:
 
 def _safe_line_text(ctx: InterviewContext) -> str:
     """The coding safe line, or its second form when the last line of this problem was the safe line."""
+    L = lines_for(session_language(ctx))
     since = ctx.problem_started_at if ctx.problem_started_at is not None else float("-inf")
     said = [q for q in ctx.question_log if q.phase == SessionPhase.coding and q.ts >= since and q.text]
-    again = bool(said) and said[-1].move == "safe_line" and said[-1].text == CODING_SAFE_LINE
-    return CODING_SAFE_LINE_2 if again else CODING_SAFE_LINE
+    again = bool(said) and said[-1].move == "safe_line" and said[-1].text == L.CODING_SAFE_LINE
+    return L.CODING_SAFE_LINE_2 if again else L.CODING_SAFE_LINE
 
 
 def _spoken(text: str, fields: dict[str, Any], guard: GuardResult, final_source: str) -> AgentReply:
@@ -335,17 +374,17 @@ def _steering(answer: Any, move: str) -> dict[str, str]:
     return {k: v for k, v in fields.items() if v}
 
 
-def _regen_message(outcome: GuardOutcome) -> str:
-    """Tell the model, in Vietnamese, why its draft was blocked."""
+def _regen_message(outcome: GuardOutcome, language: Lang = "vi") -> str:
+    """Tell the model, in the session language, why its draft was blocked."""
+    reasons, template = _REGEN[language]
     phrases: list[str] = []
     for code in outcome.reasons:
-        phrase = REGEN_REASONS["llm"] if code.startswith("llm") else REGEN_REASONS.get(code, code)
+        phrase = reasons["llm"] if code.startswith("llm") else reasons.get(code, code)
         if phrase not in phrases:
             phrases.append(phrase)
     if outcome.llm_reason:
         phrases.append(outcome.llm_reason)
-    return (f"Câu vừa rồi bị chặn vì: {'; '.join(phrases)}. "
-            "Hãy chọn lại nước đi và viết câu khác tránh các lỗi đó.")
+    return template.format(reasons="; ".join(phrases))
 
 
 def _last_candidate_text(ctx: InterviewContext) -> str:

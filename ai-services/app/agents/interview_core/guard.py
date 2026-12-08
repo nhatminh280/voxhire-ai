@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.agents.interview_core.guard_rules import check_rules
+from app.agents.interview_core.language import Lang
 from app.agents.interview_core.prompts import load_guard_prompt
 from app.llm.client import LlmClient
 from app.llm.errors import (
@@ -25,6 +26,12 @@ logger = logging.getLogger(__name__)
 F1_WAIVED_MOVES = frozenset({"nudge", "rephrase", "redirect", "redirect_trick", "lower"})
 
 FType = Literal["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"]
+
+# The line under check, after the context, in each session language
+_DRAFT: dict[Lang, str] = {
+    "vi": '{context}\n\nCâu agent định nói (nước đi {move}): "{text}"',
+    "en": '{context}\n\nThe line the agent intends to say (move {move}): "{text}"',
+}
 
 
 class GuardVerdict(BaseModel):
@@ -57,24 +64,24 @@ def run_guard(
     rules: InterviewRules,
     interview_id: str,
     timeout_s: float | None = None,
+    language: Lang = "vi",
 ) -> GuardOutcome:
     """Check a drafted question; hard rules never reach the LLM.
 
     A guard that fails (timeout, transport, bad output) trusts the hard rules.
     Config and budget errors are re-raised. `timeout_s` caps the LLM call.
+    `language` is the session's: it picks the hard rules and the guard prompt.
     """
-    reasons = check_rules(text, move, allowed, earlier_questions)
+    reasons = check_rules(text, move, allowed, earlier_questions, language=language)
     if reasons:
         return GuardOutcome(ok=False, reasons=reasons)
     if client is None:
         return GuardOutcome(ok=True, reasons=[])
     messages = [
-        {"role": "system", "content": load_guard_prompt(rules.guard_prompt_version)},
+        {"role": "system", "content": load_guard_prompt(rules.guard_prompt_version, language)},
         {
             "role": "user",
-            "content": (
-                f'{context_text}\n\nCâu agent định nói (nước đi {move}): "{text}"'
-            ),
+            "content": _DRAFT[language].format(context=context_text, move=move, text=text),
         },
     ]
     try:
