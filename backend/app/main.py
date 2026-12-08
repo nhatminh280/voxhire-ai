@@ -27,8 +27,9 @@ def ensure_hr():
             return
         # Operator fixed a default HR_PASSWORD after the first start: replace only a still-default stored password
         hr = db.scalars(select(User)).first()
-        env_is_default = config.HR_PASSWORD in config.DEFAULT_HR_PASSWORDS
-        if not env_is_default and any(verify_password(p, hr.password_hash) for p in config.DEFAULT_HR_PASSWORDS):
+        # An empty/whitespace HR_PASSWORD (HR_PASSWORD= in .env) must never become the password
+        env_usable = bool(config.HR_PASSWORD.strip()) and config.HR_PASSWORD not in config.DEFAULT_HR_PASSWORDS
+        if env_usable and any(verify_password(p, hr.password_hash) for p in config.DEFAULT_HR_PASSWORDS):
             hr.password_hash = hash_password(config.HR_PASSWORD)
             db.commit()
             log.info("the HR account still had a default password; replaced it with HR_PASSWORD")
