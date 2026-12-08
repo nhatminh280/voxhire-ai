@@ -10,6 +10,7 @@ import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.j
 import { useHrEvents } from '../lib/events.js'
 import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
 import { notProctored, PHASE_TITLE } from '../lib/phase.js'
+import { canResend } from '../lib/mail.js'
 import { Button, Card, Field, Modal, LoadError, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
 import CompleteDialog from './case/CompleteDialog.jsx'
 
@@ -320,8 +321,8 @@ function Decision({ data, reload }) {
       ) : (
         <div className="col gap-8 small">
           <div>Outcome mail: <span className={last?.mail_status === 'sent' ? 'ok-text' : 'warn-text'}>{last?.mail_status || '—'}</span> {last?.mail_sent_at && fmtTime(last.mail_sent_at)}</div>
-          {/* "sending" that never resolves = the server stopped between committing the row and recording the result */}
-          {(last?.mail_status === 'sending' || last?.mail_status?.startsWith('failed')) && <Button size="sm" onClick={async () => { try { const r = await hr.post(`/cases/${c.id}/complete/resend`); toast(`Mail ${r.mail_status}`); reload() } catch (e) { toast(errText(e), true) } }}>Resend</Button>}
+          {/* "sending" that never resolves = the server stopped between committing the row and recording the result; wait out the SMTP window first */}
+          {canResend(last) && <Button size="sm" onClick={async () => { try { const r = await hr.post(`/cases/${c.id}/complete/resend`); toast(`Mail ${r.mail_status}`); reload() } catch (e) { toast(errText(e), true) } }}>Resend</Button>}
         </div>
       )}
       <details className="mt-16"><summary className="caps" style={{ cursor: 'pointer' }}>History · {data.decisions.length}</summary>
