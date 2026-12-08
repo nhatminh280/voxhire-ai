@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { fmtTime, fromLocalInput, toLocalInput } from '../../lib/format.js'
+import { promptCancelled, syncedStructure } from '../../lib/forms.js'
 import { actions, editable, notProctored, PHASE_TITLE, profileEditable, STATE_LABEL } from '../../lib/phase.js'
 import { Button, CopyPill, Field, Modal, NumberStepper, Pill, Score, Segmented, Switch, useToast } from '../../components/ui.jsx'
 import CompleteDialog from './CompleteDialog.jsx'
@@ -124,7 +125,7 @@ function RequestCard({ s, links, reload }) {
       </div>
       <div className="col gap-8">
         <Button size="sm" variant="primary" onClick={() => setDlg(true)}>Pick a time</Button>
-        <Button size="sm" onClick={async () => { const note = prompt('Note to the candidate (optional)') ?? null; try { await hr.post(`/sessions/${s.id}/reschedule-requests/${r.id}/decline`, { note }); toast('Kept the time — candidate mailed'); reload() } catch (e) { toast(errText(e), true) } }}>Keep the time</Button>
+        <Button size="sm" onClick={async () => { const note = prompt('Note to the candidate (optional)'); if (promptCancelled(note)) return; try { await hr.post(`/sessions/${s.id}/reschedule-requests/${r.id}/decline`, { note }); toast('Kept the time — candidate mailed'); reload() } catch (e) { toast(errText(e), true) } }}>Keep the time</Button>
       </div>
       {dlg && <TimelineDialog s={s} links={links} onClose={() => setDlg(false)} onDone={() => { setDlg(false); reload() }} />}
     </div>
@@ -200,20 +201,28 @@ const AI_CHOICE = {
   cancel: ['Cancel', 'Cancel this AI session.'],
 }
 
+function RescheduleDialog({ onClose, onSend }) {
+  const [when, setWhen] = useState(toLocalInput(null))
+  return (
+    <Modal caps="AI interviewer" title="Reschedule the AI session" onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!when} onClick={() => onSend(fromLocalInput(when))}>Send</Button></>}>
+      <Field label="New date & time (Asia/Ho_Chi_Minh)"><input className="input mono" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></Field>
+    </Modal>
+  )
+}
+
 /** Phase 2 AI-led by voice (#15): the Orchestrator session as HR sees it, and HR's decision when it pauses. */
 function VoiceStatus({ s, reload }) {
   const toast = useToast()
   const [busy, setBusy] = useState(null)
+  const [picking, setPicking] = useState(false)
   const v = s.voice
   if (!v?.session_id) return null
   const d = v.hr_decision
-  const decide = async (choice) => {
-    let body = { choice }
-    if (choice === 'reschedule') {
-      const when = prompt('New date and time (YYYY-MM-DD HH:MM, Vietnam time)', toLocalInput(null).replace('T', ' '))
-      if (!when) return
-      body = { choice, new_scheduled_at: fromLocalInput(when.trim().replace(' ', 'T')) }
-    } else if (choice === 'cancel' && !confirm('Cancel this AI session?')) return
+  const decide = async (choice, extra) => {
+    if (choice === 'reschedule' && !extra) { setPicking(true); return }
+    if (choice === 'cancel' && !confirm('Cancel this AI session?')) return
+    const body = { choice, ...extra }
     setBusy(choice)
     try { await hr.post(`/sessions/${s.id}/ai-decision`, body); toast(`${AI_CHOICE[choice][0]} — sent`); reload() } catch (e) {
       toast(e.detail?.rejected ? `Refused: ${JSON.stringify(e.detail.rejected[0])}` : errText(e), true)
@@ -236,6 +245,7 @@ function VoiceStatus({ s, reload }) {
           ))}</div>
         </div>
       )}
+      {picking && <RescheduleDialog onClose={() => setPicking(false)} onSend={(iso) => { setPicking(false); decide('reschedule', { new_scheduled_at: iso }) }} />}
       {v.notices?.length > 0 && <details className="small muted"><summary>AI notices ({v.notices.length})</summary>{v.notices.map((n, i) => <div key={i}>{n.ts ? fmtTime(new Date(n.ts * 1000).toISOString()) : ''} · {n.message || n.kind}</div>)}</details>}
     </div>
   )
@@ -296,7 +306,9 @@ export default function PhasePanel({ s, caseData, reload, onScheduleNext }) {
   const canEdit = editable(s) && !completed
   const [structure, setStructure] = useState(s.structure)
   const [dirty, setDirty] = useState(false)
-  useEffect(() => { setStructure(s.structure); setDirty(false) }, [s.id, s.structure])
+  // another phase always resets; a server refresh must not wipe edits HR has not saved yet
+  useEffect(() => { setStructure(s.structure); setDirty(false) }, [s.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setStructure((local) => syncedStructure(local, s.structure, dirty)) }, [s.structure]) // eslint-disable-line react-hooks/exhaustive-deps
   const change = (st) => { setStructure(st); setDirty(true) }
   const saveContent = async (st = structure) => {
     try { await hr.put(`/sessions/${s.id}/structure`, { structure: st }); setDirty(false); toast('Content saved'); reload() } catch (e) { toast(errText(e), true) }
