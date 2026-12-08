@@ -4,6 +4,7 @@ import { errText, hr } from '../lib/api.js'
 import { fmtTime } from '../lib/format.js'
 import { STATE_LABEL, stepClass } from '../lib/phase.js'
 import { useHrEvents } from '../lib/events.js'
+import { LIST_EVENTS, debounced } from '../lib/liveReload.js'
 import { Avatar, Button, Empty, LoadError, Pill, Segmented, useToast } from '../components/ui.jsx'
 import DeleteDraft from './case/DeleteDraft.jsx'
 
@@ -28,7 +29,11 @@ export default function CaseList() {
     else setError(errText(e))
   })
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t) }, [q]) // eslint-disable-line
-  useHrEvents(() => load())
+  const reload = useRef(null)
+  reload.current = load // always the load of the current search text
+  const onEvent = useMemo(() => debounced(() => reload.current(), 1000), [])
+  useEffect(() => onEvent.cancel, [onEvent])
+  useHrEvents((e) => { if (LIST_EVENTS.has(e.type)) onEvent() })
 
   const shown = useMemo(() => (cases || []).filter((c) => {
     if (filter === 'action') return c.needs_action.length > 0

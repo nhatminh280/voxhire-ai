@@ -16,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import selectinload
 
 from .. import bank, config, evaluator, events, normalize, security
 from .. import orchestrator as orch
@@ -170,8 +171,8 @@ def list_cases(q: str = "", db=Depends(get_db)):
                               Case.candidate_phone.like(f"%{normalize.phone(q, strict=False) or q.strip()}%"),
                               func.lower(Case.position).like(like)))
     out = []
-    for c in db.scalars(stmt):
-        d = sv.case_dict(db, c, full=False)
+    cases = list(db.scalars(stmt.options(selectinload(Case.sessions).selectinload(PhaseSession.participants))))
+    for d in sv.case_dicts(db, cases):
         nxt = [s["scheduled_at"] for s in d["sessions"] if s["state"] == "invited" and s["scheduled_at"]]
         d["next_event"] = min(nxt) if nxt else None
         out.append(d)

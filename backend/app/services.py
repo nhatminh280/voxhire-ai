@@ -275,8 +275,7 @@ def event_dict(e: IntegrityEvent) -> dict:
             "reviewed_by": (e.details or {}).get("reviewed_by"), "session_id": e.session_id}
 
 
-def integrity_counts(db, sid: str) -> dict:
-    evs = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.counted.is_(True))).all()
+def _counts_of(evs: list) -> dict:
     # a stale server event is not counted (it can be confirmed), nor a browser event the server took back (as the report)
     live = [e for e in evs if not (e.details or {}).get("stale") and not evaluator.server_rejected(e.kind, e.details)]
     return {"total": sum(1 for e in live if e.review_status != "dismissed"),
@@ -284,8 +283,51 @@ def integrity_counts(db, sid: str) -> dict:
             "unreviewed": sum(1 for e in live if e.review_status == "unreviewed")}
 
 
-def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
-    req = open_request(db, s.id)
+def integrity_counts(db, sid: str) -> dict:
+    return _counts_of(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
+                                                              IntegrityEvent.counted.is_(True))).all())
+
+
+def integrity_counts_many(db, sids: list[str]) -> dict[str, dict]:
+    """integrity_counts for many sessions in one query (the counting needs each event's details, so it is
+    summed in Python rather than by GROUP BY). Every id in `sids` has an entry."""
+    by: dict[str, list] = {sid: [] for sid in sids}
+    if sids:
+        for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id.in_(sids),
+                                                         IntegrityEvent.counted.is_(True))):
+            by[e.session_id].append(e)
+    return {sid: _counts_of(evs) for sid, evs in by.items()}
+
+
+def open_requests_many(db, sids: list[str]) -> dict[str, RescheduleRequest]:
+    """open_request for many sessions in one query (the first row per session, as open_request returns)."""
+    out: dict[str, RescheduleRequest] = {}
+    if sids:
+        for r in db.scalars(select(RescheduleRequest).where(RescheduleRequest.session_id.in_(sids),
+                                                            RescheduleRequest.status == "open")):
+            out.setdefault(r.session_id, r)
+    return out
+
+
+def last_decisions_many(db, cids: list[str]) -> dict:
+    """The latest CaseDecision of each case, in one query."""
+    from .entities import CaseDecision
+    out: dict = {}
+    if cids:
+        for d in db.scalars(select(CaseDecision).where(CaseDecision.case_id.in_(cids))
+                            .order_by(CaseDecision.decided_at.desc())):
+            out.setdefault(d.case_id, d)
+    return out
+
+
+_FETCH = object()  # "look it up": the default of the optional pre-fetched arguments below
+
+
+def session_dict(db, s: PhaseSession, full: bool = True, *, req=_FETCH, counts=_FETCH) -> dict:
+    """`req` (the open reschedule request) and `counts` (integrity counts) may be handed in pre-fetched by a
+    list caller; left out, they are queried here."""
+    if req is _FETCH:
+        req = open_request(db, s.id)
     d = {"id": s.id, "order": s.order, "type": s.type, "mode": s.mode, "status": s.status,
          "state": phase_state(db, s), "skipped_reason": s.skipped_reason, "scheduled_at": iso(s.scheduled_at),
          "duration_min": s.duration_min, "hr_decision": s.hr_decision, "hr_evaluation": s.hr_evaluation,
@@ -302,7 +344,7 @@ def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
     d["risk_alert"] = risk_alert(s)  # live HR alert of a running phase 1/3 (HR views only: never sent to the candidate)
     if full:
         d["structure"] = s.structure or {}
-        d["integrity"] = integrity_counts(db, s.id) if integrity_shown(s) else None
+        d["integrity"] = (integrity_counts(db, s.id) if counts is _FETCH else counts) if integrity_shown(s) else None
         d["report_ready"] = s.report is not None
         if s.type == "oa" and s.oa_state:
             st = s.oa_state
@@ -312,16 +354,19 @@ def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
     return d
 
 
-def case_dict(db, c: Case, full: bool = True) -> dict:
-    sessions = [session_dict(db, s, full) for s in c.sessions]
+def case_dict(db, c: Case, full: bool = True, *, pre: dict | None = None) -> dict:
+    """`pre` = {"requests", "counts", "decisions"} from the *_many helpers (case_dicts does it for a list)."""
+    pre = pre or {}
+    sessions = [session_dict(db, s, full, **({"req": pre["requests"].get(s.id)} if "requests" in pre else {}),
+                             **({"counts": pre["counts"].get(s.id)} if "counts" in pre else {})) for s in c.sessions]
     current = next((s for s in sessions if s["state"] not in ("done", "skipped") or s["hr_decision"] in (None, "hold")), sessions[-1])
     integ = {"confirmed": 0, "unreviewed": 0}
     for s in c.sessions:
         if integrity_shown(s):
-            ic = integrity_counts(db, s.id)
+            ic = pre["counts"][s.id] if "counts" in pre else integrity_counts(db, s.id)
             integ["confirmed"] += ic["confirmed"]
             integ["unreviewed"] += ic["unreviewed"]
-    last = db.scalars(select_decisions(c.id)).first()
+    last = pre["decisions"].get(c.id) if "decisions" in pre else db.scalars(select_decisions(c.id)).first()
     return {"id": c.id, "candidate_id": c.candidate_id, "candidate_name": c.candidate_name,
             "candidate_email": c.candidate_email, "candidate_phone": c.candidate_phone, "position": c.position,
             "language": c.language, "jd_text": c.jd_text if full else None, "cv_text": c.cv_text if full else None,
@@ -330,6 +375,16 @@ def case_dict(db, c: Case, full: bool = True) -> dict:
             "rollup_status": c.rollup_status, "integrity": integ, "sessions": sessions,
             "current_order": current["order"], "outcome_mail_status": last.mail_status if last else None,
             "needs_action": needs_action(c, sessions, last), "deletable": deletable(c)}
+
+
+def case_dicts(db, cases: list[Case], full: bool = False) -> list[dict]:
+    """case_dict for a list with a fixed number of queries: sessions and interviewers must be loaded already
+    (selectinload); the rest is one query per kind instead of one per case or phase."""
+    sess = [s for c in cases for s in c.sessions]
+    pre = {"requests": open_requests_many(db, [s.id for s in sess]),
+           "counts": integrity_counts_many(db, [s.id for s in sess if integrity_shown(s)]),
+           "decisions": last_decisions_many(db, [c.id for c in cases])}
+    return [case_dict(db, c, full, pre=pre) for c in cases]
 
 
 def deletable(c: Case) -> bool:
