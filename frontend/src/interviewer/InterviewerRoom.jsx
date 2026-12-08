@@ -467,7 +467,7 @@ export default function InterviewerRoom({ sid, token, onInvalid }) {
             <div className="alert warn mb-16"><div><b>{t('interviewer.room.mustLeft', { n: mustLeft.length })}</b>
               <ul className="small">{mustLeft.map((q) => <li key={q.id}>{q.text}</li>)}</ul></div></div>
           )}
-          <p className="muted">The call closes for the candidate and every interviewer; {t('interviewer.room.endBody')}{phase3 && t('interviewer.room.scorecardNext')}</p>
+          <p className="muted">{t('interviewer.room.endBody')}{phase3 && t('interviewer.room.scorecardNext')}</p>
           <p className="small muted-2 mt-8">{t('interviewer.room.elapsed')} <span className="mono">{dur(s.started_at, null)}</span></p>
         </Modal>
       )}
