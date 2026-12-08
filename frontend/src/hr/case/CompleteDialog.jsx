@@ -23,7 +23,11 @@ export default function CompleteDialog({ caseId, initial = 'hire', initialNote =
     setDecision(next)
   }
   useEffect(() => {
-    hr.get(`/cases/${caseId}/outcome-mail?decision=${decision}`).then((m) => { if (templateApplies(edited.current)) setMail(m) }).catch((e) => toast(errText(e), true))
+    let stale = false // a slower response for a decision HR already left must not land
+    hr.get(`/cases/${caseId}/outcome-mail?decision=${decision}`)
+      .then((m) => { if (!stale && templateApplies(edited.current)) setMail(m) })
+      .catch((e) => { if (!stale) toast(errText(e), true) })
+    return () => { stale = true }
   }, [caseId, decision]) // eslint-disable-line
   const submit = async () => {
     setBusy(true)
