@@ -1939,7 +1939,10 @@ def sweep_once():
         restart_stuck_parts()
     except Exception:  # noqa: BLE001
         logger.exception("sweep: recording merge resume failed")
-    regrade_incomplete_oas()  # before the resume: an OA it completes is marked running by its start
+    try:  # before the resume: an OA it completes is marked running by its start
+        regrade_incomplete_oas()
+    except Exception:  # noqa: BLE001
+        logger.exception("sweep: OA regrade failed")
     try:  # each resume step on its own: a failure in one never skips the steps after it
         restart_stuck_post_sessions()
     except Exception:  # noqa: BLE001
