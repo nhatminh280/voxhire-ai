@@ -138,9 +138,9 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
       await say(L.mic_check)
       setQuestion(null)
       await new Promise((resolve) => {
-        const rec = createRecognizer({ lang: speechLang(lang), onSpeech: () => { rec.abort(); clearTimeout(t); setListening(false); resolve() } })
-        const t = setTimeout(() => { rec?.abort(); setListening(false); resolve() }, 10_000)
-        if (rec) { rec.start(); setListening(true) } else { clearTimeout(t); setTimeout(resolve, 1500) }
+        const rec = createRecognizer({ lang: speechLang(lang), onSpeech: () => { rec.abort(); clearTimeout(timer); setListening(false); resolve() } })
+        const timer = setTimeout(() => { rec?.abort(); setListening(false); resolve() }, 10_000)
+        if (rec) { rec.start(); setListening(true) } else { clearTimeout(timer); setTimeout(resolve, 1500) }
       })
       const todo = s.questions.filter((q) => !s.answered.includes(q.id))
       const n = s.questions.length

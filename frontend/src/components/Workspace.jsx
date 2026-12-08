@@ -164,7 +164,7 @@ export function Workspace({ room, scratch, ws, setWs, canEdit, height = 420 }) {
       <div className="row">
         <span className="caps">{t('candidate.workspace.title')}</span>
         {canEdit
-          ? <Segmented value={ws.tool} options={[['editor', t('candidate.workspace.editor')], ['whiteboard', t('candidate.workspace.whiteboard')]]} onChange={(t) => setWs(true, t)} />
+          ? <Segmented value={ws.tool} options={[['editor', t('candidate.workspace.editor')], ['whiteboard', t('candidate.workspace.whiteboard')]]} onChange={(tool) => setWs(true, tool)} />
           : <span className="pill dim">{ws.tool}</span>}
         <span className="spacer" />
         {canEdit && <button className="btn sm ghost" onClick={() => setWs(false)}>{t('candidate.workspace.closeShort')}</button>}

@@ -21,14 +21,6 @@ export function mailStatusKey(status) {
 }
 export const MAIL_STATUSES = ['sent', 'sending', 'failed', 'skipped', 'not_sent', 'unknown']
 
-// Legacy label maps: still imported by pages outside the HR case screens (interviewer, candidate, final report);
-// the task that translates them deletes these.
-export const PHASE_TITLE = { oa: 'Online assessment', screening: 'Screening', interview: 'Interview' }
-export const STATE_LABEL = {
-  not_set_up: 'Not set up', ready: 'Ready', invited: 'Invited', expired: 'Expired', in_progress: 'In progress',
-  evaluating: 'Evaluating', done: 'Done', canceled: 'Canceled', skipped: 'Skipped',
-}
-
 export function actions(s, caseCompleted = false) {
   if (caseCompleted) return []
   const a = []
