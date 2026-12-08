@@ -88,16 +88,16 @@ def test_dotenv_only_loads_keys_and_secrets(tmp_path):
     assert s.stt_base_url == yaml_defaults["stt_base_url"]
 
 
-def test_orchestrator_languages_accepts_en(monkeypatch):
-    """R2: the Orchestrator speaks English too, so an "en" tag may be configured; the default stays ["vi"] (the v1
-    dispatch glue carries no session language)."""
+def test_orchestrator_languages_default_is_vi(monkeypatch):
+    """The default stays ["vi"] (the v1 dispatch glue carries no session language)."""
     monkeypatch.delenv("ORCHESTRATOR_LANGUAGES", raising=False)
     assert Settings.model_fields["orchestrator_languages"].default == ["vi"]
     assert Settings(_env_file=None).orchestrator_languages == ["vi"]  # the yml default too
-    assert Settings(_env_file=None, orchestrator_languages=["vi", "en"]).orchestrator_languages == ["vi", "en"]
-    assert Settings(_env_file=None, orchestrator_languages=["vi", "en-US"]).orchestrator_languages == ["vi", "en-US"]
+    assert Settings(_env_file=None, orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
 
 
-def test_orchestrator_languages_still_rejects_other_languages():
+@pytest.mark.parametrize("langs", [["vi", "en"], ["vi", "en-US"], ["vi", "fr"]])
+def test_orchestrator_languages_rejects_non_vietnamese(langs):
+    # v2 ignores the list; accepting "en" would only turn a loud startup error into a silent v1 session
     with pytest.raises(ValueError, match="orchestrator_languages"):
-        Settings(_env_file=None, orchestrator_languages=["vi", "fr"])
+        Settings(_env_file=None, orchestrator_languages=langs)

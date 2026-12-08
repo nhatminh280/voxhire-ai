@@ -868,14 +868,6 @@ async def test_entrypoint_english_uses_the_legacy_path(monkeypatch):
     assert calls == {"prepare": 1, "run": 0}
 
 
-async def test_entrypoint_english_uses_the_orchestrator_when_configured(monkeypatch):
-    # R2: the validator accepts "en"; a deployment that lists it routes English v1 dispatches to the Orchestrator
-    monkeypatch.setattr(agent_mod.settings, "orchestrator_languages", ["vi", "en"])
-    ctx, calls = _entry(monkeypatch, "en", handled=True)
-    await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 0, "run": 1}
-
-
 async def test_entrypoint_vi_handled_returns_without_legacy(monkeypatch):
     ctx, calls = _entry(monkeypatch, "vi", handled=True)
     await agent_mod.entrypoint(ctx)
@@ -1072,12 +1064,13 @@ async def test_stt_node_reports_an_empty_segment_once_and_kept_text(monkeypatch)
     assert len(out) == 5  # all but the hallucinated final still pass
 
 
-def test_settings_refuse_routing_a_language_the_orchestrator_does_not_speak():
-    # R2: the Orchestrator speaks vi and en; any other language must never reach it.
+def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator():
+    # The v1 dispatch carries no session language: an English session must never reach it that way.
+    with pytest.raises(ValueError, match="orchestrator_languages"):
+        Settings(orchestrator_languages=["vi", "en"])
     with pytest.raises(ValueError, match="orchestrator_languages"):
         Settings(orchestrator_languages=["vi", "fr"])
     assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
-    assert Settings(orchestrator_languages=["vi", "en"]).orchestrator_languages == ["vi", "en"]
 
 
 # ---------- the room mirror (ui:progress to all, ui:hr_questions to HR only) ----------

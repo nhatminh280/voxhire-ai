@@ -290,18 +290,15 @@ class Settings(BaseSettings):
     @field_validator("orchestrator_languages")
     @classmethod
     def _validate_orchestrator_languages(cls, value: list[str]) -> list[str]:
-        # The Orchestrator's spoken lines and prompts exist in Vietnamese and
-        # English (R2): routing any other language to it would mix languages.
         # Only the v1 dispatch reads this list, and its glue carries no session
-        # language, so the default stays ["vi"]; v2 sessions ignore it.
-        bad = [
-            lang for lang in value
-            if not str(lang).lower().startswith(("vi", "en"))
-        ]
+        # language: an "en" entry would start a silent Vietnamese-default v1
+        # session for an English case, so it stays a loud startup error (v2
+        # sessions ignore the list and follow the session language).
+        bad = [lang for lang in value if not str(lang).lower().startswith("vi")]
         if bad:
             raise ValueError(
-                "orchestrator_languages may only list Vietnamese or English tags "
-                f"(the Orchestrator speaks vi and en only), got {bad!r}"
+                "orchestrator_languages may only list Vietnamese tags "
+                f"(the Orchestrator speaks Vietnamese only), got {bad!r}"
             )
         return value
 
