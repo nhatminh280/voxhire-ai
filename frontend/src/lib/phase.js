@@ -1,9 +1,25 @@
-// Phase state → label + available actions (SOW-08 §3). Pure, unit-tested.
-export const PHASE_TITLE = { oa: 'Online assessment', screening: 'Screening', interview: 'Interview' }
-export const STATE_LABEL = {
-  not_set_up: 'Not set up', ready: 'Ready', invited: 'Invited', expired: 'Expired', in_progress: 'In progress',
-  evaluating: 'Evaluating', done: 'Done', canceled: 'Canceled', skipped: 'Skipped',
+// Phase state → available actions (SOW-08 §3). Pure, unit-tested. Labels live in the dictionaries
+// (t('phase.<code>'), t('state.<code>')); PHASES / STATES are the codes they must cover.
+export const PHASES = ['oa', 'screening', 'interview']
+export const STATES = ['not_set_up', 'ready', 'invited', 'expired', 'in_progress', 'evaluating', 'done', 'canceled', 'skipped']
+// The orchestrator notice kinds HR can see (NotifyHr(kind=...) in ai-services/app/orchestrator/fsm); t('notify.<kind>').
+export const NOTIFY_KINDS = [
+  'scheduled', 'late_join', 'joined_early', 'disconnected', 'candidate_back', 'rejoined', 'needs_decision', 'rescheduled',
+  'ai_degraded', 'agent_failed', 'worker_lost', 'rescore_failed', 'evaluation_failed', 'needs_review', 'report_ready',
+  'episode', 'canceled', 'interviewer_joined', 'interviewer_left', 'hr_timeout',
+]
+
+// A mail status from the backend ("sent", "sending", "failed: <smtp error>", "skipped: open link", "not sent (...)")
+// → the code of the mail.<code> label.
+export function mailStatusKey(status) {
+  const s = String(status || '')
+  if (s === 'sent' || s === 'sending') return s
+  if (s.startsWith('failed')) return 'failed'
+  if (s.startsWith('skipped')) return 'skipped'
+  if (s.startsWith('not sent')) return 'not_sent'
+  return 'unknown'
 }
+export const MAIL_STATUSES = ['sent', 'sending', 'failed', 'skipped', 'not_sent', 'unknown']
 
 export function actions(s, caseCompleted = false) {
   if (caseCompleted) return []

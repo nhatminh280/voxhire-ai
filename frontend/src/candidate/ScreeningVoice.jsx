@@ -14,29 +14,11 @@ import { useRecorder } from '../lib/recorder.js'
 import { farewellDone, statusKey } from '../lib/voiceEnd.js'
 import { CallControls, useLiveKit } from '../components/CallStage.jsx'
 import { Button, Pill, Spinner } from '../components/ui.jsx'
+import { useT } from '../i18n/I18nProvider.jsx'
 import { CandidateBar, StatusPage } from './CandidateEntry.jsx'
 
 const MIC_OK_MS = 1200 // this much speech above the threshold passes the mic check
 const LEVEL_ON = 0.08
-const UI = {
-  en: {
-    checkTitle: 'Microphone check', checkHint: 'Say a short sentence, for example your name and the position you applied for.',
-    heard: 'We can hear you', say: 'Speak now…', start: 'Start the interview', waitingAi: 'Connecting the AI interviewer…',
-    speaking: 'The interviewer is speaking', listening: 'Listening — answer when you are ready', thinking: 'Thinking…', ending: 'The interview is ending…',
-    joining: 'The interviewer is joining…', paused: 'The interview is paused', pausedBody: 'HR has been notified and will contact you by email about how to continue. You can close this page.',
-    question: (i, n) => `Question ${i} of ${n}`, closing: 'Your questions', left: 'left', audio: 'Click to enable sound',
-    tips: ['Speak naturally; the interviewer waits until you finish.', 'If you need a question again, just ask.', 'Stay in a quiet room and keep this page open.'],
-  },
-  vi: {
-    checkTitle: 'Kiểm tra micro', checkHint: 'Bạn nói thử một câu ngắn, ví dụ tên bạn và vị trí ứng tuyển.',
-    heard: 'Đã nghe thấy bạn', say: 'Mời bạn nói…', start: 'Bắt đầu phỏng vấn', waitingAi: 'Đang kết nối người phỏng vấn AI…',
-    speaking: 'Người phỏng vấn đang nói', listening: 'Đang nghe — bạn cứ trả lời khi sẵn sàng', thinking: 'Đang suy nghĩ…', ending: 'Buổi phỏng vấn đang kết thúc…',
-    joining: 'Người phỏng vấn đang vào phòng…', paused: 'Buổi phỏng vấn đang tạm dừng', pausedBody: 'Phòng Nhân sự đã được báo và sẽ liên hệ với bạn qua email. Bạn có thể đóng trang này.',
-    question: (i, n) => `Câu ${i} / ${n}`, closing: 'Câu hỏi của bạn', left: 'còn lại', audio: 'Bấm để bật âm thanh',
-    tips: ['Bạn cứ nói tự nhiên; người phỏng vấn sẽ chờ bạn nói xong.', 'Muốn nghe lại câu hỏi, bạn cứ nhờ.', 'Ngồi ở phòng yên tĩnh và giữ trang này mở.'],
-  },
-}
-
 const isAgent = (p) => p?.identity?.startsWith('agent-')
 
 /** Plays every remote audio track (the AI's voice) — the page has no tiles. */
@@ -105,7 +87,18 @@ function progressLabel(progress, ui) {
 
 export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   const api = useMemo(() => client(token), [token])
-  const ui = UI[info.language] || UI.en
+  const { t, tFor } = useT()
+  // What the candidate hears and sees of the interview itself stays in the case language, whatever the UI language is.
+  const cl = info.language
+  const ui = {
+    checkTitle: tFor(cl, 'screening.voice.checkTitle'), checkHint: tFor(cl, 'screening.voice.checkHint'), heard: tFor(cl, 'screening.voice.heard'),
+    say: tFor(cl, 'screening.voice.say'), start: tFor(cl, 'screening.voice.start'), waitingAi: tFor(cl, 'screening.voice.waitingAi'),
+    speaking: tFor(cl, 'screening.voice.speaking'), listening: tFor(cl, 'screening.voice.listening'), thinking: tFor(cl, 'screening.voice.thinking'),
+    ending: tFor(cl, 'screening.voice.ending'), joining: tFor(cl, 'screening.voice.joining'), paused: tFor(cl, 'screening.voice.paused'),
+    pausedBody: tFor(cl, 'screening.voice.pausedBody'), left: tFor(cl, 'screening.voice.left'), audio: tFor(cl, 'screening.voice.audio'),
+    closing: tFor(cl, 'screening.closing'), question: (i, n) => tFor(cl, 'screening.question', { i, n }),
+    tips: [tFor(cl, 'screening.voice.tip1'), tFor(cl, 'screening.voice.tip2'), tFor(cl, 'screening.voice.tip3')],
+  }
   const { room, state: conn, error } = useLiveKit({ sid, token, publish: true, stream })
   const agent = useAgent(room)
   const level = useMicLevel(stream)
@@ -183,11 +176,11 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
           throw e
         }
       }
-    } catch (e) { setErr(errText(e)); setStage('check') } finally { setBusy(false) }
-  }, [api, sid])
+    } catch (e) { setErr(errText(e, t)); setStage('check') } finally { setBusy(false) }
+  }, [api, sid, t])
 
-  if (conn === 'error') return <StatusPage tone="danger" icon="!" title="Could not join the interview" actions={<Button onClick={() => location.reload()}>Try again</Button>}>{error}</StatusPage>
-  if (done) return <StatusPage title="Thank you!">The interview has ended. HR will contact you about the next steps by email.</StatusPage>
+  if (conn === 'error') return <StatusPage tone="danger" icon="!" title={t('screening.voice.joinFailed')} actions={<Button onClick={() => location.reload()}>{t('common.tryAgain')}</Button>}>{error}</StatusPage>
+  if (done) return <StatusPage title={t('candidate.thanks.title')}>{t('screening.voice.ended')}</StatusPage>
   if (!ended && status?.state === 'awaiting_hr') return <StatusPage tone="warn" icon="‖" title={ui.paused}>{ui.pausedBody}</StatusPage>
 
   const label = progressLabel(status?.progress, ui)
@@ -197,22 +190,22 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
 
   return (
     <div className="app">
-      <CandidateBar title={`Screening · ${info.candidate_name}`}>
+      <CandidateBar title={`${t('phase.screening')} · ${info.candidate_name}`}>
         {recState === 'recording' && <span className="rec"><i className="dot" />REC</span>}
-        {proctored && <Pill tone="dim" title="Proctoring is on">proctored</Pill>}
+        {proctored && <Pill tone="dim" title={t('candidate.proctoringOn')}>{t('candidate.proctored')}</Pill>}
         {label && <Pill tone="ai">{label}</Pill>}
-        {deadline != null && deadline > 0 && <span className={`timer ${status?.timer_warning ? 'warn-text' : ''}`} title="Time left">{mmss(deadline / 1000)} {ui.left}</span>}
+        {deadline != null && deadline > 0 && <span className={`timer ${status?.timer_warning ? 'warn-text' : ''}`} title={t('screening.voice.timeLeft')}>{mmss(deadline / 1000)} {ui.left}</span>}
       </CandidateBar>
       <main className="page page-narrow screening">
-        {!room ? <div className="center col gap-16 mt-24"><Spinner /><span className="muted">{conn}…</span></div> : stage !== 'live' ? (
+        {!room ? <div className="center col gap-16 mt-24"><Spinner /><span className="muted">{t(`candidate.call.state.${conn}`)}…</span></div> : stage !== 'live' ? (
           <div className="card raised center col gap-16 screening-start">
             <h2>{ui.checkTitle}</h2>
             <p className="muted" style={{ maxWidth: 520, textAlign: 'center' }}>{ui.checkHint}</p>
-            <div className="row center gap-8"><span className="caps">Mic</span><span className="meter wide"><i style={{ width: `${Math.round(level * 100)}%` }} /></span></div>
+            <div className="row center gap-8"><span className="caps">{t('screening.mic')}</span><span className="meter wide"><i style={{ width: `${Math.round(level * 100)}%` }} /></span></div>
             <span className={`small ${heardMs >= MIC_OK_MS ? 'ok-text' : 'muted'}`}>{heardMs >= MIC_OK_MS ? ui.heard : ui.say}</span>
             {stage === 'waiting' && <div className="row gap-8"><Spinner /><span className="muted">{ui.waitingAi}</span></div>}
             {err && <div className="alert danger"><span>{err}</span></div>}
-            <ul className="rules small" style={{ textAlign: 'left' }}>{ui.tips.map((t) => <li key={t}>{t}</li>)}</ul>
+            <ul className="rules small" style={{ textAlign: 'left' }}>{ui.tips.map((tip) => <li key={tip}>{tip}</li>)}</ul>
             <Button variant="primary" size="lg" onClick={report} loading={busy} disabled={heardMs < MIC_OK_MS || busy}>{ui.start}</Button>
           </div>
         ) : (

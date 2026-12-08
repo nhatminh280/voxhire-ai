@@ -3,6 +3,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { client, errText } from '../lib/api.js'
 import { getCamMic, mediaErrorText } from '../lib/media.js'
+import { useT } from '../i18n/I18nProvider.jsx'
 import { Avatar, Pill } from './ui.jsx'
 
 const BUMP_EVENTS = [
@@ -18,6 +19,9 @@ const dec = new TextDecoder()
  * (the candidate reuses the lobby stream so recording and proctoring see the same tracks).
  */
 export function useLiveKit({ sid, token, enabled = true, publish = true, stream = null }) {
+  const { t } = useT()
+  const tRef = useRef(t) // read at error time: a language switch must not reconnect the room
+  tRef.current = t
   const [room, setRoom] = useState(null)
   const [state, setState] = useState('idle') // idle | connecting | connected | reconnecting | disconnected | error
   const [error, setError] = useState(null)
@@ -45,7 +49,7 @@ export function useLiveKit({ sid, token, enabled = true, publish = true, stream 
         if (publish) {
           let s = stream
           if (!s) {
-            try { own = s = await getCamMic() } catch (e) { setError(mediaErrorText(e)) }
+            try { own = s = await getCamMic() } catch (e) { setError(mediaErrorText(e, tRef.current)) }
           }
           if (cancelled || !s) return
           const v = s.getVideoTracks()[0]
@@ -56,7 +60,7 @@ export function useLiveKit({ sid, token, enabled = true, publish = true, stream 
         }
       } catch (e) {
         if (cancelled) return
-        setError(e?.status ? errText(e) : (e?.message || String(e)))
+        setError(e?.status ? errText(e, tRef.current) : (e?.message || String(e)))
         setState('error')
       }
     })()
@@ -95,6 +99,7 @@ export const isCandidate = (p) => p?.identity === 'candidate' || !!p?.identity?.
 export const remotes = (room) => (room ? [...room.remoteParticipants.values()] : [])
 
 function Tile({ p, local, big, label }) {
+  const { t } = useT()
   const vref = useRef(null)
   const aref = useRef(null)
   const cam = p.getTrackPublication(Track.Source.Camera)
@@ -120,13 +125,14 @@ function Tile({ p, local, big, label }) {
       <video ref={vref} autoPlay playsInline muted className={local ? 'mirror' : ''} style={{ visibility: camOn ? 'visible' : 'hidden' }} />
       {!camOn && <div className="tile-off"><Avatar name={name} /></div>}
       {!local && <audio ref={aref} autoPlay />}
-      <span className="name">{label || name}{local ? ' (you)' : ''}{mic?.isMuted || !atrack ? ' · muted' : ''}</span>
+      <span className="name">{label || name}{local ? ` ${t('candidate.call.you')}` : ''}{mic?.isMuted || !atrack ? ` · ${t('candidate.call.muted')}` : ''}</span>
     </div>
   )
 }
 
 /** Tiles. layout = 'candidate' (interviewers grid + self) | 'interviewer' (candidate large, colleagues small). */
 export function CallStage({ room, layout = 'candidate', compact }) {
+  const { t } = useT()
   if (!room) return <div className="tiles"><div className="tile skeleton" /></div>
   const others = remotes(room)
   const me = room.localParticipant
@@ -136,8 +142,8 @@ export function CallStage({ room, layout = 'candidate', compact }) {
     const colleagues = others.filter((p) => !isCandidate(p))
     return (
       <div className={`stage ${compact ? 'compact' : ''}`}>
-        {cand ? <Tile p={cand} big label={`${cand.name || 'Candidate'} · candidate`} />
-          : <div className="tile big tile-wait"><span className="spinner" /><span className="muted">Waiting for the candidate to join…</span></div>}
+        {cand ? <Tile p={cand} big label={t('candidate.call.candidateTile', { name: cand.name || t('candidate.call.candidate') })} />
+          : <div className="tile big tile-wait"><span className="spinner" /><span className="muted">{t('candidate.call.waitCandidate')}</span></div>}
         <div className="stage-strip">
           {iPublish && <Tile p={me} local />}
           {colleagues.map((p) => <Tile key={p.identity} p={p} />)}
@@ -147,7 +153,7 @@ export function CallStage({ room, layout = 'candidate', compact }) {
   }
   return (
     <div className={`tiles cand-tiles ${compact ? 'compact' : ''}`}>
-      {others.length === 0 && <div className="tile tile-wait"><span className="spinner" /><span className="muted">Waiting for the interviewer…</span></div>}
+      {others.length === 0 && <div className="tile tile-wait"><span className="spinner" /><span className="muted">{t('candidate.call.waitInterviewer')}</span></div>}
       {others.map((p) => <Tile key={p.identity} p={p} />)}
       <Tile p={me} local />
     </div>
@@ -163,6 +169,7 @@ const MIC = <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 
 const CAM = <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10l5-3v10l-5-3z" /></>
 
 export function CallControls({ room, state, children }) {
+  const { t } = useT()
   const [, bump] = useReducer((x) => x + 1, 0)
   if (!room) return null
   const me = room.localParticipant
@@ -171,9 +178,9 @@ export function CallControls({ room, state, children }) {
   const toggle = async (pub) => { if (!pub) return; await (pub.isMuted ? pub.unmute() : pub.mute()); bump() }
   return (
     <div className="call-controls">
-      {mic && <button className={`btn icon ${mic.isMuted ? 'danger' : ''}`} onClick={() => toggle(mic)} aria-pressed={!mic.isMuted} title={mic.isMuted ? 'Unmute microphone' : 'Mute microphone'} aria-label="Microphone"><Ico d={MIC} off={mic.isMuted} /></button>}
-      {cam && <button className={`btn icon ${cam.isMuted ? 'danger' : ''}`} onClick={() => toggle(cam)} aria-pressed={!cam.isMuted} title={cam.isMuted ? 'Turn camera on' : 'Turn camera off'} aria-label="Camera"><Ico d={CAM} off={cam.isMuted} /></button>}
-      <Pill tone={state === 'connected' ? 'ok' : state === 'reconnecting' ? 'human' : 'danger'} dot live={state === 'connected'}>{state}</Pill>
+      {mic && <button className={`btn icon ${mic.isMuted ? 'danger' : ''}`} onClick={() => toggle(mic)} aria-pressed={!mic.isMuted} title={mic.isMuted ? t('candidate.call.unmute') : t('candidate.call.mute')} aria-label={t('candidate.call.mic')}><Ico d={MIC} off={mic.isMuted} /></button>}
+      {cam && <button className={`btn icon ${cam.isMuted ? 'danger' : ''}`} onClick={() => toggle(cam)} aria-pressed={!cam.isMuted} title={cam.isMuted ? t('candidate.call.camOn') : t('candidate.call.camOff')} aria-label={t('candidate.call.cam')}><Ico d={CAM} off={cam.isMuted} /></button>}
+      <Pill tone={state === 'connected' ? 'ok' : state === 'reconnecting' ? 'human' : 'danger'} dot live={state === 'connected'}>{t(`candidate.call.state.${state}`)}</Pill>
       {children}
     </div>
   )

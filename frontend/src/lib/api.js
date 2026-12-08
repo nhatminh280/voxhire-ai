@@ -2,6 +2,8 @@
 //   hr          → localStorage 'vx_hr'      (the one HR login)
 //   candidate   → the ?t= of the phase link (kept in sessionStorage per session)
 //   interviewer → JWT returned by /room/:sid/join (sessionStorage per session)
+import { humanize } from './i18n.js'
+
 export class ApiError extends Error {
   constructor(status, detail) { super(typeof detail === 'string' ? detail : JSON.stringify(detail)); this.status = status; this.detail = detail }
 }
@@ -52,8 +54,10 @@ export const client = (token) => ({
   raw: (method, p, body) => request(method, `/api${p}`, { body, token, raw: true }),
 })
 
-export const errText = (e) => {
+// Backend errors are codes (detail string); t maps errors.<code> and falls back to the humanized code. No t → humanized code.
+export const errText = (e, t) => {
   const d = e?.detail
   if (Array.isArray(d)) return d.map((x) => `${x.loc?.slice(-1)[0]}: ${x.msg}`).join('; ')
-  return String(d ?? e?.message ?? e).replaceAll('_', ' ')
+  if (typeof d === 'string' && t) return t(`errors.${d}`)
+  return humanize(d ?? e?.message ?? e)
 }

@@ -3,6 +3,7 @@ import { Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-rou
 import { hrToken } from './lib/api.js'
 import { Logo, Spinner } from './components/ui.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import { LangToggle, useT } from './i18n/I18nProvider.jsx'
 import Login from './hr/Login.jsx'
 
 const CaseList = lazy(() => import('./hr/CaseList.jsx'))
@@ -23,22 +24,24 @@ const MAIL_INBOX_URL = LOCAL_HOSTS.has(window.location.hostname)
 
 function HrShell() {
   const nav = useNavigate()
+  const { t } = useT()
   if (!hrToken.get()) return <Navigate to="/login" replace />
   return (
     <div className="app">
       <header className="topbar">
         <Logo />
         <nav className="nav">
-          <NavLink to="/interviews" end>Candidates</NavLink>
-          <NavLink to="/interviews/new">New</NavLink>
-          <NavLink to="/bank">Bank</NavLink>
+          <NavLink to="/interviews" end>{t('nav.candidates')}</NavLink>
+          <NavLink to="/interviews/new">{t('nav.new')}</NavLink>
+          <NavLink to="/bank">{t('nav.bank')}</NavLink>
         </nav>
         <div className="spacer" />
         {MAIL_INBOX_URL && (
-          <a className="label-mono-sm muted" href={MAIL_INBOX_URL} target="_blank" rel="noreferrer">mail inbox ↗</a>
+          <a className="label-mono-sm muted" href={MAIL_INBOX_URL} target="_blank" rel="noreferrer">{t('nav.mailInbox')}</a>
         )}
-        <NavLink className="btn ghost sm" to="/account">Account</NavLink>
-        <button className="btn ghost sm" onClick={() => { hrToken.set(null); nav('/login') }}>Sign out</button>
+        <LangToggle />
+        <NavLink className="btn ghost sm" to="/account">{t('nav.account')}</NavLink>
+        <button className="btn ghost sm" onClick={() => { hrToken.set(null); nav('/login') }}>{t('nav.signOut')}</button>
       </header>
       <ErrorBoundary><Suspense fallback={<div className="page center"><Spinner /></div>}><Outlet /></Suspense></ErrorBoundary>
     </div>

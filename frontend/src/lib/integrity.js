@@ -1,5 +1,5 @@
 // HR integrity view: how server-detected events and server checks are worded. Pure, unit-tested.
-import { KIND_LABEL } from './format.js'
+import { kindLabel } from './format.js'
 
 // A confidence (0..1) as "N%"; '' when it is not a number.
 export const pct = (c) => (typeof c === 'number' && Number.isFinite(c) ? `${Math.round(c * 100)}%` : '')
@@ -9,12 +9,13 @@ export const isStale = (e) => !!e?.details?.stale
 
 // "Server: seen (confidence 92%)" on a browser event; '' when the server did not look at it (or it is a server event).
 // "seen, likely a picture": the server saw two faces there, but the extra one was a still picture (a poster).
-export function formatServerCheck(details) {
+export function formatServerCheck(details, t) {
   if (!details || details.source === 'server' || !('server_check' in details)) return ''
-  let word = { seen: 'seen', not_seen: 'not seen' }[details.server_check] || 'not checked'
-  const c = word === 'not checked' ? '' : pct(details.server_confidence)
-  if (word === 'seen' && details.server_static) word = 'seen, likely a picture'
-  return `Server: ${word}${c ? ` (confidence ${c})` : ''}`
+  let word = { seen: 'seen', not_seen: 'not_seen' }[details.server_check] || 'not_checked'
+  const c = word === 'not_checked' ? '' : pct(details.server_confidence)
+  if (word === 'seen' && details.server_static) word = 'seenPicture'
+  const words = t(`integrity.server.${word}`)
+  return c ? t('integrity.serverCheckConfidence', { word: words, pct: c }) : t('integrity.serverCheck', { word: words })
 }
 
 // The kind pill's tone: by severity when counted; an uncounted or outdated (stale) row looks secondary.
@@ -24,10 +25,10 @@ export function pillTone(e) {
 }
 
 // Why an uncounted server row is only listed ('' when there is nothing more to say than "listed, not counted").
-export function infoReason(e) {
+export function infoReason(e, t) {
   if (!e || e.counted) return ''
-  if (e.details?.duplicate_of) return 'same moment as a browser event'
-  if (e.details?.provisional) return 'provisional, not counted yet'
+  if (e.details?.duplicate_of) return t('integrity.sameMoment')
+  if (e.details?.provisional) return t('integrity.provisional')
   return ''
 }
 
@@ -39,9 +40,9 @@ export function openForPrint(groups) {
 }
 
 // The label HR reads for an event: a still face is a picture, not a second person.
-export function eventLabel(e) {
-  if (e.kind === 'multiple_faces' && e.details?.static) return 'Still face (picture?)'
-  return KIND_LABEL[e.kind] || e.kind
+export function eventLabel(e, t) {
+  if (e.kind === 'multiple_faces' && e.details?.static) return t('integrity.stillFace')
+  return kindLabel(e.kind, t)
 }
 
 // Counted events first-class, the rest (listed, not counted) go under "For information".
@@ -52,33 +53,27 @@ export function splitEvents(events) {
   return { main, info }
 }
 
-const NOT_CHECKED_LABEL = {
-  server_video: 'server video check',
-  server_audio: 'server audio check',
-  server_voice: 'other-voice check (off)',
-  server_voice_enrol: 'other-voice check (no voice sample)',
-  face: 'look-away check in the browser',
-  window_management: 'second-screen check in the browser',
-  usb: 'USB check in the browser',
-  '?': 'a browser check',  // a detection_unsupported event that did not name its detector
-}
+// Tokens of `integrity.not_checked` (and of a risk's coverage); '?' = a detection_unsupported event that did not name its detector.
+export const NOT_CHECKED_TOKENS = ['server_video', 'server_audio', 'server_voice', 'server_voice_enrol', 'face', 'window_management', 'usb', '?']
 
-// Tokens of `integrity.not_checked` as plain words; an unknown token loses its underscores.
-export const notCheckedLabel = (token) => NOT_CHECKED_LABEL[token] || String(token).replace(/_/g, ' ')
-export const notCheckedText = (tokens) => (tokens || []).map(notCheckedLabel).join(', ')
+// A token as plain words; an unknown token loses its underscores.
+export const notCheckedLabel = (token, t) => (NOT_CHECKED_TOKENS.includes(token)
+  ? t(`integrity.notChecked.${token === '?' ? 'unnamed' : token}`)
+  : String(token).replace(/_/g, ' '))
+export const notCheckedText = (tokens, t) => (tokens || []).map((x) => notCheckedLabel(x, t)).join(', ')
 
 // ── the risk brain (#33/#34): a level for HR to look at, never a verdict ──
-export const RISK_LABEL = { low: 'Low', medium: 'Medium', high: 'High', insufficient: 'Not enough data' }
-export const riskLabel = (level) => RISK_LABEL[level] || String(level || '').replace(/_/g, ' ')
+export const RISK_LEVELS = ['low', 'medium', 'high', 'insufficient']
+export const riskLabel = (level, t) => (RISK_LEVELS.includes(level) ? t(`integrity.risk.${level}`) : String(level || '').replace(/_/g, ' '))
 export const riskTone = (level) => ({ high: 'danger', medium: 'human', low: 'ok' })[level] || 'dim'
 
-const COVERAGE_LABEL = { face: 'face / gaze', focus: 'tab switching', recording: 'recording' }
-export const coverageLabel = (token) => COVERAGE_LABEL[token] || notCheckedLabel(token)
+export const COVERAGE_TOKENS = ['face', 'focus', 'recording']
+export const coverageLabel = (token, t) => (COVERAGE_TOKENS.includes(token) ? t(`integrity.coverage.${token}`) : notCheckedLabel(token, t))
 
 // "Checked: face / gaze, tab switching · Not checked: recording" ('' when the brain sent no coverage).
-export function coverageText(cov) {
-  const part = (title, tokens) => (tokens?.length ? `${title}: ${tokens.map(coverageLabel).join(', ')}` : '')
-  return [part('Checked', cov?.checked), part('Not checked', cov?.not_checked)].filter(Boolean).join(' · ')
+export function coverageText(cov, t) {
+  const part = (title, tokens) => (tokens?.length ? `${title}: ${tokens.map((x) => coverageLabel(x, t)).join(', ')}` : '')
+  return [part(t('integrity.checked'), cov?.checked), part(t('integrity.notCheckedTitle'), cov?.not_checked)].filter(Boolean).join(' · ')
 }
 
 // A finding's pill tone follows its level.

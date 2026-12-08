@@ -4,8 +4,8 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { client, errText, hrToken, scopedToken } from '../lib/api.js'
 import { fmtTime } from '../lib/format.js'
-import { PHASE_TITLE } from '../lib/phase.js'
 import { Button, Card, Field, Logo, Pill, Spinner, Switch } from '../components/ui.jsx'
+import { LangToggle, useT } from '../i18n/I18nProvider.jsx'
 import { StatusPage } from '../candidate/CandidateEntry.jsx'
 
 const InterviewerRoom = lazy(() => import('./InterviewerRoom.jsx'))
@@ -14,7 +14,11 @@ const nameStore = {
   set: (v) => { try { localStorage.setItem('vx_iv_name', v) } catch { /* ignore */ } },
 }
 
+// The interviewer pages sit outside the HR shell, so the VI/EN button floats in the corner.
+const LangCorner = () => <div style={{ position: 'fixed', top: 12, right: 12, zIndex: 20 }}><LangToggle /></div>
+
 export default function InterviewerJoin() {
+  const { t, lang } = useT()
   const { sid } = useParams()
   const [params] = useSearchParams()
   const invite = params.get('i')
@@ -48,7 +52,7 @@ export default function InterviewerJoin() {
     } catch (e) {
       if (e.status === 409 && e.detail === 'room_full') setErr(e)
       else if ([403, 410].includes(e.status) || String(e.detail).startsWith('phase_')) setErr(e)
-      else setJoinErr(errText(e))
+      else setJoinErr(errText(e, t))
     } finally { setBusy(false) }
   }
   const leave = () => { store.set(''); setToken(null) }
@@ -56,44 +60,46 @@ export default function InterviewerJoin() {
   if (token) {
     return <Suspense fallback={<div className="full-center"><Spinner /></div>}><InterviewerRoom sid={sid} token={token} onInvalid={leave} /></Suspense>
   }
+  const status = (page) => <><LangCorner />{page}</>
   if (err) {
     const d = err.detail
-    if (d === 'room_full') return <StatusPage tone="warn" icon="■" title="The room is full">This call already has the maximum number of interviewers. Ask HR if you should replace someone.</StatusPage>
-    if (d === 'link_revoked') return <StatusPage tone="danger" icon="✕" title="This invite was revoked">HR removed this invitation. Contact HR if you think this is a mistake.</StatusPage>
-    if (err.status === 410) return <StatusPage tone="warn" icon="⏱" title="This invite has expired">Ask HR for a new link.</StatusPage>
-    if (String(d).startsWith('phase_')) return <StatusPage tone="dim" icon="■" title="This phase has ended">The call is over. Thank you.</StatusPage>
-    if (err.status === 403 || err.status === 401) return <StatusPage tone="danger" icon="!" title="This invite is not valid">Open the link exactly as it appears in your email.</StatusPage>
-    return <StatusPage tone="danger" icon="!" title="Something went wrong" actions={<Button onClick={() => location.reload()}>Try again</Button>}>{errText(err)}</StatusPage>
+    if (d === 'room_full') return status(<StatusPage tone="warn" icon="■" title={t('interviewer.join.roomFullTitle')}>{t('interviewer.join.roomFullBody')}</StatusPage>)
+    if (d === 'link_revoked') return status(<StatusPage tone="danger" icon="✕" title={t('interviewer.join.revokedTitle')}>{t('interviewer.join.revokedBody')}</StatusPage>)
+    if (err.status === 410) return status(<StatusPage tone="warn" icon="⏱" title={t('interviewer.join.expiredTitle')}>{t('interviewer.join.expiredBody')}</StatusPage>)
+    if (String(d).startsWith('phase_')) return status(<StatusPage tone="dim" icon="■" title={t('interviewer.join.endedTitle')}>{t('interviewer.join.endedBody')}</StatusPage>)
+    if (err.status === 403 || err.status === 401) return status(<StatusPage tone="danger" icon="!" title={t('interviewer.join.invalidTitle')}>{t('interviewer.join.invalidBody')}</StatusPage>)
+    return status(<StatusPage tone="danger" icon="!" title={t('candidate.wentWrong')} actions={<Button onClick={() => location.reload()}>{t('common.tryAgain')}</Button>}>{errText(err, t)}</StatusPage>)
   }
-  if (!invite && !hrTok) return <StatusPage tone="danger" icon="!" title="Invite missing">Open the personal link from your invitation email.</StatusPage>
+  if (!invite && !hrTok) return status(<StatusPage tone="danger" icon="!" title={t('interviewer.join.missingTitle')}>{t('interviewer.join.missingBody')}</StatusPage>)
   if (invite && !preview) return <div className="full-center"><Spinner /></div>
 
   return (
     <div className="full-center">
+      <LangCorner />
       <form className="join-card card raised col gap-16" onSubmit={join}>
         <Logo />
         <div>
-          <div className="caps">{preview ? `${PHASE_TITLE[preview.type]} · ${preview.position}` : 'HR'}</div>
-          <h2>{preview ? `Interview with ${preview.candidate_name}` : 'Join the call as HR'}</h2>
+          <div className="caps">{preview ? t('interviewer.join.caps', { phase: t(`phase.${preview.type}`), position: preview.position }) : t('interviewer.join.hrCaps')}</div>
+          <h2>{preview ? t('interviewer.join.title', { name: preview.candidate_name }) : t('interviewer.join.hrTitle')}</h2>
         </div>
         {preview && (
           <div className="kv small">
-            <span>Joining as</span><span className="mono">{preview.email}{preview.hidden && ' · observer'}</span>
-            <span>Scheduled</span><span className="mono">{fmtTime(preview.scheduled_at)}</span>
-            <span>Status</span><span><Pill tone={preview.status === 'in_progress' ? 'ok' : ''}>{preview.status.replace('_', ' ')}</Pill></span>
+            <span>{t('interviewer.join.joiningAs')}</span><span className="mono">{preview.hidden ? t('interviewer.join.observer', { email: preview.email }) : preview.email}</span>
+            <span>{t('interviewer.join.scheduled')}</span><span className="mono">{fmtTime(preview.scheduled_at, lang)}</span>
+            <span>{t('interviewer.join.status')}</span><span><Pill tone={preview.status === 'in_progress' ? 'ok' : ''}>{t(`state.${preview.status}`)}</Pill></span>
           </div>
         )}
-        <Field label="Your name (shown to the candidate)">
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required autoFocus placeholder="e.g. Minh Nguyen" />
+        <Field label={t('interviewer.join.nameLabel')}>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required autoFocus placeholder={t('interviewer.join.namePlaceholder')} />
         </Field>
         {!invite && (
           <Card className="tight">
-            <Switch checked={hidden} onChange={setHidden} label="Join hidden — watch without camera or microphone; nobody sees you" />
+            <Switch checked={hidden} onChange={setHidden} label={t('interviewer.join.hiddenSwitch')} />
           </Card>
         )}
         {joinErr && <div className="alert danger"><span>{joinErr}</span></div>}
-        <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!name.trim()}>Join the call →</Button>
-        <p className="small muted-2">Your camera and microphone are used in the call; the candidate's session is recorded.</p>
+        <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!name.trim()}>{t('interviewer.join.submit')}</Button>
+        <p className="small muted-2">{t('interviewer.join.recorded')}</p>
       </form>
     </div>
   )

@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { translate } from './i18n.js'
+import en from '../i18n/en.js'
 import { cleanDocText, DOC_MAX_CHARS, docErrorText, docKind, looksScanned } from './docText.js'
 
 test('kind: by extension first, then by MIME type; old Word is told apart', () => {
@@ -36,10 +38,12 @@ test('scanned: almost no text for its pages', () => {
   assert.equal(looksScanned('Nguyen Van A, Backend Engineer', 5), true) // 5 pages, one line: the rest are images
 })
 
+const t = (k, v) => translate({ en }, 'en', k, v)
+
 test('error text: every code says what HR can do', () => {
   for (const code of ['too_large', 'unsupported', 'old_word', 'scanned', 'empty', 'encrypted', 'unreadable']) {
-    assert.match(docErrorText(code), /\./)
+    assert.match(docErrorText(code, t), /\./)
   }
-  assert.match(docErrorText('old_word'), /\.docx/)
-  assert.match(docErrorText('scanned'), /Paste/)
+  assert.match(docErrorText('old_word', t), /\.docx/)
+  assert.match(docErrorText('scanned', t), /Paste/)
 })

@@ -56,10 +56,20 @@ CANDIDATE_QUESTIONS_MAX, CANDIDATE_QUESTION_CHARS = 20, 1000  # HR's "candidate'
 # Copy of `_DONE_ASKING` / `_DONE_SHORT` / `is_done_asking` in ai-services `app/orchestrator/fsm/phase2_ai.py` (the backend
 # cannot import ai-services): the candidate says they have no (more) questions. KEEP IN SYNC with that file.
 _DONE_ASKING = ("không có câu hỏi", "không còn câu hỏi", "hết câu hỏi", "không có thắc mắc",
-                "không còn thắc mắc", "no more questions", "no questions", "that's all", "nothing else")
+                "không còn thắc mắc", "no more questions", "no questions", "that's all", "nothing else",
+                "don't have any questions", "don't have any more questions", "do not have any questions",
+                "do not have any more questions")
+# English replies that only mean "done" as the WHOLE utterance ("I'm good at Python, ..." is not one), with an
+# optional "no"/"nope" before and "thanks"/"thank you" after: "No, I'm good, thanks." / "That's it, thank you."
+_DONE_SHORT_EN = frozenset(
+    f"{pre}{core}{post}"
+    for pre in ("", "no ", "nope ")
+    for core in ("i'm good", "i'm all set", "that's it")
+    for post in ("", " thanks", " thank you", " thank you so much", " thanks a lot")
+)
 _DONE_SHORT = frozenset({"không", "dạ không", "không ạ", "dạ không ạ", "không có", "dạ không có",
                          "dạ không có ạ", "không có ạ", "hết rồi", "dạ hết rồi", "hết rồi ạ", "no",
-                         "no thanks", "no thank you", "nope"})
+                         "no thanks", "no thank you", "nope"}) | _DONE_SHORT_EN
 CANDIDATE_PROGRESS_KEYS = ("phase", "parts", "deadline")  # what the candidate page may see (contract 4.2)
 
 
@@ -91,8 +101,7 @@ def is_voice(s: PhaseSession) -> bool:
     o = (s.live or {}).get("orch") or {}
     if "voice" in o:
         return bool(o["voice"])
-    # R2 removes the language check once the interviewer speaks English.
-    return config.voice_screening() and (s.case.language or "en") == "vi"
+    return config.voice_screening() and (s.case.language or "en") in config.voice_screening_languages()
 
 
 def lock_web_speech(s: PhaseSession):
@@ -439,7 +448,7 @@ def _apply_state(db, s: PhaseSession, data: dict):
 
 def _is_done_asking(text: str) -> bool:
     """The candidate says they have no (more) questions (mirror of ai-services `is_done_asking`)."""
-    low = " ".join(text.lower().replace(",", " ").replace(".", " ").replace("!", " ").split())
+    low = " ".join(text.lower().replace("\u2019", "'").replace(",", " ").replace(".", " ").replace("!", " ").split())
     if "?" in low:
         return False
     return low in _DONE_SHORT or any(p in low for p in _DONE_ASKING)
