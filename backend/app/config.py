@@ -81,6 +81,12 @@ def voice_screening() -> bool:
                               "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
 
 
+def voice_screening_languages() -> set[str]:
+    """Case languages that may use voice screening (VOICE_SCREENING_LANGUAGES, comma-separated; default vi,en)."""
+    raw = _env("VOICE_SCREENING_LANGUAGES", "") or "vi,en"
+    return {p.strip().lower() for p in raw.split(",") if p.strip()}
+
+
 # HR_PASSWORD only seeds the account once (ensure_hr), so the env value says nothing about the
 # password in use: the startup guard checks the stored hash against these instead.
 DEFAULT_HR_PASSWORDS = ("voxhire123", "change-me")
