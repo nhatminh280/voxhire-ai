@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { fmtTime, fromLocalInput, toLocalInput } from '../../lib/format.js'
-import { promptCancelled, syncedStructure } from '../../lib/forms.js'
+import { isFutureLocalInput, promptCancelled, syncedStructure } from '../../lib/forms.js'
 import { actions, editable, notProctored, PHASE_TITLE, profileEditable, STATE_LABEL } from '../../lib/phase.js'
 import { Button, CopyPill, Field, Modal, NumberStepper, Pill, Score, Segmented, Switch, useToast } from '../../components/ui.jsx'
 import CompleteDialog from './CompleteDialog.jsx'
@@ -205,8 +205,8 @@ function RescheduleDialog({ onClose, onSend }) {
   const [when, setWhen] = useState(toLocalInput(null))
   return (
     <Modal caps="AI interviewer" title="Reschedule the AI session" onClose={onClose}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!when} onClick={() => onSend(fromLocalInput(when))}>Send</Button></>}>
-      <Field label="New date & time (Asia/Ho_Chi_Minh)"><input className="input mono" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></Field>
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!isFutureLocalInput(when)} onClick={() => onSend(fromLocalInput(when))}>Send</Button></>}>
+      <Field label="New date & time (Asia/Ho_Chi_Minh)"><input className="input mono" type="datetime-local" value={when} min={toLocalInput(new Date().toISOString())} onChange={(e) => setWhen(e.target.value)} /></Field>
     </Modal>
   )
 }

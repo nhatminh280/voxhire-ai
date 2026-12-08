@@ -1,7 +1,7 @@
 // Complete + outcome mail (SOW-07 §5.1, Q10): nothing is mailed until HR clicks Complete & send.
 import { useEffect, useRef, useState } from 'react'
 import { errText, hr } from '../../lib/api.js'
-import { templateApplies } from '../../lib/forms.js'
+import { decisionSwitch, templateApplies } from '../../lib/forms.js'
 import { fmtTime } from '../../lib/format.js'
 import { Button, Field, Modal, Segmented, useToast } from '../../components/ui.jsx'
 
@@ -14,6 +14,14 @@ export default function CompleteDialog({ caseId, initial = 'hire', initialNote =
   const [busy, setBusy] = useState(false)
   const edited = useRef(false) // HR typed in subject/body: a refetched template must not overwrite it
   const editMail = (patch) => { edited.current = true; setMail((m) => ({ ...m, ...patch })) }
+  const changeDecision = (next) => {
+    if (next === decision) return
+    const ok = edited.current && window.confirm('You edited the mail. Replace it with the template for the new decision?')
+    if (decisionSwitch(edited.current, ok) === 'keep') return
+    edited.current = false
+    setMail(null) // the old template must not be sendable under the new decision
+    setDecision(next)
+  }
   useEffect(() => {
     hr.get(`/cases/${caseId}/outcome-mail?decision=${decision}`).then((m) => { if (templateApplies(edited.current)) setMail(m) }).catch((e) => toast(errText(e), true))
   }, [caseId, decision]) // eslint-disable-line
@@ -29,7 +37,7 @@ export default function CompleteDialog({ caseId, initial = 'hire', initialNote =
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!mail || (decision === 'reject' && !note.trim())} onClick={submit}>{send ? 'Complete & send' : 'Complete without mail'}</Button></>}>
       <div className="col gap-16">
         <div className="row wrap">
-          <Field label="Decision"><Segmented value={decision} onChange={setDecision} options={[['hire', 'Hire'], ['reject', 'Reject']]} /></Field>
+          <Field label="Decision"><Segmented value={decision} onChange={changeDecision} options={[['hire', 'Hire'], ['reject', 'Reject']]} /></Field>
           <span className="muted-2 small right">Hold is not an outcome — it has no Complete.</span>
         </div>
         <Field label={`Internal note${decision === 'reject' ? ' (required, never mailed)' : ' (never mailed)'}`}><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></Field>

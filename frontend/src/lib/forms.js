@@ -8,3 +8,13 @@ export const promptCancelled = (value) => value === null
 
 /** A fetched mail template may replace subject/body only if HR has not typed in them. */
 export const templateApplies = (edited) => !edited
+
+/** Changing Hire/Reject over a mail HR has edited: only an explicit OK replaces it, otherwise the decision stays. */
+export const decisionSwitch = (edited, confirmed) => (!edited || confirmed ? 'apply' : 'keep')
+
+/** A datetime-local value (Vietnam time) that is filled in and after `now`. */
+export const isFutureLocalInput = (value, now = Date.now()) => {
+  if (!value) return false
+  const t = new Date(value + ':00Z').getTime() - 7 * 3600e3
+  return Number.isFinite(t) && t > now
+}
