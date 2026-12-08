@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decisionSwitch, isFutureLocalInput, promptCancelled, syncedStructure, templateApplies } from './forms.js'
+import { decisionSwitch, initialForm, isFutureLocalInput, promptCancelled, syncedStructure, templateApplies } from './forms.js'
 
 test('a dirty phase panel keeps the local edits when the server sends a new structure', () => {
   const local = { questions: ['edited'] }
@@ -36,4 +36,16 @@ test('a reschedule time must be filled in and in the future', () => {
   assert.equal(isFutureLocalInput('2026-12-08T09:59', now), false)
   assert.equal(isFutureLocalInput('2026-12-08T10:00', now), false)
   assert.equal(isFutureLocalInput('2026-12-08T10:01', now), true)
+})
+
+test('initialForm keeps the saved JD and CV and the case language', () => {
+  const f = initialForm({ candidate_name: 'A', candidate_email: 'a@x.io', candidate_phone: '1', position: 'BE', language: 'vi', jd_text: 'jd', cv_text: 'cv' }, 'en')
+  assert.deepEqual(f, { name: 'A', email: 'a@x.io', phone: '1', position: 'BE', language: 'vi', jd_text: 'jd', cv_text: 'cv' })
+})
+test('initialForm for a new case is empty strings (never undefined) in the UI language', () => {
+  const f = initialForm(null, 'vi')
+  assert.equal(f.language, 'vi')
+  assert.equal(f.jd_text, '')
+  assert.equal(f.cv_text, '')
+  assert.ok(Object.values(f).every((v) => typeof v === 'string'))
 })

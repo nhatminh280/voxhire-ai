@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
+import { initialForm } from '../../lib/forms.js'
 import { normEmail, normPhone } from '../../lib/normalize.js'
 import { DOC_ACCEPT, DOC_MAX_BYTES, DOC_MAX_CHARS } from '../../lib/docText.js'
 import { Button, Field, Modal, Pill, Segmented, useToast } from '../../components/ui.jsx'
@@ -103,10 +104,7 @@ export default function CandidateBlock({ data, onCreated, onSaved }) {
   const toast = useToast()
   const { t, lang } = useT()
   const isNew = !data
-  const [f, setF] = useState(() => ({
-    name: data?.candidate_name || '', email: data?.candidate_email || '', phone: data?.candidate_phone || '',
-    position: data?.position || '', language: data?.language || lang, // a new case starts in the HR's UI language jd_text: data?.jd_text || '', cv_text: data?.cv_text || '',
-  }))
+  const [f, setF] = useState(() => initialForm(data, lang))
   const [docs, setDocs] = useState(false)
   const [busy, setBusy] = useState(false)
   const [modal, setModal] = useState(null)

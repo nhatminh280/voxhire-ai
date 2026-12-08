@@ -18,3 +18,9 @@ export const isFutureLocalInput = (value, now = Date.now()) => {
   const t = new Date(value + ':00Z').getTime() - 7 * 3600e3
   return Number.isFinite(t) && t > now
 }
+
+// The HR case form's first values: an existing case as saved, a new case in the HR's UI language.
+export const initialForm = (data, lang) => ({
+  name: data?.candidate_name || '', email: data?.candidate_email || '', phone: data?.candidate_phone || '',
+  position: data?.position || '', language: data?.language || lang, jd_text: data?.jd_text || '', cv_text: data?.cv_text || '',
+})
