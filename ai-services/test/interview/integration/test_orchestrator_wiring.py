@@ -817,7 +817,7 @@ async def test_legacy_transcript_still_records_candidate_and_notes_activity():
 def test_settings_defaults():
     s = Settings()
     assert s.orchestrator_url == "http://localhost:8002"
-    assert s.orchestrator_languages == ["vi"]
+    assert s.orchestrator_languages == ["vi", "en"]  # R2: English runs through the Orchestrator too
     assert s.orchestrator_default_level == "junior"
     assert s.orchestrator_max_failures == 3
     assert s.orchestrator_unreachable_s == 60
@@ -861,8 +861,15 @@ def _entry(monkeypatch, language, *, handled=None, fallback=True):
     return ctx, calls
 
 
-async def test_entrypoint_english_uses_the_legacy_path(monkeypatch):
+async def test_entrypoint_english_uses_the_orchestrator(monkeypatch):
+    # R2: English runs through the Orchestrator too (orchestrator_languages defaults to ["vi", "en"])
     ctx, calls = _entry(monkeypatch, "en", handled=True)
+    await agent_mod.entrypoint(ctx)
+    assert calls == {"prepare": 0, "run": 1}
+
+
+async def test_entrypoint_other_language_uses_the_legacy_path(monkeypatch):
+    ctx, calls = _entry(monkeypatch, "fr", handled=True)
     with pytest.raises(_Stop):
         await agent_mod.entrypoint(ctx)
     assert calls == {"prepare": 1, "run": 0}
@@ -1064,11 +1071,12 @@ async def test_stt_node_reports_an_empty_segment_once_and_kept_text(monkeypatch)
     assert len(out) == 5  # all but the hallucinated final still pass
 
 
-def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator():
-    # The Orchestrator speaks Vietnamese only: an English session must never reach it.
+def test_settings_refuse_routing_a_language_the_orchestrator_does_not_speak():
+    # R2: the Orchestrator speaks vi and en; any other language must never reach it.
     with pytest.raises(ValueError, match="orchestrator_languages"):
-        Settings(orchestrator_languages=["vi", "en"])
+        Settings(orchestrator_languages=["vi", "fr"])
     assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
+    assert Settings(orchestrator_languages=["vi", "en"]).orchestrator_languages == ["vi", "en"]
 
 
 # ---------- the room mirror (ui:progress to all, ui:hr_questions to HR only) ----------

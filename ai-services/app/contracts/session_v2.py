@@ -479,3 +479,5 @@ class InspectorInput(BaseModel):
     quiz_result: QuizResult | None = None
     problem_results: list[ProblemResult] = Field(default_factory=list)
     complete: bool = True
+    # The session language (R2): ``inspector_input`` fills it from the session; a v1 session is Vietnamese.
+    language: Literal["vi", "en"] = "vi"

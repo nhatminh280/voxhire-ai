@@ -64,7 +64,9 @@ def _build_turn_handling(config: SessionConfig) -> TurnHandlingOptions:
         return opts
 
     try:
-        # Imported here: only an English, non-VAD session needs the plugin, so other processes never load it.
+        # Imported here so that importing this module does not load the plugin. A job process has it already: the
+        # main process registers its runner (``_register_turn_detector_runner``) and, on Linux (forkserver), the
+        # worker preloads every registered plugin into the forkserver, so this import costs nothing there.
         from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
         opts["turn_detection"] = MultilingualModel()

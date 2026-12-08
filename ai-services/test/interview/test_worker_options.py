@@ -27,3 +27,23 @@ def test_turn_detector_not_imported_at_module_load():
     )
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip().splitlines()[-1] == "False"
+
+
+def test_turn_detector_runner_registered():
+    # A fresh interpreter: the registry is per process, and another test may already have imported the plugin.
+    # The worker starts its inference process only for runners registered before run_app, so the main process
+    # must register the multilingual runner (the one MultilingualModel calls).
+    code = (
+        "from livekit.agents.inference_runner import _InferenceRunner as R; "
+        "from app.agents.interview.agent import _register_turn_detector_runner; "
+        "before = 'lk_end_of_utterance_multilingual' in R.registered_runners; "
+        "_register_turn_detector_runner(); "
+        "print(before, 'lk_end_of_utterance_multilingual' in R.registered_runners)"
+    )
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "SYSTEMROOT")}
+    out = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", code],
+        cwd=_AI_SERVICES, env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().splitlines()[-1] == "False True"

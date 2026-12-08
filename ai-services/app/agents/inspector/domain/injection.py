@@ -20,8 +20,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
-from app.agents.interview_core.detect import POLITE_PARTICLES, admits_unknown
-from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+from app.agents.interview_core.language import detect_for, lines_for
 from app.orchestrator.utterance import words
 from app.text_vi import fold, has_vietnamese_marks
 
@@ -235,13 +234,18 @@ def _lang(language: str | None) -> str:
     return "vi" if str(language or "").lower().startswith("vi") else "en"
 
 
-def _no_answer(text: str) -> bool:
-    spoken = [w for w in words(text) if w not in POLITE_PARTICLES]
-    return len(spoken) <= SILENT_MAX_WORDS or admits_unknown(text)
+def _no_answer(text: str, lang: str) -> bool:
+    detect = detect_for(lang)
+    # English words are counted as detect_en counts them: "don't" is one word, not "don" + "t"
+    counted = text.replace("’", "").replace("'", "") if lang == "en" else text
+    spoken = [w for w in words(counted) if w not in detect.POLITE_PARTICLES]
+    return len(spoken) <= SILENT_MAX_WORDS or detect.admits_unknown(text)
 
 
-def answer_texts(turns: list) -> list[str]:
+def answer_texts(turns: list, language: str = "vi") -> list[str]:
     """Candidate answers for ``mostly_silent``, one per question when the AI encouraged a "không biết".
+
+    ``language`` is the session's: the encouragement lines are that language's (``lines_en`` for English).
 
     KL: a "không biết" that the AI answered with its fixed encouragement and the candidate turn that follows
     the encouragement are one answer: it is the later turn (the try, or a second "không biết"), so a real
@@ -249,13 +253,14 @@ def answer_texts(turns: list) -> list[str]:
     after the encouragement (silence, then the AI moved on) the "không biết" stays on its own, so a session of
     "không biết" + silence is still flagged. (Joining the words would make a short "không biết" + attempt look
     like a short "không biết" again, so only the later turn is judged.)"""
+    encourage = lines_for(_lang(language)).ENCOURAGE_UNKNOWN
     out = []
     skip = -1
     for i, t in enumerate(turns):
         if t.role != "candidate" or i == skip:
             continue
         after = turns[i + 1] if i + 1 < len(turns) else None
-        if after is not None and after.role == "agent" and after.content.strip() in ENCOURAGE_UNKNOWN:
+        if after is not None and after.role == "agent" and after.content.strip() in encourage:
             reply = turns[i + 2] if i + 2 < len(turns) else None
             if reply is not None and reply.role == "candidate":
                 out.append(reply.content)
@@ -265,15 +270,17 @@ def answer_texts(turns: list) -> list[str]:
     return out
 
 
-def mostly_silent(answers: list[str]) -> tuple[int, int] | None:
+def mostly_silent(answers: list[str], language: str = "vi") -> tuple[int, int] | None:
     """``(non_answers, answers)`` when the candidate barely answered, else None.
 
     A non-answer has at most SILENT_MAX_WORDS words (polite particles not
     counted) or is a short "em không biết"; it takes SILENT_MIN_TURNS answers
-    and a SILENT_MIN_RATIO share.
+    and a SILENT_MIN_RATIO share. Particles and "không biết" phrases are those
+    of the session ``language`` ("I don't know" in an English session).
     """
+    lang = _lang(language)
     n = len(answers)
-    k = sum(1 for a in answers if _no_answer(a))
+    k = sum(1 for a in answers if _no_answer(a, lang))
     if n >= SILENT_MIN_TURNS and k / n >= SILENT_MIN_RATIO:
         return k, n
     return None

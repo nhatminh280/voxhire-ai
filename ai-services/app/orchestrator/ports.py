@@ -121,4 +121,5 @@ def inspector_input(ctx: InterviewContext) -> InspectorInput:
         quiz_result=ctx.quiz_result,
         problem_results=ctx.problem_results,
         complete=ctx.complete,
+        language=ctx.spec.language if ctx.spec is not None else "vi",  # a v1 session is Vietnamese
     )

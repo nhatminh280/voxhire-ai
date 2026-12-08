@@ -30,6 +30,7 @@ from app.orchestrator.fsm.common import (
     _expect,
     _finish,
     IN_SESSION,
+    in_session_language,
     is_v2,
     _log_asr,
     NON_FOLLOW_UP_MOVES,
@@ -67,8 +68,10 @@ _DONE_SHORT = frozenset({"không", "dạ không", "không ạ", "dạ không ạ
                          "no thanks", "no thank you", "nope"})
 
 MIC_OFF = "Hình như micro của bạn đang tắt, bạn bật lên giúp mình nhé."  # S2 (user's wording)
+MIC_OFF_EN = "It looks like your microphone is off. Could you turn it on for me?"
 
 MIC_BACK = "Micro của bạn bật lại rồi, mình nhắc lại câu hỏi nhé."  # S2 (user's wording)
+MIC_BACK_EN = "Your microphone is back on. Let me repeat the question."
 
 MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
 
@@ -148,7 +151,7 @@ def _mic_nudge(c: InterviewContext, now: float, r: TimingRules, so_far: list[Eff
     c.mic_line_said = True  # not in the transcript, like REJOIN
     if c.state == S.in_closing and c.silence_due is not None:
         c.silence_due = now + r.qa_silence_s  # M1: silence still ends the part, counted from this line
-    return [Say(text=MIC_OFF)]
+    return [Say(text=in_session_language(c, MIC_OFF, MIC_OFF_EN))]
 
 
 def _key(text: str) -> str:
@@ -211,7 +214,8 @@ def _mic(c: InterviewContext, e: CandidateMic, r: TimingRules) -> list[Effect]:
     said = c.mic_line_said
     c.mic_muted_at, c.mic_line_said = None, False
     if said and c.state in (S.in_qa, S.in_coding) and _waiting(c):
-        return [Say(text=MIC_BACK)] + _resume(c, e, r, [], trigger="mic_back")
+        back = Say(text=in_session_language(c, MIC_BACK, MIC_BACK_EN))
+        return [back] + _resume(c, e, r, [], trigger="mic_back")
     if c.silence_due is not None:  # Claude chọn: the window counts again from the unmute
         c.silence_due = e.ts + (r.coding_silence_s if c.state == S.in_coding else r.qa_silence_s)
     return []

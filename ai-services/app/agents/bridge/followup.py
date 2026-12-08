@@ -11,11 +11,12 @@ The backend (``evaluator.followup``) hands over one main question and the candid
   returned.
 
 ``reason`` tells the backend whether to trust the answer: ``decided`` (a real decision, ``none`` included), or
-``unavailable`` (LLM error, timeout, any exception) / ``unsupported_lang`` (not Vietnamese): the
+``unavailable`` (LLM error, timeout, any exception) / ``unsupported_lang`` (neither Vietnamese nor English): the
 backend then runs its own code.
 
-English: interview_core has no English path (Vietnamese prompts, fixed lines and detectors), so ``lang != "vi"``
-returns ``none`` without a model call and the backend uses its own code.
+English (R2): interview_core follows the session language (English prompt, fixed lines and detectors), so an
+``en`` decision is made the same way on an English context. Any other language returns ``none`` without a model
+call and the backend uses its own code.
 
 Logs carry counts and ids only, never candidate words.
 """
@@ -32,15 +33,23 @@ from app.agents.interview_core.policy import ENCOURAGE_MOVE
 from app.contracts import (
     AgentReply,
     AssignmentContract,
+    CandidateInfo,
     GuardResult,
     HrOverrides,
     InterviewRequest,
     InterviewState,
+    JobInfo,
     QaQuestion,
     QuestionLog,
     QuestionSource,
+    ScoreColumn,
+    ScreeningBlock,
     SeniorityLevel,
+    SessionCreate,
+    SessionMode,
     SessionPhase,
+    SessionQuestion,
+    SessionType,
     TranscriptContract,
     TranscriptTurn,
 )
@@ -60,14 +69,16 @@ TURN_DEADLINE_S = 5.0
 _FOLLOW_UP_MOVES = frozenset({"dig", "clarify", "challenge", "lower", "rephrase", "redirect", "answer_reask"})
 _FALLBACKS = frozenset({"safe_fallback", "silent_fallback"})
 _SESSION_ID = "bridge-followup"  # prefix of the call-log interview id; the question id follows
-_POSITION = "vị trí ứng tuyển"  # when the backend sends no position
+_LANGS = ("vi", "en")
+_POSITION = {"vi": "vị trí ứng tuyển", "en": "the open position"}  # when the backend sends no position
+_SKILL = {"vi": "chung", "en": "general"}  # when the question has no tag
 
 
 class FollowupDecision(BaseModel):
     """What the backend does next: ask ``text``, say it as encouragement, or move on.
 
     ``reason``: ``decided`` (every real decision, a move-on ``none`` and an empty answer included), ``unavailable``
-    (LLM error, timeout, any exception) or ``unsupported_lang``. The backend falls back to its own
+    (LLM error, timeout, any exception) or ``unsupported_lang`` (neither vi nor en). The backend falls back to its own
     code only when ``reason != "decided"``.
     """
 
@@ -88,14 +99,26 @@ def _client() -> LlmClient:
     return LlmClient(llm, Budget(llm.budget_usd), shared_call_logger())
 
 
-def _context(question: dict[str, Any], answer: str, position: str | None = None):
-    """Q&A state with the one main question asked and the answer as the candidate's turn."""
+def _english_spec() -> SessionCreate:
+    """A spec that only carries the language: interview_core reads nothing else from ``ctx.spec`` (the question,
+    position and level live in the request and the assignment, as for a Vietnamese decision). Its other required
+    fields hold placeholders. A Vietnamese decision keeps the v1 context (no spec), exactly as before."""
+    return SessionCreate(
+        session_id=_SESSION_ID, application_id=_SESSION_ID, session_type=SessionType.screening,
+        mode=SessionMode.ai, language="en", scheduled_at=1e9, duration_minutes=1,
+        candidate=CandidateInfo(name="candidate"), job=JobInfo(position="position", level="junior", jd_text="-"),
+        screening=ScreeningBlock(questions=[SessionQuestion(id="q", text="-", competency=ScoreColumn.technical_depth)]),
+    )
+
+
+def _context(question: dict[str, Any], answer: str, position: str | None = None, lang: str = "vi"):
+    """Q&A state with the one main question asked and the answer as the candidate's turn, in ``lang``."""
     text = str(question["text"]).strip()
-    main = QaQuestion(skill=str(question.get("tag") or "") or "chung", text=text,
+    main = QaQuestion(skill=str(question.get("tag") or "") or _SKILL[lang], text=text,
                       probe=str(question.get("expected") or "").strip(),
                       question_id=str(question.get("id") or "") or None, follow_up_max=FOLLOWUP_MAX)
     sid = f"{_SESSION_ID}:{question.get('id') or ''}"
-    request = InterviewRequest(position=" ".join((position or "").split()) or _POSITION, jd="", level=SeniorityLevel.junior, scheduled_at=0.0,
+    request = InterviewRequest(position=" ".join((position or "").split()) or _POSITION[lang], jd="", level=SeniorityLevel.junior, scheduled_at=0.0,
                                overrides=HrOverrides(qa_questions=[main]))
     ctx = new_context(sid, request)
     asked = QuestionLog(interview_id=sid, variant=ctx.variant, phase=SessionPhase.qa, turn_index=0, ts=0.0,
@@ -103,12 +126,15 @@ def _context(question: dict[str, Any], answer: str, position: str | None = None)
                         guard=GuardResult.not_applicable, final_source="prewritten")
     turns = [TranscriptTurn(role="agent", content=text, ts=0.0, phase=SessionPhase.qa),
              TranscriptTurn(role="candidate", content=answer, ts=1.0, phase=SessionPhase.qa)]
-    return ctx.model_copy(update={
+    update = {
         "state": InterviewState.in_qa,
         "assignment": AssignmentContract(quiz=[], qa_questions=[main], problems=[]),
         "question_log": [asked], "turn_requested_at": 2.0,
         "transcript": TranscriptContract(interview_id=sid, turns=turns),
-    })
+    }
+    if lang == "en":
+        update["spec"] = _english_spec()
+    return ctx.model_copy(update=update)
 
 
 def _decision(reply: AgentReply) -> FollowupDecision:
@@ -134,19 +160,19 @@ def decide_followup(question: dict[str, Any], answer: str, lang: str, *, positio
     """One follow-up decision for ``answer`` to ``question`` (keys ``id``, ``text``, ``expected``, ``tag``).
 
     ``position`` (the role being hired, optional) goes into the model's context. ``none`` with ``reason`` ``decided``
-    on an empty answer; ``unsupported_lang`` for a non-Vietnamese session; ``unavailable`` on an LLM failure, an empty question or any other error. Blocking (one LLM
+    on an empty answer; ``unsupported_lang`` for a session neither Vietnamese nor English; ``unavailable`` on an LLM failure, an empty question or any other error. Blocking (one LLM
     call at most plus the guard): the route runs it in a worker thread under a timeout.
     """
     answer = (answer or "").strip()
     qid = str(question.get("id") or "")
     if not answer:
         return _none()
-    if lang != "vi":
+    if lang not in _LANGS:
         return _none("unsupported_lang")
     if not str(question.get("text") or "").strip():
         return _none("unavailable")
     try:
-        ctx = _context(question, answer, position)
+        ctx = _context(question, answer, position, lang)
         agent = LiveInterview(client or _client(), InterviewRules(prompt_version=PROMPT_VERSION,
                                                                     turn_deadline_s=TURN_DEADLINE_S))
         decision = _decision(agent.next_turn(ctx, "qa_answer"))

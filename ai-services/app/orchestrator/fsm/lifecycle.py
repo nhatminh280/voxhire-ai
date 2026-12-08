@@ -61,6 +61,7 @@ from app.orchestrator.fsm.common import (
     _finish,
     grading_job,
     IN_SESSION,
+    in_session_language,
     _issue_grading_job,
     is_v2,
     _minutes,
@@ -95,6 +96,7 @@ from app.orchestrator.report_v2 import build_integrity, build_report_v2
 
 
 REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording: Claude chọn)
+REJOIN_EN = "Welcome back. Let's continue."
 
 AI_DEGRADED = "ai_degraded"  # kind of the NotifyHr a worker fault produces in a v2 session
 
@@ -406,10 +408,11 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     effects += _advance(c, e.ts, r)
     if silent(c):
         return effects  # the AI never speaks: no REJOIN line, no re-ask, no agent turn
+    rejoin = Say(text=in_session_language(c, REJOIN, REJOIN_EN))
     if c.state in (S.in_qa, S.in_coding):
-        effects[1:1] = [Say(text=REJOIN)] + _resume(c, e, r, effects[1:])  # I32
+        effects[1:1] = [rejoin] + _resume(c, e, r, effects[1:])  # I32
     elif c.state == S.in_closing and not any(x.type in ("say", "request_agent_turn") for x in effects[1:]):
-        effects[1:1] = [Say(text=REJOIN), RequestAgentTurn(trigger="closing_start")]
+        effects[1:1] = [rejoin, RequestAgentTurn(trigger="closing_start")]
     return effects
 
 

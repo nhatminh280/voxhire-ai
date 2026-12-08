@@ -31,6 +31,7 @@ from app.orchestrator.fsm.common import (
     _finish,
     grading_job,
     IN_SESSION,
+    in_session_language,
     _issue_grading_job,
     is_v2,
     observe,
@@ -43,6 +44,7 @@ from app.orchestrator.fsm.common import (
 
 
 TIME_UP = "Hết giờ bài này rồi, mình đã lưu bài của bạn."  # #9, #18
+TIME_UP_EN = "Time is up for this problem. I have saved your work."
 
 
 def _enter_quiz(c: InterviewContext, at: float) -> list[Effect]:
@@ -149,7 +151,7 @@ def _submit_problem(c: InterviewContext, at: float, r: TimingRules,
     # Ask about complexity / further optimisation before the next item starts (I14.6).
     c.post_problem_open, c.deadline = True, at + r.post_problem_cap_s
     c.silence_due = None
-    effects: list[Effect] = [Say(text=TIME_UP)] if auto else []
+    effects: list[Effect] = [Say(text=in_session_language(c, TIME_UP, TIME_UP_EN))] if auto else []
     return effects + [RequestAgentTurn(trigger="problem_submitted")]
 
 

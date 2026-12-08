@@ -346,7 +346,7 @@ def _with_code_notes(
 ) -> ScoreCard:
     """Red flags for suspect sentences and the silent-session next step,
     added by code; scores and recommendation are left as they are."""
-    silent = mostly_silent(answer_texts(inp.transcript.turns))
+    silent = mostly_silent(answer_texts(inp.transcript.turns, language), language)
     if not hits and silent is None:
         return sc
     steps = sc.next_steps
@@ -414,6 +414,9 @@ class LiveInspector:
     def evaluate(self, inp: InspectorInput) -> EvaluationContract:
         """Score one finished interview. Agent errors propagate to the caller.
 
+        The language is the session's (``inp.language``); an input built
+        without one uses this inspector's ``language``.
+
         Runs from a worker thread without an event loop, so ``asyncio.run``
         is safe here; do not call this from inside a running loop.
         """
@@ -427,6 +430,7 @@ class LiveInspector:
         client = build_metered_chat_client(
             settings, self._budget, self._logger, inp.interview_id
         )
+        language = inp.language if "language" in inp.model_fields_set else self._language
         hits = _injection_hits(inp)
         if hits:
             logger.info(
@@ -436,7 +440,7 @@ class LiveInspector:
             )
         try:
             response = asyncio.run(
-                _run_and_close(inp, self._language, client, settings)
+                _run_and_close(inp, language, client, settings)
             )
         except ChatClientException as exc:
             err = _sanitized(exc)
@@ -444,7 +448,7 @@ class LiveInspector:
                 raise err
             raise err from None
         sc = _with_code_notes(
-            _scorecard(inp, response.report), inp, hits, self._language
+            _scorecard(inp, response.report), inp, hits, language
         )
         # The agent's own PDF/markdown carry a placeholder integrity section,
         # so only the markdown rebuilt here (integrity=None) is returned.
