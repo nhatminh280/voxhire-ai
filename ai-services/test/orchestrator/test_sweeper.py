@@ -236,12 +236,15 @@ async def test_sweeper_ticks_awaiting_hr_at_each_reminder(saver, clock, tmp_path
         assert (await _state(store, sid)).hr_reminders_sent == n
         row = _row(store, sid)
         assert row.state == "awaiting_hr"
-        assert row.next_due_at == (since + (hours + 24) * 3600 if n < 3 else None)
+        assert row.next_due_at == (since + (hours + 24 if n < 3 else 336) * 3600)
     reminders = [e for _, e in notifier.items if e.type == "hr_reminder"]
     assert [(e.since, e.hours) for e in reminders] == [(since, 24), (since, 48), (since, 72)]
-    clock.advance(1000 * 3600)  # nothing more, and nothing scores or ends by itself
+    clock.advance(since + 336 * 3600 - clock())  # the auto-cancel mark: HR never decided
+    assert (await store.sweep_due()).ticked == 1
+    assert (await _state(store, sid)).end_reason.value == "hr_timeout" and _row(store, sid).state == "canceled"
+    assert _row(store, sid).next_due_at is None
+    clock.advance(1000 * 3600)  # nothing more is due
     assert (await store.sweep_due()).ticked == 0
-    assert (await _state(store, sid)).state.value == "awaiting_hr"
 
 
 async def test_sweeper_late_tick_after_a_restart_sends_one_reminder(saver, clock, tmp_path):
@@ -262,7 +265,7 @@ async def test_sweeper_late_tick_after_a_restart_sends_one_reminder(saver, clock
 def test_sweep_due_at_of_a_v2_awaiting_hr_is_the_next_reminder():
     ctx = v2_ctx(state=S.awaiting_hr, awaiting_hr_since=V2_T0, hr_reason="no_show")
     assert sweep_due_at(ctx, RULES) == V2_T0 + 24 * 3600
-    assert sweep_due_at(ctx.model_copy(update={"hr_reminders_sent": 3}), RULES) is None
+    assert sweep_due_at(ctx.model_copy(update={"hr_reminders_sent": 3}), RULES) == V2_T0 + 336 * 3600  # auto-cancel
 
 
 async def test_v2_early_join_moves_to_precheck_at_minus_10(saver, tmp_path):
@@ -562,7 +565,7 @@ async def test_failing_session_logs_at_first_tenth_hundredth_failure(store, cloc
     assert "i1" not in store._sweep_failures
 
 
-async def test_v2_candidate_left_without_worker_waits_for_hr_forever(store, clock):
+async def test_v2_candidate_left_without_worker_waits_for_hr_until_auto_cancel(store, clock):
     spec = make_spec()
     sid = spec.session_id
     await store.create_v2(spec)
@@ -576,9 +579,13 @@ async def test_v2_candidate_left_without_worker_waits_for_hr_forever(store, cloc
     ctx = await _state(store, sid)
     assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "candidate_left"
     clock.advance(10 * 24 * 3600)
-    assert (await store.sweep_due()).ticked == 1  # one reminder (the 72 h mark), never an auto-evaluation or cancel
-    assert (await _state(store, sid)).state.value == "awaiting_hr"
-    assert (await store.sweep_due()).ticked == 0 and _row(store, sid).next_due_at is None
+    assert (await store.sweep_due()).ticked == 1  # one reminder (the 72 h mark), never an auto-evaluation
+    ctx = await _state(store, sid)
+    assert ctx.state.value == "awaiting_hr" and _row(store, sid).next_due_at == ctx.awaiting_hr_since + 336 * 3600
+    assert (await store.sweep_due()).ticked == 0
+    clock.advance(5 * 24 * 3600)  # past 14 days: the session cancels itself
+    assert (await store.sweep_due()).ticked == 1
+    assert (await _state(store, sid)).state.value == "canceled" and _row(store, sid).next_due_at is None
 
 
 # ----- restart --------------------------------------------------------------------------------------------
