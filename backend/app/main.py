@@ -11,7 +11,7 @@ from . import bank, config, events, services
 from .db import Base, SessionLocal, engine
 from .entities import User
 from .routes import auth, candidate, hr, orchestrator, reports, room
-from .security import hash_password
+from .security import hash_password, verify_password
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("main")
@@ -26,12 +26,22 @@ def ensure_hr():
             log.info("created the HR account %s", config.HR_EMAIL)
 
 
+def hr_password_is_default() -> bool:
+    """True when the stored HR password still matches a shipped default (never returns the secret)."""
+    with SessionLocal() as db:
+        hr = db.scalars(select(User)).first()
+        return hr is not None and any(verify_password(p, hr.password_hash) for p in config.DEFAULT_HR_PASSWORDS)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     if unsafe := config.unsafe_public_defaults():
         raise RuntimeError("refusing to start: default " + ", ".join(unsafe) + " on a public URL")
     Base.metadata.create_all(engine)
     ensure_hr()
+    # After ensure_hr: the env HR_PASSWORD is only a seed, the stored hash is what protects the account
+    if config.PUBLIC_URL.startswith("https://") and hr_password_is_default():
+        raise RuntimeError("refusing to start: the HR account still has a default password on a public URL")
     if config.BANK_SYNC_ON_STARTUP:
         with SessionLocal() as db:
             bank.sync(db)

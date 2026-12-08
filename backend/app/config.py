@@ -81,12 +81,17 @@ def voice_screening() -> bool:
                               "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
 
 
+# HR_PASSWORD only seeds the account once (ensure_hr), so the env value says nothing about the
+# password in use: the startup guard checks the stored hash against these instead.
+DEFAULT_HR_PASSWORDS = ("voxhire123", "change-me")
+
+
 def unsafe_public_defaults() -> list[str]:
     """Names of the secrets still at a shipped default while PUBLIC_URL is https (a real deploy)."""
     g = globals()  # module-level aliases, so tests can monkeypatch them
     if not g["PUBLIC_URL"].startswith("https://"):
         return []
-    defaults = {"JWT_SECRET": ("dev-secret-change-me", "change-me"), "HR_PASSWORD": ("voxhire123", "change-me")}
+    defaults = {"JWT_SECRET": ("dev-secret-change-me", "change-me")}
     return [name for name, bad in defaults.items() if g[name] in bad]
 
 
