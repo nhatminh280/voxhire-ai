@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { RoomEvent } from 'livekit-client'
 import { client, errText } from '../lib/api.js'
-import { fmtClock, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
+import { fmtClock, kindLabel, LANG_LABEL, mmss } from '../lib/format.js'
 import { flagTitle } from '../lib/integrity.js'
 import { PHASE_TITLE } from '../lib/phase.js'
 import { speechLang } from '../lib/media.js'
@@ -14,6 +14,7 @@ import { CallControls, CallStage, isCandidate, remotes, useData, useLiveKit } fr
 import Notepad from '../components/Notepad.jsx'
 import { useScratch, useWorkspaceState, Workspace, WorkspaceButton } from '../components/Workspace.jsx'
 import { Button, Empty, Logo, Modal, Pill, Segmented, Spinner, useToast } from '../components/ui.jsx'
+import { useT } from '../i18n/I18nProvider.jsx'
 import { StatusPage } from '../candidate/CandidateEntry.jsx'
 
 const Md = ({ children }) => <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{children || ''}</ReactMarkdown></div>
@@ -184,6 +185,7 @@ function VoicePanel({ api, sid, voice, questions, room, isHr }) {
 }
 
 function Integrity({ api, sid, enabled }) {
+  const { t } = useT()
   const [data, setData] = useState(null)
   useEffect(() => {
     if (!enabled) return
@@ -212,7 +214,7 @@ function Integrity({ api, sid, enabled }) {
           {evs.slice(0, 30).map((e) => (
             <li key={e.id} className={e.counted ? '' : 'dim'}>
               <span className="label-mono-sm muted">{fmtClock(e.started_at)}</span>
-              <Pill tone={e.severity === 'high' ? 'danger' : e.severity === 'medium' ? 'human' : 'dim'}>{KIND_LABEL[e.kind] || e.kind}</Pill>
+              <Pill tone={e.severity === 'high' ? 'danger' : e.severity === 'medium' ? 'human' : 'dim'}>{kindLabel(e.kind, t)}</Pill>
               <span className="small muted grow">
                 {e.details?.inventory ? 'devices at join (not counted)' : e.details?.detector ? `${e.details.detector} — not checked` : e.details?.key || e.details?.note || ''}
                 {e.details?.length ? ` ${e.details.length} chars` : ''}
