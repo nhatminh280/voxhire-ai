@@ -241,8 +241,8 @@ async def test_sweeper_ticks_awaiting_hr_at_each_reminder(saver, clock, tmp_path
     assert [(e.since, e.hours) for e in reminders] == [(since, 24), (since, 48), (since, 72)]
     clock.advance(since + 336 * 3600 - clock())  # the auto-cancel mark: HR never decided
     assert (await store.sweep_due()).ticked == 1
-    assert (await _state(store, sid)).end_reason.value == "hr_timeout" and _row(store, sid).state == "canceled"
-    assert _row(store, sid).next_due_at is None
+    assert (await _state(store, sid)).end_reason.value == "hr_timeout"
+    assert _row(store, sid) is None  # a canceled session is closed: no open row, so nothing is due
     clock.advance(1000 * 3600)  # nothing more is due
     assert (await store.sweep_due()).ticked == 0
 
@@ -585,7 +585,7 @@ async def test_v2_candidate_left_without_worker_waits_for_hr_until_auto_cancel(s
     assert (await store.sweep_due()).ticked == 0
     clock.advance(5 * 24 * 3600)  # past 14 days: the session cancels itself
     assert (await store.sweep_due()).ticked == 1
-    assert (await _state(store, sid)).state.value == "canceled" and _row(store, sid).next_due_at is None
+    assert (await _state(store, sid)).state.value == "canceled" and _row(store, sid) is None  # closed: nothing due
 
 
 # ----- restart --------------------------------------------------------------------------------------------
