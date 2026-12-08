@@ -89,10 +89,12 @@ def test_dotenv_only_loads_keys_and_secrets(tmp_path):
 
 
 def test_orchestrator_languages_accepts_en(monkeypatch):
-    """R2: English sessions run through the Orchestrator too (it now speaks the session language)."""
+    """R2: the Orchestrator speaks English too, so an "en" tag may be configured; the default stays ["vi"] (the v1
+    dispatch glue carries no session language)."""
     monkeypatch.delenv("ORCHESTRATOR_LANGUAGES", raising=False)
-    assert Settings.model_fields["orchestrator_languages"].default == ["vi", "en"]
-    assert "en" in Settings(_env_file=None).orchestrator_languages  # the yml default too
+    assert Settings.model_fields["orchestrator_languages"].default == ["vi"]
+    assert Settings(_env_file=None).orchestrator_languages == ["vi"]  # the yml default too
+    assert Settings(_env_file=None, orchestrator_languages=["vi", "en"]).orchestrator_languages == ["vi", "en"]
     assert Settings(_env_file=None, orchestrator_languages=["vi", "en-US"]).orchestrator_languages == ["vi", "en-US"]
 
 

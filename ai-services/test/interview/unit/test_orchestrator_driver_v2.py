@@ -53,7 +53,7 @@ def http_error(status: int, message: str = "boom") -> httpx.HTTPStatusError:
 class V2Rig:
     def __init__(self, *, silent: bool = False, script=None, default_state="in_qa", busy=False, agent_busy=False,
                  ready=True, backend: bool = True, report_playout: bool = False, in_room=lambda: True,
-                 t0=lambda: None, contract: str = "v2", unreachable_s: float = 60.0) -> None:
+                 t0=lambda: None, contract: str = "v2", unreachable_s: float = 60.0, language: str = "vi") -> None:
         self.log: list[str] = []
         self.client = V2Client(script, default_state)
         self.backend = FakeBackend(self.log)
@@ -64,7 +64,7 @@ class V2Rig:
         self.driver = OrchestratorDriver(
             self.client, self.backend if backend else None, "s-1", max_failures=3, unreachable_s=unreachable_s,
             user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy, clock=self.clock,
-            report_playout=report_playout, contract=contract, t0=t0, candidate_in_room=in_room)
+            report_playout=report_playout, contract=contract, t0=t0, candidate_in_room=in_room, language=language)
         self.driver.session = self.session
         self.driver.silent = silent
         if ready:
@@ -190,6 +190,15 @@ async def test_v2_bootstrap_failure_in_ai_mode_says_the_failed_line_like_v1(no_r
     await rig.driver.bootstrap(view("in_qa"))
     assert rig.said == [FAILED_LINE] and rig.driver.ended
     assert "wk-secret" not in caplog.text
+
+
+async def test_v2_bootstrap_failure_in_an_english_session_says_the_english_failed_line(no_retry_wait):
+    from app.orchestrator.actions import FAILED_LINE_EN
+
+    err = http_error(500, "500 x")
+    rig = V2Rig(silent=False, ready=False, backend=False, script={"candidate_left": [err, err]}, language="en")
+    await rig.driver.bootstrap(view("in_qa"))
+    assert rig.said == [FAILED_LINE_EN] and rig.driver.ended
 
 
 # ---------- fetch_view ----------

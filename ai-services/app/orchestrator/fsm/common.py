@@ -51,7 +51,7 @@ ENDED = frozenset({S.completed, S.failed, S.canceled})
 CODING_SIDE_TRIGGERS = frozenset({"coding_silence", "coding_speech"})  # coding side lines, not the pending question
 
 THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
-THANKS_EN = "Thank you for taking part in the interview. This is the end of the interview."
+THANKS_EN = "Thank you for taking part in the interview. That brings us to the end."
 
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
 

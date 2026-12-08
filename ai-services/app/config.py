@@ -241,7 +241,7 @@ class Settings(BaseSettings):
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
     orchestrator_url: str = "http://localhost:8002"
-    orchestrator_languages: list[str] = ["vi", "en"]  # language prefixes routed to the Orchestrator
+    orchestrator_languages: list[str] = ["vi"]  # language prefixes routed to the Orchestrator
     orchestrator_default_level: str = "junior"
     orchestrator_max_failures: int = 3
     orchestrator_unreachable_s: int = 60
@@ -292,6 +292,8 @@ class Settings(BaseSettings):
     def _validate_orchestrator_languages(cls, value: list[str]) -> list[str]:
         # The Orchestrator's spoken lines and prompts exist in Vietnamese and
         # English (R2): routing any other language to it would mix languages.
+        # Only the v1 dispatch reads this list, and its glue carries no session
+        # language, so the default stays ["vi"]; v2 sessions ignore it.
         bad = [
             lang for lang in value
             if not str(lang).lower().startswith(("vi", "en"))

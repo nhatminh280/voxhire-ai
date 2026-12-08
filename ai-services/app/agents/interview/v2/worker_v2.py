@@ -319,6 +319,7 @@ async def _run_silent(
         event_ids=event_ids,
         t0=lambda: t0_box[0](),
         candidate_in_room=lambda: candidate_present(ctx.room, sid),
+        language=language,
     )
     driver.set_mode(view)
     mirror = HrMirrorV2(ctx.room, sid)

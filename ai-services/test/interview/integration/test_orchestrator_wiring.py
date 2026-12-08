@@ -817,7 +817,7 @@ async def test_legacy_transcript_still_records_candidate_and_notes_activity():
 def test_settings_defaults():
     s = Settings()
     assert s.orchestrator_url == "http://localhost:8002"
-    assert s.orchestrator_languages == ["vi", "en"]  # R2: English runs through the Orchestrator too
+    assert s.orchestrator_languages == ["vi"]
     assert s.orchestrator_default_level == "junior"
     assert s.orchestrator_max_failures == 3
     assert s.orchestrator_unreachable_s == 60
@@ -861,18 +861,19 @@ def _entry(monkeypatch, language, *, handled=None, fallback=True):
     return ctx, calls
 
 
-async def test_entrypoint_english_uses_the_orchestrator(monkeypatch):
-    # R2: English runs through the Orchestrator too (orchestrator_languages defaults to ["vi", "en"])
+async def test_entrypoint_english_uses_the_legacy_path(monkeypatch):
     ctx, calls = _entry(monkeypatch, "en", handled=True)
-    await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 0, "run": 1}
-
-
-async def test_entrypoint_other_language_uses_the_legacy_path(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "fr", handled=True)
     with pytest.raises(_Stop):
         await agent_mod.entrypoint(ctx)
     assert calls == {"prepare": 1, "run": 0}
+
+
+async def test_entrypoint_english_uses_the_orchestrator_when_configured(monkeypatch):
+    # R2: the validator accepts "en"; a deployment that lists it routes English v1 dispatches to the Orchestrator
+    monkeypatch.setattr(agent_mod.settings, "orchestrator_languages", ["vi", "en"])
+    ctx, calls = _entry(monkeypatch, "en", handled=True)
+    await agent_mod.entrypoint(ctx)
+    assert calls == {"prepare": 0, "run": 1}
 
 
 async def test_entrypoint_vi_handled_returns_without_legacy(monkeypatch):
