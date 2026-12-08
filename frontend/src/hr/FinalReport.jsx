@@ -10,6 +10,7 @@ import { fmtClock, fmtTime, kindLabel, LANG_LABEL, mmss } from '../lib/format.js
 import { useHrEvents } from '../lib/events.js'
 import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
 import { mailStatusKey, notProctored } from '../lib/phase.js'
+import { criterionLabel, integrityNote, itemComment, modeLabel, ratingLabel } from '../lib/report.js'
 import { canResend } from '../lib/mail.js'
 import { humanize } from '../lib/i18n.js'
 import { useT } from '../i18n/I18nProvider.jsx'
@@ -110,15 +111,15 @@ function Criteria({ rep, onJump }) {
         <thead><tr><th>{t('report.colCriterion')}</th><th>{t('report.colScore')}</th><th>{t('report.colRationale')}</th></tr></thead>
         <tbody>{rows.map((c) => (
           <tr key={c.key}>
-            <td style={{ width: '22%' }}>{c.label || c.key}{c.weight != null && <div className="muted-2 small">{t('report.weight', { n: Math.round(c.weight * 100) })}</div>}</td>
+            <td style={{ width: '22%' }}>{criterionLabel(c.key, t, c.label)}{c.weight != null && <div className="muted-2 small">{t('report.weight', { n: Math.round(c.weight * 100) })}</div>}</td>
             <td className="mono" style={{ width: '14%' }}>{Number(c.score).toFixed(1)}/5<div className="muted-2 small">{c.score_100}/100</div></td>
             <td className="small">
               <div className="muted">{c.rationale}</div>
-              {c.evidence?.map((ev, j) => <div key={j} className="row top gap-8 mt-8"><i className="grow">“{ev.text}”</i>{ev.t != null && <JumpBtn jump={ev.jump} onJump={onJump} label={c.label} />}</div>)}
+              {c.evidence?.map((ev, j) => <div key={j} className="row top gap-8 mt-8"><i className="grow">“{ev.text}”</i>{ev.t != null && <JumpBtn jump={ev.jump} onJump={onJump} label={criterionLabel(c.key, t, c.label)} />}</div>)}
             </td>
           </tr>))}</tbody>
       </table>
-      {skipped.length > 0 && <div className="small muted-2">{t('report.notAssessed', { list: skipped.map((c) => c.label || c.key).join(', ') })}</div>}
+      {skipped.length > 0 && <div className="small muted-2">{t('report.notAssessed', { list: skipped.map((c) => criterionLabel(c.key, t, c.label)).join(', ') })}</div>}
       {rep.markdown && (rep.markdown.en || rep.markdown.vi) && (
         <div className="cradle">
           <button className="btn ghost sm" onClick={() => setMd(!md)}>{md ? '▾' : '▸'} {t('report.fullReport')}</button>
@@ -195,7 +196,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
   const integ = rep?.integrity
   const kinds = [...new Set(counted.map((e) => e.kind))]
   return (
-    <Card className="col gap-16" caps={t('report.phaseCaps', { n: p.order, mode: humanize(p.mode) })} title={t(`phase.${p.type}`)}
+    <Card className="col gap-16" caps={t('report.phaseCaps', { n: p.order, mode: modeLabel(p.mode, t) })} title={t(`phase.${p.type}`)}
       actions={<div className="row gap-8">
         {p.state === 'skipped' ? <Pill tone="dim">{t('report.skipped', { reason: p.skipped_reason })}</Pill> : <Pill tone={p.state === 'done' ? 'ok' : 'human'}>{t(`state.${p.state}`)}</Pill>}
         {p.hr_decision && <Pill tone={p.hr_decision === 'pass' ? 'ok' : p.hr_decision === 'fail' ? 'danger' : 'human'}>{t('report.hrDecision', { decision: decisionWord(p.hr_decision, t) })}</Pill>}
@@ -217,7 +218,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
             <div className="col gap-8 small">
               {p.hr_evaluation && <div><div className="caps">{t('report.hrEvaluation')}</div><p className="pre">{p.hr_evaluation}</p></div>}
               {!rep.criteria?.length && Object.entries(rep.competencies || {}).filter(([, v]) => v != null).map(([k, v]) => (
-                <div key={k} className="row gap-8"><span className="label-mono-sm muted" style={{ width: 120 }}>{k.replace('_', ' ')}</span><div className="bar grow"><i style={{ width: `${v * 10}%` }} /></div><span className="label-mono-sm">{v}/10</span></div>
+                <div key={k} className="row gap-8"><span className="label-mono-sm muted" style={{ width: 120 }}>{criterionLabel(k, t)}</span><div className="bar grow"><i style={{ width: `${v * 10}%` }} /></div><span className="label-mono-sm">{v}/10</span></div>
               ))}
             </div>
           </div>
@@ -248,7 +249,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
                     {it.followups?.map((f, j) => <div key={j} className="small muted mt-8">{t('report.followUp', { question: f.question })}{f.answer && <><br /><i>“{f.answer}”</i></>}</div>)}</td>
                   <td className="mono">{it.asked === false ? <span className="muted-2">{t('report.notAsked')}</span> : it.score ?? '—'}{it.asked !== false && it.score != null && '/10'}</td>
                   <td className="small">
-                    <div className="muted">{it.comment}</div>
+                    <div className="muted">{itemComment(it, t)}</div>
                     {it.evidence?.map((ev, j) => <div key={j} className="row top gap-8 mt-8"><i className="grow">“{ev.text}”</i>{ev.jump && <JumpBtn jump={ev.jump} onJump={onJump} label={it.label} />}</div>)}
                     {it.expected_missed?.length > 0 && <div className="warn-text mt-8">{t('report.missed', { list: it.expected_missed.join('; ') })}</div>}
                   </td>
@@ -289,7 +290,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
             <div className="grid-2">{rep.scorecards.map((c, i) => (
               <div key={i} className="cradle small col gap-4">
                 <div className="row"><b style={{ color: 'var(--text)' }}>{c.author}</b><Pill tone={c.recommendation.includes('yes') ? 'ok' : 'danger'}>{scorecardWord(c.recommendation, t)}</Pill></div>
-                {Object.entries(c.ratings).map(([k, v]) => <div key={k} className="label-mono-sm muted">{k.replace('_', ' ')}: {'●'.repeat(v)}{'○'.repeat(5 - v)}</div>)}
+                {Object.entries(c.ratings).map(([k, v]) => <div key={k} className="label-mono-sm muted">{ratingLabel(k, t)}: {'●'.repeat(v)}{'○'.repeat(5 - v)}</div>)}
                 {c.comment && <p className="muted">{c.comment}</p>}
               </div>))}</div>
           )}
@@ -297,7 +298,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
       )}
       {!notProctored(p) && p.state !== 'skipped' && (
         <div className="col gap-8">
-          <div className="row"><span className="caps grow">{t('report.integrity', { note: rep?.integrity_note || t('report.moments', { n: counted.length }) })}</span>
+          <div className="row"><span className="caps grow">{t('report.integrity', { note: integrityNote(rep?.integrity_note, t) || t('report.moments', { n: counted.length }) })}</span>
             {integ?.server_checking && <Pill tone="ai" dot live>{t('report.checkingVideo')}</Pill>}
             {kinds.map((k) => <Button key={k} size="sm" variant="ghost" onClick={() => onBulk(p, k)}>{t('report.dismissAll', { kind: kindLabel(k, t) })}</Button>)}</div>
           <RiskBlock risk={integ?.risk} onJump={onJump} />

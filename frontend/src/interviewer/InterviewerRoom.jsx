@@ -8,6 +8,7 @@ import { client, errText } from '../lib/api.js'
 import { fmtClock, kindLabel, LANG_LABEL, mmss } from '../lib/format.js'
 import { flagTitle } from '../lib/integrity.js'
 import { speechLang } from '../lib/media.js'
+import { NOTIFY_KINDS } from '../lib/phase.js'
 import { useTranscriptPoster } from '../lib/speech.js'
 import { CallControls, CallStage, isCandidate, remotes, useData, useLiveKit } from '../components/CallStage.jsx'
 import Notepad from '../components/Notepad.jsx'
@@ -181,7 +182,7 @@ function VoicePanel({ api, sid, voice, questions, room, isHr }) {
           <Button size="sm" variant="primary" loading={busy} disabled={text.trim().length < 3 || mine.length >= 5 || !['in_qa', 'precheck', 'scheduled'].includes(voice?.state)}>{t('interviewer.voice.add')}</Button>
         </form>
       </>}
-      {voice?.notices?.length > 0 && <div className="col gap-4 mt-8">{voice.notices.slice(-4).map((n, i) => <div key={i} className="small muted">{n.ts ? fmtClock(new Date(n.ts * 1000).toISOString(), lang) : ''} · {n.message || n.kind}</div>)}</div>}
+      {voice?.notices?.length > 0 && <div className="col gap-4 mt-8">{voice.notices.slice(-4).map((n, i) => <div key={i} className="small muted">{n.ts ? fmtClock(new Date(n.ts * 1000).toISOString(), lang) : ''} · {NOTIFY_KINDS.includes(n.kind) ? t(`notify.${n.kind}`) : (n.message || n.kind)}</div>)}</div>}
     </section>
   )
 }
