@@ -6,10 +6,11 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from app.agents.interview_core.agent import LiveInterview
 from app.agents.interview_core.generate import GenerationFailed, TurnBudget, generate
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
-from app.llm.errors import LlmBudgetExceeded
+from app.llm.errors import LlmBudgetExceeded, LlmTransportError
 from app.llm.settings import AgentLlmSettings, LlmSettings, Price
 from app.orchestrator.config import InterviewRules
 from test.orchestrator.llm_fakes import fake_http, sse_chunks, sse_response
@@ -306,3 +307,75 @@ def test_turn_budget_still_bounds_retries():
     assert handler.seen[1][1]["ignore"] == ["friendli"]
     assert len(info.value.call_ids) == 2
     assert budget.generation_left() == 1
+
+
+def _timeout_seen(seen):
+    """Handler that records the HTTP read timeout of each request."""
+
+    def handler(request):
+        seen.append(request.extensions["timeout"]["read"])
+        return sse_response(sse_chunks([GOOD], USAGE))
+
+    return handler
+
+
+def test_each_call_capped_by_time_left():
+    clock = Clock()
+    seen = []
+    budget = TurnBudget(InterviewRules(), clock)
+    clock.now = 9.0  # 6 s left of the 15 s turn; the agent's own timeout is 30 s
+    generate(make_client(_timeout_seen(seen)), AGENTS, MESSAGES, Out, "iv1", budget)
+    assert len(seen) == 1
+    assert 0 < seen[0] <= 6.0
+
+
+def test_generate_passes_time_left_to_the_client():
+    clock = Clock()
+    got = []
+
+    class Spy:
+        def call_with_record(self, agent, messages, result_type, **kw):
+            got.append(kw["timeout_s"])
+            raise LlmTransportError("down")
+
+    budget = TurnBudget(InterviewRules(), clock)
+    clock.now = 9.0
+    with pytest.raises(GenerationFailed):
+        generate(Spy(), AGENTS, MESSAGES, Out, "iv1", budget)
+    assert got == [pytest.approx(6.0)] * 3  # the frozen clock allows all three attempts
+
+
+def _live_with_guard(handler, clock):
+    cfg = AgentLlmSettings(base_url="https://a.example.test/v1", api_key_env="TEST_KEY",
+                           model="m", max_tokens=100)
+    settings = LlmSettings(agents={"guard": cfg},
+                           prices={"m": Price(input_per_m=0.2, output_per_m=0.4)})
+    client = LlmClient(settings, Budget(5.0), http_client=fake_http(handler),
+                       env={"TEST_KEY": "k"})
+    return LiveInterview(client, InterviewRules(), clock)
+
+
+def _run_guard_at(clock, now, seen):
+    def handler(request):
+        seen.append(request.extensions["timeout"]["read"])
+        return sse_response(sse_chunks(['{"ok": true}'], USAGE))
+
+    live = _live_with_guard(handler, clock)
+    budget = TurnBudget(InterviewRules(), clock)
+    clock.now = now
+    return live._guard("Bạn đặt index trên cột nào?", "dig", ("dig",), [], "Ngữ cảnh", budget, "iv1")
+
+
+def test_guard_call_capped_by_time_left():
+    seen = []
+    out = _run_guard_at(Clock(), 9.0, seen)  # 6 s left
+    assert out.called_llm is True
+    assert len(seen) == 1 and 0 < seen[0] <= 6.0
+
+
+def test_guard_skipped_when_too_little_time():
+    seen = []
+    out = _run_guard_at(Clock(), 12.0, seen)  # 3 s left: below MIN_CALL_WINDOW_S
+    assert seen == []
+    assert out.called_llm is False
+    assert out.ok is True  # the hard rules alone passed it

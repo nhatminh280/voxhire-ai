@@ -146,10 +146,21 @@ def build_worker_options() -> WorkerOptions:
         request_fnc=accept_job,
         agent_name=settings.agent_name,
         prewarm_fnc=prewarm_voice_embedder,
+        num_idle_processes=1,  # each idle process holds a full prewarmed runtime; one keeps the first join fast
     )
+
+
+def _register_turn_detector_runner() -> None:
+    """Import the turn-detector plugin in the main worker process, on the main thread.
+
+    Importing it registers its inference runner, and the worker only starts its inference process (which serves
+    ``MultilingualModel``) for runners registered before ``run_app``. The job processes import it lazily.
+    """
+    import livekit.plugins.turn_detector.multilingual  # noqa: F401
 
 
 if __name__ == "__main__":
     _bridge_livekit_env()
     _start_health_server()
+    _register_turn_detector_runner()
     cli.run_app(build_worker_options())

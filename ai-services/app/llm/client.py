@@ -55,6 +55,8 @@ class _Progress:
     provider: str | None = None  # serving provider named by OpenRouter
 
 
+# floor for a caller-imposed cap: the HTTP client rejects a zero or negative timeout
+_MIN_TIMEOUT_S = 0.05
 _FENCE_TAG = re.compile(r"[A-Za-z0-9_+-]*")
 
 
@@ -124,7 +126,10 @@ class LlmClient:
         self._settings = settings
         self._budget = budget or Budget(settings.budget_usd)
         self._logger = logger or CallLogger(
-            settings.log_path, settings.log_content
+            settings.log_path,
+            settings.log_content,
+            settings.log_max_bytes,
+            settings.log_backups,
         )
         self._http_client = http_client
         if env is None:
@@ -162,12 +167,16 @@ class LlmClient:
         interview_id: str | None = None,
         provider_rotate: int = 0,
         provider_ignore: Sequence[str] = (),
+        timeout_s: float | None = None,
     ) -> tuple[T, LlmCallLog]:
         """Ask `agent`'s model; return the answer and its call record.
 
         `provider_rotate` / `provider_ignore` steer this one call away from
         a provider that just failed (see `_steer`); agents without a pinned
         `provider` in their config ignore them.
+        `timeout_s` caps this call (total and first token) below the agent's
+        configured timeouts, e.g. by the time left in a turn; a non-positive
+        value is clamped to `_MIN_TIMEOUT_S`, so the call fails fast.
         Every failure raises an `LlmError` subclass (its `record` attribute
         holds the logged entry) and writes one log line.
         A call that may have reached the provider is charged: the tokens it
@@ -178,6 +187,12 @@ class LlmClient:
         steered = _steer(cfg.extra_body, provider_rotate, provider_ignore)
         if steered is not cfg.extra_body:
             cfg = cfg.model_copy(update={"extra_body": steered})
+        if timeout_s is not None:
+            t = max(timeout_s, _MIN_TIMEOUT_S)
+            cfg = cfg.model_copy(update={
+                "timeout_s": min(cfg.timeout_s, t),
+                "first_token_timeout_s": min(cfg.first_token_timeout_s or t, t),
+            })
         ctx = (cfg, agent, interview_id, result_type, uuid.uuid4().hex)
         key = self._env.get(cfg.api_key_env)
         if not key:

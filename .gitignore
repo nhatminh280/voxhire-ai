@@ -15,11 +15,13 @@ CLAUDE.local.md
 .env
 *.env
 *.env.local
+.env.bak-*
 
 # Python
 __pycache__/
 *.pyc
 .venv/
+.venv-backend/
 *.venv/
 .pytest_cache/
 .ruff_cache/
@@ -34,7 +36,6 @@ frontend/public/vendor/
 tmp/
 
 # AI service (ai-services) — local and runtime files
-.local/
 ai-services/logs/
 ai-services/.venv
 ai-services/evaluation/qa_flow/out/

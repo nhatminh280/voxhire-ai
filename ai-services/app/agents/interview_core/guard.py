@@ -56,11 +56,12 @@ def run_guard(
     client: LlmClient | None,
     rules: InterviewRules,
     interview_id: str,
+    timeout_s: float | None = None,
 ) -> GuardOutcome:
     """Check a drafted question; hard rules never reach the LLM.
 
     A guard that fails (timeout, transport, bad output) trusts the hard rules.
-    Config and budget errors are re-raised.
+    Config and budget errors are re-raised. `timeout_s` caps the LLM call.
     """
     reasons = check_rules(text, move, allowed, earlier_questions)
     if reasons:
@@ -78,7 +79,8 @@ def run_guard(
     ]
     try:
         verdict, record = client.call_with_record(
-            rules.guard_agent, messages, GuardVerdict, interview_id=interview_id
+            rules.guard_agent, messages, GuardVerdict, interview_id=interview_id,
+            timeout_s=timeout_s,
         )
     except (LlmTimeout, LlmTransportError, LlmOutputError) as exc:
         return _failed(exc)

@@ -67,17 +67,19 @@ class Clock:
 class Fake:
     """Fake endpoint. gen items: question | (move, question) | None (HTTP 500); the last one repeats."""
 
-    def __init__(self, gen=(), guard=(), clock=None, advance=0.0):
+    def __init__(self, gen=(), guard=(), clock=None, advance=0.0, guard_advance=0.0):
         self.gen = list(gen)
         self.guard = list(guard)
         self.gen_requests = []
         self.guard_requests = []
-        self.clock, self.advance = clock, advance
+        self.clock, self.advance, self.guard_advance = clock, advance, guard_advance
 
     def __call__(self, request):
         body = json.loads(request.content)
         if body["model"] == "guard-m":
             self.guard_requests.append(body)
+            if self.clock is not None:
+                self.clock.now += self.guard_advance
             item = self.guard.pop(0) if self.guard else {"ok": True}
             if item is None:
                 return httpx.Response(500, json={"error": "boom"})
@@ -442,9 +444,10 @@ def test_per_turn_budget_is_respected(gen, guard):
 
 def test_no_regeneration_without_time_left():
     clock = Clock()
-    fake = Fake([GOOD], guard=[BLOCK], clock=clock, advance=12.0)
+    # 5 s left after the draft (the guard still runs), 3 s after the guard: below MIN_CALL_WINDOW_S
+    fake = Fake([GOOD], guard=[BLOCK], clock=clock, advance=10.0, guard_advance=2.0)
     reply = make_live(fake, clock=clock).next_turn(qa(), "qa_answer")
-    assert len(fake.gen_requests) == 1 and reply.log.final_source == "safe_fallback"
+    assert len(fake.gen_requests) == 1 and len(fake.guard_requests) == 1 and reply.log.final_source == "safe_fallback"
     assert reply.log.guard == GuardResult.fallback
 
 
