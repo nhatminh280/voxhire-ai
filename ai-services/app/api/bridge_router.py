@@ -7,6 +7,7 @@ Vietnamese nor English). The backend runs its own code only when ``reason != "de
 """
 
 import asyncio
+import functools
 import hmac
 import logging
 import os
@@ -140,7 +141,8 @@ async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
     200 with the report; 204 when the backend should grade it itself (not a screening, no questions, nothing said, or the mock LLM provider);
     503 on any failure or timeout (the backend falls back). Logs carry the error type only, never candidate words."""
     try:
-        report = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(_EVALUATE_POOL, evaluate_team_ctx, ctx),
+        job = functools.partial(evaluate_team_ctx, ctx, submitted_at=time.monotonic())  # the wait for a worker counts
+        report = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(_EVALUATE_POOL, job),
                                         EVALUATE_TIMEOUT_S)
     except asyncio.TimeoutError:
         logger.warning("bridge evaluate: timeout")
