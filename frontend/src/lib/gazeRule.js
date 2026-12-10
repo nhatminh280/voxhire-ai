@@ -3,14 +3,14 @@
 // is missing, the head is off the calibrated baseline, or the eyes are off their baseline; a mark opens after `gazeMs`
 // away and closes after 1 s back. Whether the mark is eyes only is decided over the WHOLE episode: it opens as `eyes`
 // (head in range all along) and, if the head turns or the face leaves later in the same episode, the end carries the
-// final reason (`head_turned` / `no_face`) so the backend can upgrade it to counted.
+// final reason (`head_turned`; `no_face` after a continuous absence of `gazeMs`) so the backend can upgrade it to counted.
 import { eyesAway } from './eyeGaze.js'
 
 export const BACK_MS = 1000 // away this long without a return closes the mark
 
 /** A fresh state; one per page session. */
 export function newGazeState() {
-  return { awayFrom: null, runHead: false, runNoFace: false, backFrom: null, openReason: null }
+  return { awayFrom: null, runHead: false, runNoFace: false, noFaceFrom: null, backFrom: null, openReason: null }
 }
 
 /** True when this frame's face is missing or the head is off the baseline. */
@@ -37,10 +37,12 @@ export function gazeStep(state, frame, cfg) {
     state.backFrom = null
     if (state.awayFrom == null) {
       state.awayFrom = now
-      if (!open) { state.runHead = false; state.runNoFace = false } // inside an open episode a short return keeps what it was
+      if (!open) { state.runHead = false; state.runNoFace = false; state.noFaceFrom = null } // inside an open episode a short return keeps what it was
     }
     state.runHead ||= headAway
-    state.runNoFace ||= n === 0
+    // no_face only for a real absence (as long as the look-away time), not a tracking blip of a frame or two
+    state.noFaceFrom = n === 0 ? (state.noFaceFrom ?? now) : null
+    if (n === 0 && now - state.noFaceFrom >= cfg.gazeMs) state.runNoFace = true
     if (now - state.awayFrom >= cfg.gazeMs && !open) {
       const reason = n === 0 ? 'no_face' : state.runHead ? 'head_turned' : 'eyes'
       state.openReason = reason
@@ -48,6 +50,7 @@ export function gazeStep(state, frame, cfg) {
     }
   } else {
     state.awayFrom = null
+    state.noFaceFrom = null
     if (open) {
       state.backFrom ??= now
       if (now - state.backFrom >= BACK_MS) {

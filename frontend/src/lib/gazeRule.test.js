@@ -53,9 +53,21 @@ test('a short return (under 1 s) inside an open episode keeps it, and the head f
   assert.deepEqual(log.at(-1), ['end', 7250, { reason: 'head_turned' }])
 })
 
-test('the face leaving later in an eyes-only episode ends as no_face', () => {
-  const { log } = run([[EYES, 0, 4.5], [NOFACE, 4.75, 6], [CENTER, 6.25, 8]])
-  assert.deepEqual(log.at(-1), ['end', 6250, { reason: 'no_face' }])
+test('the face absent for a continuous gazeMs later in an eyes-only episode ends as no_face', () => {
+  const { log } = run([[EYES, 0, 4.5], [NOFACE, 4.75, 8.75], [CENTER, 9, 11]])
+  assert.deepEqual(log.at(-1), ['end', 9000, { reason: 'no_face' }])
+  const short = run([[EYES, 0, 4.5], [NOFACE, 4.75, 8.5], [CENTER, 8.75, 11]]) // 3.75 s: not yet a real absence
+  assert.deepEqual(short.log.at(-1)[2], { reason: 'head_turned' })
+})
+
+test('a short face loss (0.5 s, a tracking blip) inside an eyes-only episode ends as head_turned, not no_face', () => {
+  const { log } = run([[EYES, 0, 4.5], [NOFACE, 4.75, 5.25], [EYES, 5.5, 6], [CENTER, 6.25, 8]])
+  assert.deepEqual(log.at(-1), ['end', 6250, { reason: 'head_turned' }])
+})
+
+test('two short face losses that add up to more than gazeMs are still blips', () => {
+  const { log } = run([[EYES, 0, 4.5], [NOFACE, 4.75, 6.25], [EYES, 6.5, 7], [NOFACE, 7.25, 8.75], [EYES, 9, 9.5], [CENTER, 9.75, 11]])
+  assert.deepEqual(log.at(-1)[2], { reason: 'head_turned' })
 })
 
 test('no face for the gaze time opens as no_face; a head turn opens as head_turned', () => {
