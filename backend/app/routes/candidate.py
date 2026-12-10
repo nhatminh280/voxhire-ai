@@ -389,7 +389,11 @@ def screening_answer(sid: str, body: ScreeningAnswerIn, a: Actor = Depends(actor
 
 @router.post("/{sid}/screening/end")
 def screening_end(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
+    candidate_session(sid, a, db)
+    s = sv.lock_session(db, sid)
+    check_link(a, s)  # a reschedule committed before the lock is seen
+    if s.type != "screening" or s.mode != "ai_led" or orch.is_voice(s):  # a voice screening ends through its worker
+        raise HTTPException(409, "wrong_phase_type")
     if s.status != "in_progress":
         raise HTTPException(409, "not_running")
     s.status, s.ended_at = "evaluating", now()

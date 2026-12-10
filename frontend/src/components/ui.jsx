@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { initials } from '../lib/format.js'
+import { useT } from '../i18n/I18nProvider.jsx'
 
 export function Button({ variant = '', size = '', loading, children, className = '', ...p }) {
   return (
@@ -50,21 +51,28 @@ export const NumberStepper = ({ value, min = 0, max = 99, onChange, disabled }) 
   </span>
 )
 
-export const Bubble = ({ n, state = '' }) => <span className={`bubble ${state}`}>{String(n).padStart(2, '0')}</span>
 export const Avatar = ({ name }) => <span className="avatar">{initials(name)}</span>
 export const Spinner = () => <span className="spinner" />
 
-export function CopyPill({ value, label = 'copy' }) {
+// A failed page load: the error and a retry, instead of a skeleton that never ends.
+export function LoadError({ message, onRetry }) {
+  const { t } = useT()
+  return <div className="alert danger"><span>{message}</span><Button size="sm" className="right" onClick={onRetry}>{t('common.retry')}</Button></div>
+}
+
+export function CopyPill({ value, label }) {
+  const { t } = useT()
   const [done, setDone] = useState(false)
   return (
     <span className="copy" title={value}>
       <span>{value}</span>
-      <button type="button" onClick={() => { navigator.clipboard?.writeText(value); setDone(true); setTimeout(() => setDone(false), 1200) }}>{done ? 'copied' : label}</button>
+      <button type="button" onClick={() => { navigator.clipboard?.writeText(value); setDone(true); setTimeout(() => setDone(false), 1200) }}>{done ? t('common.copied') : (label ?? t('common.copy'))}</button>
     </span>
   )
 }
 
 export function Modal({ title, caps, onClose, children, wide, footer }) {
+  const { t } = useT()
   useEffect(() => {
     const k = (e) => e.key === 'Escape' && onClose?.()
     window.addEventListener('keydown', k)
@@ -75,7 +83,7 @@ export function Modal({ title, caps, onClose, children, wide, footer }) {
       <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
         <div className="modal-head">
           <div className="grow">{caps && <div className="caps">{caps}</div>}<h2>{title}</h2></div>
-          {onClose && <button className="btn ghost icon" onClick={onClose} aria-label="Close">✕</button>}
+          {onClose && <button className="btn ghost icon" onClick={onClose} aria-label={t('common.close')}>✕</button>}
         </div>
         {children}
         {footer && <div className="row mt-24" style={{ justifyContent: 'flex-end' }}>{footer}</div>}

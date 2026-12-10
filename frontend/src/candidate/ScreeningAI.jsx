@@ -10,17 +10,10 @@ import { useProctoring } from '../lib/proctor.js'
 import { useRecorder } from '../lib/recorder.js'
 import { createRecognizer, speechSupported } from '../lib/speech.js'
 import { Button, Pill, Spinner } from '../components/ui.jsx'
+import { useT } from '../i18n/I18nProvider.jsx'
 import { CandidateBar } from './CandidateEntry.jsx'
 
 const SILENCE_MS = 20_000
-const STILL_THERE = {
-  en: 'Are you still there? Take your time, and press Done when you finish.',
-  vi: 'Bạn còn ở đó không? Cứ từ từ nhé, trả lời xong thì bấm Xong.',
-}
-const UI = {
-  en: { done: 'Done', repeat: 'Repeat question', skip: 'Skip', listening: 'Listening…', speaking: 'Speaking…', type: 'Type your answer' },
-  vi: { done: 'Xong', repeat: 'Đọc lại câu hỏi', skip: 'Bỏ qua', listening: 'Đang nghe…', speaking: 'Đang nói…', type: 'Nhập câu trả lời' },
-}
 
 function speak(text, lang) {
   return new Promise((resolve) => {
@@ -43,6 +36,7 @@ function speak(text, lang) {
 }
 
 export default function ScreeningAI({ sid, token, info, stream, onDone }) {
+  const { t, tFor } = useT()
   const api = useMemo(() => client(token), [token])
   const [script, setScript] = useState(null)
   const [err, setErr] = useState(null)
@@ -65,7 +59,11 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
   useProctoring({ sid, token, enabled: started && proctored, aiVision: info.ai_vision, videoEl: vref, profile: info.proctoring })
   useEffect(() => { if (vref.current && stream) vref.current.srcObject = stream }, [stream, script])
   const lang = script?.language || info.language || 'en'
-  const ui = UI[lang] || UI.en
+  // What the candidate hears and sees of the screening itself stays in the case language, whatever the UI language is.
+  const ui = {
+    done: tFor(lang, 'screening.done'), repeat: tFor(lang, 'screening.repeat'), skip: tFor(lang, 'screening.skip'),
+    listening: tFor(lang, 'screening.listening'), speaking: tFor(lang, 'screening.speaking'), type: tFor(lang, 'screening.type'),
+  }
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; window.speechSynthesis?.cancel(); ctl.current.rec?.abort() } }, [])
   useEffect(() => { api.post(`/c/${sid}/screening/start`).then(setScript).catch(setErr) }, [api, sid])
@@ -109,12 +107,12 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
     const tick = setInterval(() => {
       if (paused || !rec) return // the typed fallback has no silence rule
       if (Date.now() - lastSpeech < SILENCE_MS) return
-      if (!prompted) { prompted = true; pause(() => say(ctl.current.stillThere || STILL_THERE[lang] || STILL_THERE.en)) } else end('timeout')
+      if (!prompted) { prompted = true; pause(() => say(ctl.current.stillThere || tFor(lang, 'screening.stillThere'))) } else end('timeout')
     }, 500)
     ctl.current = { ...ctl.current, rec, end, repeat: () => pause(speakIt) }
     rec?.start()
     setListening(true)
-  }), [lang, say])
+  }), [lang, say, tFor])
 
   // Space = Done (not while typing in the fallback textarea).
   useEffect(() => {
@@ -140,9 +138,9 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
       await say(L.mic_check)
       setQuestion(null)
       await new Promise((resolve) => {
-        const rec = createRecognizer({ lang: speechLang(lang), onSpeech: () => { rec.abort(); clearTimeout(t); setListening(false); resolve() } })
-        const t = setTimeout(() => { rec?.abort(); setListening(false); resolve() }, 10_000)
-        if (rec) { rec.start(); setListening(true) } else { clearTimeout(t); setTimeout(resolve, 1500) }
+        const rec = createRecognizer({ lang: speechLang(lang), onSpeech: () => { rec.abort(); clearTimeout(timer); setListening(false); resolve() } })
+        const timer = setTimeout(() => { rec?.abort(); setListening(false); resolve() }, 10_000)
+        if (rec) { rec.start(); setListening(true) } else { clearTimeout(timer); setTimeout(resolve, 1500) }
       })
       const todo = s.questions.filter((q) => !s.answered.includes(q.id))
       const n = s.questions.length
@@ -150,14 +148,14 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
         if (!alive.current) return
         const idx = s.questions.indexOf(q) + 1
         setProgress({ i: idx, n })
-        setQuestion({ label: `Question ${idx} / ${n}`, text: q.text })
+        setQuestion({ label: tFor(lang, 'screening.question', { i: idx, n }), text: q.text })
         const ask = () => say(q.text)
         await ask()
         const a = await capture(ask)
-        setQuestion({ label: `Question ${idx} / ${n}`, text: q.text, saving: true })
+        setQuestion({ label: tFor(lang, 'screening.question', { i: idx, n }), text: q.text, saving: true })
         const r = await api.post(`/c/${sid}/screening/answer`, { question_id: q.id, ...a })
         if (r.followup) {
-          setQuestion({ label: `Question ${idx} · follow-up`, text: r.followup })
+          setQuestion({ label: tFor(lang, 'screening.followUp', { i: idx }), text: r.followup })
           await say(L.followup_bridge)
           const askF = () => say(r.followup)
           await askF()
@@ -175,29 +173,29 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
     }
   }
 
-  if (err) return <div className="full-center"><div className="alert danger"><span>{errText(err)}</span>{script && <Button size="sm" onClick={() => location.reload()}>Reload</Button>}</div></div>
+  if (err) return <div className="full-center"><div className="alert danger"><span>{errText(err, t)}</span>{script && <Button size="sm" onClick={() => location.reload()}>{t('screening.reload')}</Button>}</div></div>
   if (!script) return <div className="full-center"><Spinner /></div>
   const endsIn = script.ends_at ? (new Date(script.ends_at).getTime() - now) / 1000 : null
 
   return (
     <div className="app">
-      <CandidateBar title={`Screening · ${info.candidate_name}`}>
+      <CandidateBar title={`${t('phase.screening')} · ${info.candidate_name}`}>
         {recState === 'recording' && <span className="rec"><i className="dot" />REC</span>}
-        {proctored && <Pill tone="dim" title="Proctoring is on">proctored</Pill>}
+        {proctored && <Pill tone="dim" title={t('candidate.proctoringOn')}>{t('candidate.proctored')}</Pill>}
         {progress.n > 0 && <Pill tone="ai">{progress.i} / {progress.n}</Pill>}
-        {endsIn != null && <span className="timer" title="Planned time left (advisory)">{mmss(endsIn)}</span>}
+        {endsIn != null && <span className="timer" title={t('screening.timerTitle')}>{mmss(endsIn)}</span>}
       </CandidateBar>
       <main className="page page-narrow screening">
         {!started ? (
           <div className="card raised center col gap-16 screening-start">
             <div className="speaking-orb"><span className="orb-core" /></div>
-            <h2>Ready when you are</h2>
+            <h2>{t('screening.readyTitle')}</h2>
             <p className="muted" style={{ maxWidth: 520, textAlign: 'center' }}>
-              The assistant will greet you, then ask {script.questions.length} questions out loud. Answer by speaking; press <span className="kbd">Space</span> or <b>{ui.done}</b> when you finish each answer.
-              {script.answered.length > 0 && ` You already answered ${script.answered.length} — we continue where you left off.`}
+              {t('screening.intro', { n: script.questions.length, done: ui.done })}
+              {script.answered.length > 0 && ` ${t('screening.resumed', { n: script.answered.length })}`}
             </p>
-            {!speechSupported && <div className="alert warn"><span>Speech recognition is not available in this browser, so you will type your answers. Chrome or Edge can recognise speech.</span></div>}
-            <Button variant="primary" size="lg" onClick={run} autoFocus>Start the screening</Button>
+            {!speechSupported && <div className="alert warn"><span>{t('screening.noSpeech')}</span></div>}
+            <Button variant="primary" size="lg" onClick={run} autoFocus>{t('screening.startBtn')}</Button>
           </div>
         ) : (
           <div className="col gap-24">
@@ -217,7 +215,7 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
                     {speechSupported ? (
                       <div className="transcript-box mt-16" aria-live="polite">
                         {finalText}{interim && <span className="muted"> {interim}</span>}
-                        {!finalText && !interim && <span className="muted-2">Your answer appears here as you speak…</span>}
+                        {!finalText && !interim && <span className="muted-2">{t('screening.answerHere')}</span>}
                       </div>
                     ) : (
                       <textarea className="textarea mt-16" rows={5} placeholder={ui.type} value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
@@ -234,7 +232,7 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
               </section>
             )}
             {!question && listening && (
-              <div className="row center gap-8"><span className="caps">Mic</span><span className="meter wide"><i style={{ width: `${Math.round(level * 100)}%` }} /></span></div>
+              <div className="row center gap-8"><span className="caps">{t('screening.mic')}</span><span className="meter wide"><i style={{ width: `${Math.round(level * 100)}%` }} /></span></div>
             )}
           </div>
         )}

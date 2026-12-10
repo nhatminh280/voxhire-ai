@@ -162,7 +162,9 @@ class CompleteIn(BaseModel):
 
 @router.post("/cases/{cid}/complete")
 def complete(cid: str, body: CompleteIn, db=Depends(get_db)):
-    c = get_case(db, cid)
+    c = sv.lock_case(db, cid)  # first: a double click / second tab waits here and sees completed_at, so one mail only
+    if not c:
+        raise HTTPException(404, "case_not_found")
     if c.completed_at:
         raise HTTPException(409, "already_completed")
     if body.decision not in ("hire", "reject"):
@@ -172,15 +174,19 @@ def complete(cid: str, body: CompleteIn, db=Depends(get_db)):
     subject, text = (body.subject or m["subject"]).strip(), (body.body or m["body"])
     d = CaseDecision(case_id=cid, decision=body.decision, note=body.note, completed=True,
                      mail_template=m["template"], mail_subject=subject, mail_body=text)
-    if body.send_mail:
-        d.mail_status = mail.send(c.candidate_email, subject, text)
-        d.mail_sent_at = now() if d.mail_status == "sent" else None
-    else:
-        d.mail_status = "not sent (HR informed the candidate otherwise)"
+    d.mail_status = "sending" if body.send_mail else "not sent (HR informed the candidate otherwise)"
     db.add(d)
     c.final_decision, c.final_note, c.decided_at, c.completed_at = body.decision, body.note, now(), now()
     log(db, "case_completed", cid, decision=body.decision, mail=d.mail_status)
-    db.commit()
+    to = c.candidate_email
+    db.commit()  # releases the case lock and shows the completion: a racing second call now gets 409 and sends nothing
+    if body.send_mail:
+        did = d.id
+        status = mail.send(to, subject, text)  # outside any lock (SMTP can be slow)
+        d = db.get(CaseDecision, did)
+        d.mail_status = status
+        d.mail_sent_at = now() if status == "sent" else None
+        db.commit()
     return {"mail_status": d.mail_status, "decisions": decisions(cid, db)}
 
 

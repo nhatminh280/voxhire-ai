@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from starlette.concurrency import run_in_threadpool
 
 from .. import bank, config, events, livekit, security
 from .. import orchestrator as orch
@@ -275,7 +276,10 @@ def hr_question(sid: str, body: HrQuestionIn, a: Actor = Depends(actor), db=Depe
 
 @router.post("/{sid}/end")
 def end_call(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = load(sid, a, db, ("hr", "interviewer"))
+    load(sid, a, db, ("hr", "interviewer"))
+    s = sv.lock_session(db, sid)  # a concurrent end is seen below, and only one of two ends starts the post-session job
+    if s.mode != "human_led":  # an OA or an AI screening is ended by its own flow, not by an HR click
+        raise HTTPException(409, "wrong_phase_type")
     if s.status != "in_progress":
         raise HTTPException(409, "not_running")
     open_seg = db.scalars(select(Segment).where(Segment.session_id == sid, Segment.ended_at.is_(None))).first()
@@ -533,8 +537,8 @@ def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depen
     return sv.event_dict(e)
 
 
-@router.post("/{sid}/integrity/{episode}/frames")
-async def upload_frames(sid: str, episode: str, files: list[UploadFile] = File(...), a: Actor = Depends(actor), db=Depends(get_db)):
+def _store_frames(sid: str, episode: str, a: Actor, db, blobs: list[bytes]) -> dict:
+    """Blocking part of the frame upload (DB + disk); runs in the thread pool."""
     s = load(sid, a, db, ("candidate",))
     e = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.episode_id == episode)).first()
     if not e or e.kind not in FRAME_KINDS:
@@ -542,8 +546,7 @@ async def upload_frames(sid: str, episode: str, files: list[UploadFile] = File(.
     d = os.path.join(config.MEDIA_DIR, sid, "integrity", e.id)
     os.makedirs(d, exist_ok=True)
     n = 0
-    for i, f in enumerate(files[:7]):
-        data = await f.read()
+    for i, data in enumerate(blobs):
         if len(data) > 400_000:
             continue
         with open(os.path.join(d, f"{i}.jpg"), "wb") as out:
@@ -553,6 +556,12 @@ async def upload_frames(sid: str, episode: str, files: list[UploadFile] = File(.
     db.commit()
     events.publish("integrity", case_id=s.case_id, session_id=sid, event=sv.event_dict(e))
     return {"frames": n}
+
+
+@router.post("/{sid}/integrity/{episode}/frames")
+async def upload_frames(sid: str, episode: str, files: list[UploadFile] = File(...), a: Actor = Depends(actor), db=Depends(get_db)):
+    blobs = [await f.read(400_001) for f in files[:7]]  # one byte over the cap is enough to know it is too big
+    return await run_in_threadpool(_store_frames, sid, episode, a, db, blobs)
 
 
 @router.get("/{sid}/integrity")
@@ -568,8 +577,12 @@ def live_integrity(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
 @router.post("/{sid}/recordings")
 def start_part(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     s = load(sid, a, db, ("candidate",))
+    if s.status != "in_progress":
+        raise HTTPException(409, "not_running")
     if s.consent_at is None:
         raise HTTPException(409, "consent_required")
+    if db.scalar(select(func.count()).select_from(RecordingPart).where(RecordingPart.session_id == sid)) >= sv.MAX_PARTS_PER_SESSION:
+        raise HTTPException(429, "too_many_parts")
     p = RecordingPart(session_id=sid)
     db.add(p)
     db.commit()
@@ -577,21 +590,32 @@ def start_part(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     return {"id": p.id, "started_at": sv.iso(p.started_at)}
 
 
-@router.put("/{sid}/recordings/{rid}/chunks/{n}")
-async def put_chunk(sid: str, rid: str, n: int, request: Request, a: Actor = Depends(actor), db=Depends(get_db)):
+def _store_chunk(sid: str, rid: str, n: int, a: Actor, db, data: bytes) -> dict:
+    """Blocking part of a chunk upload (DB + disk); runs in the thread pool."""
     load(sid, a, db, ("candidate",))
     p = db.get(RecordingPart, rid)
+    # a part still recording keeps its chunks after the phase ended: the last 10 s arrive late
     if not p or p.session_id != sid or p.status != "recording":
         raise HTTPException(409, "part_closed")
-    data = await request.body()
+    if n < 0 or n >= sv.MAX_CHUNKS_PER_PART:
+        raise HTTPException(422, "chunk_index_out_of_range")
     if len(data) > 25_000_000:
         raise HTTPException(413, "chunk_too_large")
+    if sv.session_media_bytes(sid) + len(data) > sv.MAX_SESSION_MEDIA_BYTES:
+        raise HTTPException(413, "session_quota_exceeded")
     with open(os.path.join(sv.part_dir(sid), rid, f"{n:05d}.bin"), "wb") as f:
         f.write(data)
     p.chunks = max(p.chunks, n + 1)
     p.last_chunk_at = now()
     db.commit()
     return {"ok": True}
+
+
+@router.put("/{sid}/recordings/{rid}/chunks/{n}")
+async def put_chunk(sid: str, rid: str, n: int, request: Request, a: Actor = Depends(actor), db=Depends(get_db)):
+    # the browser sends a raw Blob (its own content type, maybe none), so read it here; everything blocking goes to a thread
+    data = await request.body()
+    return await run_in_threadpool(_store_chunk, sid, rid, n, a, db, data)
 
 
 @router.post("/{sid}/recordings/{rid}/finish")

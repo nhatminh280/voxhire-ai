@@ -54,5 +54,5 @@ class RecordingPart(Base):
     ended_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     last_chunk_at: Mapped[datetime] = mapped_column(TS, default=now)
     chunks: Mapped[int] = mapped_column(Integer, default=0)
-    status: Mapped[str] = mapped_column(String(16), default="recording")  # recording|processing|ready|deleted
+    status: Mapped[str] = mapped_column(String(16), default="recording")  # recording|processing|ready|failed|deleted
     mime: Mapped[str] = mapped_column(String(64), default="video/webm")

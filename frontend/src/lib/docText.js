@@ -44,14 +44,9 @@ export function cleanDocText(raw) {
 // A PDF whose pages give (almost) no text is a scan without a text layer: HR has to paste the text by hand.
 export const looksScanned = (text, pages) => String(text || '').replace(/\s/g, '').length < Math.max(20, 10 * (pages || 1))
 
-// The message HR sees when a file cannot be read (the error codes readDoc.js throws).
-export function docErrorText(code) {
-  return {
-    too_large: `The file is larger than ${DOC_MAX_BYTES / 1024 / 1024} MB.`,
-    unsupported: 'Only PDF, DOCX and TXT files can be read. Save the file as PDF or DOCX, or paste the text.',
-    old_word: 'Old Word files (.doc) cannot be read. Save it as .docx or PDF, or paste the text.',
-    scanned: 'This PDF has no text layer (a scanned image). Paste the text by hand.',
-    empty: 'No text was found in this file. Paste the text by hand.',
-    encrypted: 'This PDF is password-protected. Remove the password or paste the text.',
-  }[code] || 'The file could not be read. Paste the text by hand.'
-}
+export const DOC_ERRORS = ['too_large', 'unsupported', 'old_word', 'scanned', 'empty', 'encrypted']
+
+// The message HR sees when a file cannot be read (the error codes readDoc.js throws), in the language of `t`
+// (the words are t('hr.docError.<code>')).
+export const docErrorText = (code, t) =>
+  t(`hr.docError.${DOC_ERRORS.includes(code) ? code : 'unknown'}`, { mb: DOC_MAX_BYTES / 1024 / 1024 })
