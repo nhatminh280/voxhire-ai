@@ -470,6 +470,7 @@ export default {
     serverCheck: 'Server: {word}',
     serverCheckConfidence: 'Server: {word} (confidence {pct})',
     sameMoment: 'same moment as a browser event',
+    eyesOnly: 'eyes only, head in view',
     provisional: 'provisional, not counted yet',
     notChecked: {
       server_video: 'server video check', server_audio: 'server audio check', server_voice: 'other-voice check (off)',

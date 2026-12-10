@@ -1,16 +1,20 @@
 // Browser proctoring (SOW-04 §3). Every signal is evidence for a human: nothing here ever
 // interrupts, warns or pauses the candidate. Every phase the backend proctors (Phase 2 since 29/11, #28/#29).
 import { useEffect, useState } from 'react'
+import { blendshapeMap, eyeGaze } from './eyeGaze.js'
+import { gazeEndDetails, gazeStep, newGazeState } from './gazeRule.js'
 import { client } from './api.js'
 import { clipMemory, copiedText } from './clip.js'
 import { newId } from './media.js'
 
-const TAB_GRACE_MS = 1500
+const TAB_GRACE_MS = 500 // (user 04/12: catch a quick Alt+Tab peek; was 1500)
 const FRAME_FPS = 2
 const FRAME_KEEP_MS = 10_000
 const VISION_TICK_MS = 250 // ~4 fps
 const CALIBRATE_MS = 3000
-const YAW_LIMIT = 28 // degrees from the calibrated baseline
+// degrees from the calibrated baseline, chosen by cross-validation by subject on OEP (04/12, browser_cv.py: the most hits
+// over chance with <= 4 false marks per 10 min; was 28/22 with 5 s)
+const YAW_LIMIT = 12
 const PITCH_LIMIT = 22
 
 const allowed = (el) => !!(el && el.closest && el.closest('[data-proctor-allow]'))
@@ -24,7 +28,7 @@ async function loadFaceLandmarker() {
   const fileset = await FilesetResolver.forVisionTasks(`${root}/wasm`)
   const opts = (delegate) => ({
     baseOptions: { modelAssetPath: `${root}/face_landmarker.task`, delegate },
-    runningMode: 'VIDEO', numFaces: 3, outputFacialTransformationMatrixes: true,
+    runningMode: 'VIDEO', numFaces: 3, outputFacialTransformationMatrixes: true, outputFaceBlendshapes: true,
     minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5,
   })
   const webgl2 = !!document.createElement('canvas').getContext('webgl2')
@@ -45,7 +49,7 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
     if (!enabled) return
     const api = client(token)
     const strict = profile === 'strict'
-    const GAZE_MS = strict ? 3000 : 5000
+    const GAZE_MS = strict ? 3000 : 4000
     const FACES_MS = strict ? 1500 : 2000
     const cleanups = []
     const open = new Map() // kind -> episode id (one open episode per kind)
@@ -155,6 +159,7 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
 
     // ── AI vision: look-away / extra faces + evidence frames ──
     const frames = [] // { t, blob }
+    const gaze = newGazeState() // the look-away rule's state (gazeRule.js)
     const uploadFrames = (episodeId, startAt) => {
       const wait = Math.max(0, startAt + 3000 - Date.now())
       const t = setTimeout(async () => {
@@ -200,9 +205,9 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
         setStatus({ face: 'on' })
         const t0 = Date.now()
         const samples = []
+        const eyeSamples = []
         let base = null
-        let awayFrom = null // when the face went away / turned
-        let backFrom = null
+        let eyeBase = null
         let multiFrom = null
         let singleFrom = null
         let lastTs = 0
@@ -224,24 +229,29 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
           const now = Date.now()
           const n = res.faceLandmarks?.length || 0
           const pose = n && res.facialTransformationMatrixes?.[0] ? headPose(res.facialTransformationMatrixes[0]) : null
-          if (!base) { // calibrate the head-pose baseline for the first 3 s
+          // eye direction as the server measures it (eyeGaze.js); null parts are skipped
+          const eyes = n ? eyeGaze(res.faceLandmarks[0], blendshapeMap(res.faceBlendshapes?.[0]?.categories), v.videoWidth, v.videoHeight) : null
+          if (!base) { // calibrate the head-pose and eye baselines for the first 3 s
             if (pose) samples.push(pose)
+            if (eyes) eyeSamples.push(eyes)
             if (now - t0 < CALIBRATE_MS) return
             const avg = (k) => (samples.length ? samples.reduce((s, p) => s + p[k], 0) / samples.length : 0)
             base = { yaw: avg('yaw'), pitch: avg('pitch') }
-          }
-          const away = n === 0 || (pose && (Math.abs(pose.yaw - base.yaw) > YAW_LIMIT || Math.abs(pose.pitch - base.pitch) > PITCH_LIMIT))
-          if (away) {
-            backFrom = null
-            awayFrom ??= now
-            if (now - awayFrom >= GAZE_MS && !open.has('gaze_away')) {
-              const id = start('gaze_away', awayFrom, { reason: n === 0 ? 'no_face' : 'head_turned', profile })
-              if (id) uploadFrames(id, awayFrom)
+            const eyeAvg = (i) => {
+              const xs = eyeSamples.map((e) => e[i]).filter((x) => x != null)
+              return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0
             }
-          } else {
-            awayFrom = null
-            if (open.has('gaze_away')) { backFrom ??= now; if (now - backFrom >= 1000) end('gaze_away', backFrom) }
+            eyeBase = [eyeAvg(0), eyeAvg(1)]
           }
+          const r = gazeStep(gaze, { n, pose, eyes, now, open: open.has('gaze_away') },
+            { base, eyeBase, yawLimit: YAW_LIMIT, pitchLimit: PITCH_LIMIT, gazeMs: GAZE_MS })
+          if (r.start) {
+            // eyes only (head in range all along): the backend lists it, does not count it (OEP measure 04/12), unless the
+            // head turns later in the same episode: the end then sends the final reason (decided over the whole episode)
+            const id = start('gaze_away', r.start.at, { reason: r.start.reason, profile })
+            if (id) uploadFrames(id, r.start.at)
+          }
+          if (r.end) end('gaze_away', r.end.at, r.end.details)
           if (n >= 2) {
             singleFrom = null
             multiFrom ??= now
@@ -264,7 +274,7 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
 
     return () => {
       alive = false
-      for (const kind of [...open.keys()]) end(kind)
+      for (const kind of [...open.keys()]) end(kind, undefined, kind === 'gaze_away' ? gazeEndDetails(gaze) : undefined)
       cleanups.forEach((f) => f())
     }
   }, [sid, token, enabled, aiVision, videoEl, profile])

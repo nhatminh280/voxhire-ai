@@ -471,6 +471,7 @@ export default {
     serverCheck: 'Máy chủ: {word}',
     serverCheckConfidence: 'Máy chủ: {word} (độ tin cậy {pct})',
     sameMoment: 'cùng thời điểm với một sự kiện từ trình duyệt',
+    eyesOnly: 'chỉ do mắt, đầu vẫn trong khung',
     provisional: 'tạm thời, chưa được tính',
     notChecked: {
       server_video: 'kiểm tra video trên máy chủ', server_audio: 'kiểm tra âm thanh trên máy chủ', server_voice: 'kiểm tra giọng nói khác (đang tắt)',

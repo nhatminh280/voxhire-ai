@@ -500,6 +500,8 @@ class ProctorIn(BaseModel):
 # can neither take an event out of the counts nor of the risk brain's findings (#33)
 SERVER_OWNED = ("source", "server_check", "server_static", "server_confidence", "server_counted", "stale", "duplicate_of",
                 "superseded_by", "provisional", "reviewed_by", "static", "confidence")
+# the final reasons the page may send when an eyes-only look-away ends (the head turned / the face left in the episode)
+EYES_UPGRADE_REASONS = ("head_turned", "no_face")
 
 
 @router.post("/{sid}/proctor-event")
@@ -524,8 +526,16 @@ def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depen
             e.ended_at = when
         db.add(e)
     elif e and body.phase == "end":
+        # An eyes-only look-away is decided over the whole episode (as the OEP measure did): if the head turned or the
+        # face left later in the same episode, the page sends the final reason and the mark may become counted. Only
+        # that upgrade: the end can never take a counted mark back to listed, and never rewrites another reason.
+        was_eyes = e.kind == "gaze_away" and (e.details or {}).get("reason") == "eyes"
+        if not was_eyes or body.details.get("reason") not in EYES_UPGRADE_REASONS:
+            body.details.pop("reason", None)
         e.ended_at = when
         e.details = {**(e.details or {}), **body.details}
+        if was_eyes and not e.counted and sv.counted_kind(s, e.kind, e.details):
+            e.counted = True
     elif not e:
         return {"ignored": True}
     db.commit()
