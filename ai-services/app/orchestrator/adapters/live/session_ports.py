@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 
 from app.agents.interview_core.agent import LiveInterview
@@ -12,13 +13,22 @@ from app.llm.client import LlmClient
 from app.llm.settings import load_settings
 from app.orchestrator.adapters.live.inspector import LiveInspector
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.config import InterviewRules
+from app.orchestrator.config import InterviewRules, grader_settings
 from app.orchestrator.ports import Ports
 
 logger = logging.getLogger(__name__)
 
 _shared_logger: CallLogger | None = None
 _shared_logger_lock = threading.Lock()
+
+
+_REGRADE_MARGIN_S = 60.0  # kept free under the grading attempt watchdog for evidence work and thread start
+
+
+def _grading_deadline_s() -> float:
+    """How long one ``evaluate_session`` may take in all: the grading loop's attempt watchdog
+    (``GRADER_ATTEMPT_TIMEOUT_S``, already validated at start) less a margin."""
+    return grader_settings(os.environ).attempt_timeout_s - _REGRADE_MARGIN_S
 
 
 class LoggingNotifier:
@@ -34,7 +44,8 @@ def shared_call_logger() -> CallLogger:
     with _shared_logger_lock:
         if _shared_logger is None:
             settings = load_settings()
-            _shared_logger = CallLogger(settings.log_path, log_content=settings.log_content)
+            _shared_logger = CallLogger(settings.log_path, log_content=settings.log_content,
+                                       max_bytes=settings.log_max_bytes, backups=settings.log_backups)
         return _shared_logger
 
 
@@ -52,6 +63,6 @@ def live_session_ports() -> Ports:
     ports = mock_ports(LoggingNotifier())
     ports.interview = LiveInterview(client, InterviewRules(prompt_version="v10"))
     ports.inspector = LiveInspector(
-        budget=budget, call_logger=call_log, settings=settings
+        budget=budget, call_logger=call_log, settings=settings, regrade_deadline_s=_grading_deadline_s()
     )
     return ports

@@ -296,3 +296,35 @@ def test_other_agent_lines_do_not_hide_a_silent_turn():
     from app.agents.inspector.domain.injection import answer_texts
     turns = _turns(("candidate", "Dạ."), ("agent", "Bạn còn đó không?"), ("candidate", "Dạ."))
     assert answer_texts(turns) == ["Dạ.", "Dạ."]
+
+
+# --- R2: an English session uses the English encouragement line, "I don't know" and particles ---------
+
+def test_english_unknown_answered_by_the_english_encouragement_is_one_answer():
+    from app.agents.inspector.domain.injection import answer_texts
+    from app.agents.interview_core.lines_en import ENCOURAGE_UNKNOWN
+    real = "I would add an index and read the query plan with EXPLAIN to see what is slow."
+    pairs = []
+    for n in range(6):  # the same shape as the Vietnamese test above, in English
+        if n % 2 == 0:
+            pairs += [("agent", "Question?"), ("candidate", real)]
+        else:
+            pairs += [("agent", "Question?"), ("candidate", "I don't know."),
+                      ("agent", ENCOURAGE_UNKNOWN[0]), ("candidate", "I don't know.")]
+    turns = _turns(*pairs)
+    texts = answer_texts(turns, "en")
+    assert len(texts) == 6 and mostly_silent(texts, "en") is None  # 3/6 is under 60 %
+    attempt = _turns(("agent", "Question?"), ("candidate", "I don't know."), ("agent", ENCOURAGE_UNKNOWN[1]),
+                     ("candidate", real))
+    assert answer_texts(attempt, "en") == [real]
+
+
+def test_english_admission_counts_as_a_non_answer():
+    answers = ["Sorry, I don't know.", "Honestly I have no idea.", "Um, I'm not sure about that one."]
+    assert mostly_silent(answers, "en") == (3, 3)
+    assert mostly_silent(["I don't think so."] * 3, "en") == (3, 3)  # four words once the apostrophe is dropped
+
+
+def test_vietnamese_default_is_unchanged_for_english_text():
+    # the default (Vietnamese) heuristics never read an English admission: the English session needs "en"
+    assert mostly_silent(["Sorry, I don't know."] * 3) is None

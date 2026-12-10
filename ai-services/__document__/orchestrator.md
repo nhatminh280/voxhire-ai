@@ -118,8 +118,9 @@ Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè b�
 
 ### Công tắc ngôn ngữ và luồng cũ (R12)
 
-- `orchestrator_languages` (mặc định `["vi"]`) là danh sách **tiền tố** ngôn ngữ đi qua Orchestrator. Buổi có `language` bắt đầu bằng
-  tiền tố đó thì chạy luồng mới; các ngôn ngữ khác (mặc định: `en`) chạy luồng cũ như trước.
+- `orchestrator_languages` (mặc định `["vi"]`, chỉ nhận tiền tố `vi` / `en`) là danh sách **tiền tố** ngôn ngữ đi qua
+  Orchestrator. Buổi có `language` bắt đầu bằng tiền tố đó thì chạy luồng mới; các ngôn ngữ khác (mặc định: `en`) chạy luồng
+  cũ như trước.
 - Orchestrator không gọi được lúc bắt đầu buổi: nếu `orchestrator_fallback_legacy: true` (mặc định) thì buổi `vi` đó tự chạy **luồng cũ**; đặt
   `false` thì kết thúc buổi thay vì chạy luồng cũ. Đây là lý do `interview-agent` không `depends_on` Orchestrator.
 - Chỉ xét **lúc bắt đầu buổi**. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`

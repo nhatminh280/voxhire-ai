@@ -61,6 +61,7 @@ from app.orchestrator.fsm.common import (
     _finish,
     grading_job,
     IN_SESSION,
+    in_session_language,
     _issue_grading_job,
     is_v2,
     _minutes,
@@ -95,6 +96,7 @@ from app.orchestrator.report_v2 import build_integrity, build_report_v2
 
 
 REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording: Claude chọn)
+REJOIN_EN = "Welcome back. Let's continue."
 
 AI_DEGRADED = "ai_degraded"  # kind of the NotifyHr a worker fault produces in a v2 session
 
@@ -114,10 +116,14 @@ MAX_WORKER_CLOSED = 50  # newest jobs kept (Claude chọn)
 
 
 def hr_reminder_due(c: InterviewContext, r: TimingRules) -> float | None:
-    """v2 ``awaiting_hr``: when the next 24 / 48 / 72 h reminder is due, or ``None`` (v1, other states, all sent)."""
-    if not is_v2(c) or c.state != S.awaiting_hr or c.awaiting_hr_since is None \
-            or c.hr_reminders_sent >= len(r.hr_reminder_hours):
+    """v2 ``awaiting_hr``: when the next 24 / 48 / 72 h reminder is due, or ``None`` (v1, other states).
+
+    Once every reminder is sent the auto-cancel time is returned, so the sweeper still ticks then.
+    """
+    if not is_v2(c) or c.state != S.awaiting_hr or c.awaiting_hr_since is None:
         return None
+    if c.hr_reminders_sent >= len(r.hr_reminder_hours):
+        return c.awaiting_hr_since + r.hr_auto_cancel_hours * 3600
     return c.awaiting_hr_since + r.hr_reminder_hours[c.hr_reminders_sent] * 3600
 
 
@@ -158,12 +164,15 @@ def _grade_when_due(c: InterviewContext, now: float, r: TimingRules) -> None:
 
 
 def _hr_reminder(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
-    """A tick found the session still waiting for HR past one or more marks: one reminder, for the latest mark.
+    """A tick found the session still waiting for HR: past ``hr_auto_cancel_hours`` it cancels itself
+    (``hr_timeout``); otherwise one reminder, for the latest mark passed.
 
-    The marks passed while the server was down are not sent late one by one (Claude chọn). Never scores or ends anything.
+    The marks passed while the server was down are not sent late one by one (Claude chọn). Never scores anything.
     """
     if hr_reminder_due(c, r) is None:
         return []
+    if now >= c.awaiting_hr_since + r.hr_auto_cancel_hours * 3600:
+        return _cancel(c, EndReason.hr_timeout, "Tự huỷ: HR không quyết định sau 14 ngày")
     passed = sum(1 for h in r.hr_reminder_hours if now >= c.awaiting_hr_since + h * 3600)
     if passed <= c.hr_reminders_sent:
         return []
@@ -399,10 +408,11 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     effects += _advance(c, e.ts, r)
     if silent(c):
         return effects  # the AI never speaks: no REJOIN line, no re-ask, no agent turn
+    rejoin = Say(text=in_session_language(c, REJOIN, REJOIN_EN))
     if c.state in (S.in_qa, S.in_coding):
-        effects[1:1] = [Say(text=REJOIN)] + _resume(c, e, r, effects[1:])  # I32
+        effects[1:1] = [rejoin] + _resume(c, e, r, effects[1:])  # I32
     elif c.state == S.in_closing and not any(x.type in ("say", "request_agent_turn") for x in effects[1:]):
-        effects[1:1] = [Say(text=REJOIN), RequestAgentTurn(trigger="closing_start")]
+        effects[1:1] = [rejoin, RequestAgentTurn(trigger="closing_start")]
     return effects
 
 

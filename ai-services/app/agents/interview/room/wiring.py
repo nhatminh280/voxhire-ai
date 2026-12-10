@@ -13,7 +13,6 @@ import httpx
 from livekit import rtc
 from livekit.agents import AgentSession, AutoSubscribe, JobContext, TurnHandlingOptions
 from livekit.agents.stt import SpeechEventType
-from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.room_counter import persist_value, read_float
 from app.agents.interview.domain.pacing import PacingClock
@@ -65,6 +64,11 @@ def _build_turn_handling(config: SessionConfig) -> TurnHandlingOptions:
         return opts
 
     try:
+        # Imported here so that importing this module does not load the plugin. A job process has it already: the
+        # main process registers its runner (``_register_turn_detector_runner``) and, on Linux (forkserver), the
+        # worker preloads every registered plugin into the forkserver, so this import costs nothing there.
+        from livekit.plugins.turn_detector.multilingual import MultilingualModel
+
         opts["turn_detection"] = MultilingualModel()
     except Exception as exc:
         logger.warning(

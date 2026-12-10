@@ -275,15 +275,17 @@ def test_provider_absent_logs_none(tmp_path):
     assert line["provider"] is None
 
 
-def test_pinned_provider_sent_in_extra_body_for_interview_and_guard(tmp_path):
+def test_shipped_interview_and_guard_send_no_provider_pin(tmp_path):
+    # pin dropped 07/12: slower than OpenRouter default over 4 nights (ghim-nha-cung-cap-2026-12-07.md)
     from app.llm.settings import load_settings
 
     shipped = load_settings(
         Path(__file__).resolve().parents[3] / "configs" / "llm.toml"
     )
     for name, agent in shipped.agents.items():
-        # the inspector only drops NextBit (no question scores, bias check 03/12); it pins nothing
-        expected = {"interview": PINNED, "guard": PINNED, "inspector": {"ignore": ["nextbit"]}}.get(name)
+        # the inspector only drops NextBit (no question scores, bias check 03/12) and
+        # CoreWeave (all failed first calls cut at 8,192 tokens, 06/12); it pins nothing
+        expected = {"inspector": {"ignore": ["nextbit", "coreweave"]}}.get(name)
         assert agent.extra_body.get("provider") == expected, name
     bodies = []
     settings = shipped.model_copy(
@@ -299,7 +301,7 @@ def test_pinned_provider_sent_in_extra_body_for_interview_and_guard(tmp_path):
     for agent in ("interview", "guard", "interview_fallback"):
         client.call(agent, MESSAGES, Reply)
     interview, guard, fallback = bodies
-    assert interview["provider"] == guard["provider"] == PINNED
+    assert "provider" not in interview and "provider" not in guard
     assert interview["reasoning"] == guard["reasoning"] == {"enabled": False}
     assert "provider" not in fallback
 

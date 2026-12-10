@@ -1065,9 +1065,11 @@ async def test_stt_node_reports_an_empty_segment_once_and_kept_text(monkeypatch)
 
 
 def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator():
-    # The Orchestrator speaks Vietnamese only: an English session must never reach it.
+    # The v1 dispatch carries no session language: an English session must never reach it that way.
     with pytest.raises(ValueError, match="orchestrator_languages"):
         Settings(orchestrator_languages=["vi", "en"])
+    with pytest.raises(ValueError, match="orchestrator_languages"):
+        Settings(orchestrator_languages=["vi", "fr"])
     assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
 
 

@@ -8,9 +8,11 @@ from fastapi.testclient import TestClient
 
 from app.agents.bridge.followup import FollowupDecision, decide_followup
 from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+from app.agents.interview_core.lines_en import ENCOURAGE_UNKNOWN as ENCOURAGE_UNKNOWN_EN
 from app.agents.interview_core.scripted_llm import scripted_client, scripted_settings
 from app.api import bridge_router
 from app.config import settings
+from app.text_vi import has_vietnamese_marks
 
 QUESTION = {"id": "q1", "text": "Bạn đã dùng Docker trong dự án nào chưa?", "expected": "image, container", "tag": "docker"}
 RICH = ("mình dùng Docker để đóng gói dịch vụ backend và chạy cùng cơ sở dữ liệu trong môi trường phát triển "
@@ -93,11 +95,32 @@ def test_empty_answer_is_none(answer):
     assert got == FollowupDecision(text=None, kind="none", reason="decided")
 
 
-def test_english_session_is_none_and_never_calls_the_llm():
-    # interview_core has no English path (Vietnamese prompts, lines, detectors): the backend falls back
-    got = decide_followup(QUESTION, "I used Docker to ship a backend service to staging.", "en", client=Exploding())
+QUESTION_EN = {"id": "q1", "text": "Have you used Docker in a project?", "expected": "image, container", "tag": "docker"}
+RICH_EN = ("I used Docker to package our backend services and run them with the database in the team's "
+           "development environment, and I wrote the compose file too")
+DIG_EN = "When a container stops unexpectedly, what do you check first?"
+
+
+def test_followup_accepts_english():
+    # R2: interview_core has an English path, so an English answer is decided (English prompt, lines, detectors)
+    got = decide_followup(QUESTION_EN, RICH_EN, "en", client=fake_llm({"move": "dig", "question": DIG_EN}))
+    assert got == FollowupDecision(text=DIG_EN, kind="follow_up", reason="decided")
+    got = decide_followup(QUESTION_EN, "I don't know.", "en", client=Exploding())
+    assert got.kind == "encourage" and got.text in ENCOURAGE_UNKNOWN_EN and got.reason == "decided"
+
+
+def test_followup_english_prompt_is_english():
+    llm = Recording()
+    assert decide_followup(QUESTION_EN, RICH_EN, "en", client=llm).reason == "unavailable"
+    text = " ".join(str(m.get("content", "")) for m in llm.calls[0][1])
+    assert QUESTION_EN["text"] in text and RICH_EN in text
+    assert "the open position" in text and not has_vietnamese_marks(text)  # English prompt, English default position
+
+
+@pytest.mark.parametrize("lang", ["fr", "ja", "", "english"])
+def test_other_languages_stay_unsupported_and_never_call_the_llm(lang):
+    got = decide_followup(QUESTION, "I used Docker to ship a backend service to staging.", lang, client=Exploding())
     assert got == FollowupDecision(text=None, kind="none", reason="unsupported_lang")
-    assert decide_followup(QUESTION, "Em không biết ạ", "en", client=Exploding()).reason == "unsupported_lang"
 
 
 def test_never_returns_next_main():

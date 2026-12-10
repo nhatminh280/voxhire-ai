@@ -191,7 +191,7 @@ async def _cancel_pending_cut_checks():
 class Rig:
     def __init__(self, script=None, *, default_state="in_qa", max_failures=3, unreachable_s=60.0,
                  busy=False, agent_busy=False, ready=True, report_playout=False,
-                 in_flight=0, on_vocabulary=None) -> None:
+                 in_flight=0, on_vocabulary=None, language="vi") -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
@@ -204,7 +204,7 @@ class Rig:
             self.client, self.backend, "iv-1", max_failures=max_failures,
             unreachable_s=unreachable_s, user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
             stt_in_flight=lambda: self.in_flight,
-            clock=self.clock, report_playout=report_playout, on_vocabulary=on_vocabulary)
+            clock=self.clock, report_playout=report_playout, on_vocabulary=on_vocabulary, language=language)
         self.driver.session = self.session
         _RIGS.append(self)
         if ready:  # as if bootstrap had finished (turns wait for it otherwise)
@@ -607,6 +607,26 @@ async def test_turn_failures():
         await rig.driver.on_candidate_turn(ANSWER)
     assert rig.said == [APOLOGY] * 3
     assert rig.calls == [("end",)]
+
+
+async def test_english_session_says_english_apology_and_failed_line(monkeypatch):
+    # R2: the worker's own lines follow the session language (config.language)
+    from app.orchestrator.actions import FAILED_LINE_EN
+    from app.text_vi import has_vietnamese_marks
+
+    boom = httpx.ReadTimeout("slow")
+    rig = Rig({"candidate_spoke": [boom] * 2}, max_failures=3, language="en")
+    for _ in range(2):
+        await rig.driver.on_candidate_turn("I would use an index.")
+    assert rig.said == [op.APOLOGY_EN] * 2 and not has_vietnamese_marks(op.APOLOGY_EN)
+    monkeypatch.setattr(op, "BOOTSTRAP_RETRY_S", 0)
+    rig = Rig({"candidate_joined": [BOOM, BOOM]}, ready=False, language="en-US")
+    await rig.driver.bootstrap(view("scheduled"))
+    assert rig.said == [FAILED_LINE_EN] and rig.calls == [("end",)]
+
+
+async def test_vietnamese_apology_is_unchanged():
+    assert APOLOGY == "Xin lỗi, mình gặp chút trục trặc. Bạn nói lại giúp mình nhé?"
 
 
 async def test_success_resets_failure_count():

@@ -51,7 +51,11 @@ class LlmSettings(BaseModel):
     prices: dict[str, Price]
     budget_usd: float = 5.0
     log_path: str = "logs/llm-calls.jsonl"
-    log_content: bool = True
+    # Prompts and answers carry candidate CVs and answers: off unless a local
+    # LLM_CONFIG turns it on.
+    log_content: bool = False
+    log_max_bytes: int = 20_000_000  # rotate the call log past this size
+    log_backups: int = 2
 
     def for_agent(self, agent: str) -> AgentLlmSettings:
         """Return the settings of `agent`; unknown agent is a config error."""

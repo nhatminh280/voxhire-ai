@@ -3,6 +3,8 @@
 Intern defaults: Q&A starts T0+120 (deadline T0+720); the closing part follows coding.
 """
 
+import pytest
+
 from app.agents.interview_core.agent import ClosingAnswer, LiveInterview
 from app.agents.interview_core.lines import CLOSING_DEFER, CLOSING_INVITE
 from app.contracts import (
@@ -120,6 +122,16 @@ def test_done_asking_detection():
     assert not is_done_asking("Lương khởi điểm bao nhiêu ạ?")
     assert not is_done_asking("Team mình làm việc remote không ạ")  # a real question (STT drops the "?")
     assert not is_done_asking("Không ạ, em muốn hỏi về lộ trình thăng tiến")
+
+
+@pytest.mark.parametrize("said", ["No, I don't have any questions.", "I'm good, thanks.", "That's it, thank you.", "I don't have any more questions", "No more questions.", "I'm all set.", "Nope, I'm good.", "I don’t have any questions, thank you"])
+def test_done_asking_english_phrases(said):
+    assert is_done_asking(said)
+
+
+@pytest.mark.parametrize("said", ["I'm good at Python but what does the team use", "That's its main selling point right", "What is the stack you use"])
+def test_done_asking_english_real_questions(said):
+    assert not is_done_asking(said)
 
 
 def test_progress_shows_the_closing_part_and_hides_a_skipped_test():

@@ -17,9 +17,17 @@ from app.contracts import (
     QuestionSource,
     SessionPhase,
 )
-from app.agents.interview_core.lines import LAST, REVIEW_DSA, REVIEW_PROJECT
+from app.agents.interview_core.language import Lang, lines_for, session_language
 from app.agents.interview_core.speech_text import spoken_brief
 from app.orchestrator.fsm import planned_qa
+
+# The problem read aloud at its start (R6): title, one plain sentence, then a pointer to the screen.
+_PROBLEM_INTRO: dict[Lang, str] = {
+    "vi": ("Bài {n}: {title}. {brief}"
+           "Đề chi tiết đã hiện trên màn hình. Bạn có câu hỏi gì về đề không?"),
+    "en": ("Problem {n}: {title}. {brief}"
+           "The full problem is on your screen. Do you have any questions about it?"),
+}
 
 
 class QaProgress(BaseModel):
@@ -64,7 +72,7 @@ def next_main_reply(ctx: InterviewContext, *, bridge: str = "", **draft: Any) ->
             fields = {"source": QuestionSource.prewritten, "guard": GuardResult.not_applicable, **draft}
             return AgentReply(end_qa=True, log=_draft(**fields))
         return AgentReply(end_qa=True)
-    text = (LAST if ctx.qa_last_question else bridge) + p.next_main.text
+    text = (lines_for(session_language(ctx)).LAST if ctx.qa_last_question else bridge) + p.next_main.text
     fields = {"source": QuestionSource.prewritten, "guard": GuardResult.not_applicable,
               "final_source": "prewritten", "main_index": p.asked_main, **draft}
     return AgentReply(text=text, log=_draft(**fields))
@@ -74,8 +82,8 @@ def problem_intro_reply(ctx: InterviewContext) -> AgentReply:
     """Read the current coding problem aloud: title, one plain sentence, then point to the screen."""
     problem = ctx.assignment.problems[ctx.problem_index]
     brief = spoken_brief(problem.statement)
-    text = (f"Bài {ctx.problem_index + 1}: {problem.title}. {brief + ' ' if brief else ''}"
-            "Đề chi tiết đã hiện trên màn hình. Bạn có câu hỏi gì về đề không?")
+    text = _PROBLEM_INTRO[session_language(ctx)].format(n=ctx.problem_index + 1, title=problem.title,
+                                                         brief=brief + " " if brief else "")
     return AgentReply(text=text, log=_draft(source=QuestionSource.prewritten, guard=GuardResult.not_applicable,
                                             move="explain", final_source="prewritten"))
 
@@ -83,7 +91,8 @@ def problem_intro_reply(ctx: InterviewContext) -> AgentReply:
 def review_reply(ctx: InterviewContext) -> AgentReply:
     """The review question after a submitted problem (complexity, or improvements for a project)."""
     project = ctx.directive.coding_mode == CodingMode.project
-    return AgentReply(text=REVIEW_PROJECT if project else REVIEW_DSA,
+    L = lines_for(session_language(ctx))
+    return AgentReply(text=L.REVIEW_PROJECT if project else L.REVIEW_DSA,
                       log=_draft(source=QuestionSource.prewritten, guard=GuardResult.not_applicable,
                                  move="review", final_source="prewritten"))
 

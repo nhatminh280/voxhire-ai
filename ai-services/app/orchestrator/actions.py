@@ -17,14 +17,32 @@ END_STATES = frozenset(
     {"evaluating", "awaiting_review", "awaiting_hr", "completed", "failed", "canceled"})
 FAILED_LINE = ("Xin lỗi, hệ thống đang gặp sự cố nên buổi phỏng vấn phải dừng tại đây. "
                "Cảm ơn bạn đã tham gia.")  # R18
+FAILED_LINE_EN = ("Sorry, the system has run into a problem, so the interview has to stop here. "
+                  "Thank you for taking part.")
 _WORK_INTRO = "Bây giờ là phần làm bài: {items} bài trong {minutes} phút. Đề đã hiện trên màn hình."
+_QA_INTRO_EN = "The questions part has {items} question{s} and takes about {minutes} minute{ms}."
+_WORK_INTRO_EN = "Now the coding part: {items} problem{s} in {minutes} minute{ms}. The problem statement is on your screen."
 
 
-def intro_line(phase: str, items: int, minutes: int) -> str | None:
-    """Spoken intro of a part (Claude chọn). None: stay silent (quiz, unknown phase)."""
+def _en(template: str, items: int, minutes: int) -> str:
+    """An English intro with the plurals right ("1 question", "2 questions")."""
+    return template.format(items=items, minutes=minutes, s="" if items == 1 else "s", ms="" if minutes == 1 else "s")
+
+
+def failed_line(language: str = "vi") -> str:
+    """The failure line in the session language (R2): ``en`` is English, anything else Vietnamese, as before."""
+    return FAILED_LINE_EN if language == "en" else FAILED_LINE
+
+
+def intro_line(phase: str, items: int, minutes: int, language: str = "vi") -> str | None:
+    """Spoken intro of a part (Claude chọn), in the session language (R2). None: stay silent (quiz, unknown phase)."""
     if phase == "qa":
+        if language == "en":
+            return _en(_QA_INTRO_EN, items, minutes)
         return f"Phần hỏi đáp có {items} câu, trong khoảng {minutes} phút."
     if phase in ("coding", "project"):
+        if language == "en":
+            return _en(_WORK_INTRO_EN, items, minutes)
         return _WORK_INTRO.format(items=items, minutes=minutes)
     return None
 
@@ -33,9 +51,11 @@ def _ui(type_: str, payload: dict) -> dict:
     return {"ui": {"type": type_, "payload": payload}}
 
 
-def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[dict]:
+def actions_from_trace(trace: list[dict], problem: dict | None = None, language: str = "vi") -> list[dict]:
     """Ordered worker actions: ``{"say": str}``, ``{"switch_mode": "code"}``, ``{"ui": {...}}``,
     ``{"end": True}``.
+
+    ``language`` is the session's (``vi`` | ``en``): the part intros and the failure line are said in it (R2).
 
     ``problem`` = ``{"index", "total", "deadline"}`` of the item now open (None outside coding or
     while no item is open): a step with a ``problem_start`` request, or a step that enters coding
@@ -60,13 +80,13 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
             if fx.get("type") == "say":
                 out.append({"say": fx["text"]})
             elif fx.get("type") == "part_intro":
-                line = intro_line(fx["phase"], fx["items"], fx["minutes"])
+                line = intro_line(fx["phase"], fx["items"], fx["minutes"], language)
                 if line is not None:
                     out.append({"say": line})
             elif fx.get("type") == "timer_warning":
                 out.append(_ui("ui:timer_warning", {"phase": fx.get("phase")}))
         if to == "failed" and frm != "failed":
-            out.append({"say": FAILED_LINE})
+            out.append({"say": failed_line(language)})
         if to in END_STATES and frm not in END_STATES:
             ended = True
     if ended:

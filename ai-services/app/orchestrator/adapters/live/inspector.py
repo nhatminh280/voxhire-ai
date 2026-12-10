@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from agent_framework.exceptions import ChatClientException
@@ -23,6 +25,7 @@ from app.agents.inspector.domain.session_eval import (
     SessionSheet,
     build_contract,
     build_messages,
+    unscored_columns,
 )
 from app.agents.inspector.domain.metered_client import (
     build_metered_chat_client,
@@ -61,11 +64,16 @@ from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmTransportError
 from app.llm.settings import LlmSettings, load_settings
 from app.orchestrator.adapters.mock.inspector import MockInspector
 from app.orchestrator.ports import ProviderUnavailable, RateLimited
+from app.orchestrator.report_v2 import column_check
 from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
 
 logger = logging.getLogger(__name__)
 
 _REFUSED_STATUS = frozenset({401, 402})  # bad key / no credit: every call is refused. Not 403: on OpenRouter it is one input flagged
+
+# A session answer that leaves asked-for columns unscored (``unscored_columns``) gets this many extra calls, never more
+# (measured 06/12: 4 of 135 runs; a second call usually completes). One grade is then at most 1 + this many calls.
+_REGRADE_CALLS = 1
 
 NOT_ASSESSED = "không được đánh giá trong buổi này"
 _LANGUAGES = ("vi", "en")
@@ -346,7 +354,7 @@ def _with_code_notes(
 ) -> ScoreCard:
     """Red flags for suspect sentences and the silent-session next step,
     added by code; scores and recommendation are left as they are."""
-    silent = mostly_silent(answer_texts(inp.transcript.turns))
+    silent = mostly_silent(answer_texts(inp.transcript.turns, language), language)
     if not hits and silent is None:
         return sc
     steps = sc.next_steps
@@ -388,6 +396,89 @@ def _sanitized(exc: ChatClientException) -> Exception:
     return LlmTransportError(f"inspector LLM call failed: {name}")
 
 
+@contextmanager
+def _provider_errors(session_id: str) -> Iterator[None]:
+    """Map the provider failures of a session call: 429 is ``RateLimited``; 401, 402 or a missing key is
+    ``ProviderUnavailable``; anything else passes through."""
+    try:
+        yield
+    except LlmTransportError as exc:
+        if exc.status_code == 429:
+            raise RateLimited() from exc
+        if exc.status_code in _REFUSED_STATUS:
+            logger.warning("inspector %s: provider refuses every call status=%s", session_id, exc.status_code)
+            raise ProviderUnavailable() from exc
+        raise
+    except LlmConfigError as exc:  # e.g. the API key is missing: the same for every session
+        logger.warning("inspector %s: provider refuses every call status=config", session_id)
+        raise ProviderUnavailable() from exc
+
+
+def _session_sheet(client: LlmClient, evidence: SessionEvidence) -> SessionSheet:
+    """One model call for the session: the session Budget and CallLogger apply. The call log has no mark for a
+    re-grade: more than one inspector record for the same session id means one happened (the warning log says so)."""
+    sheet, _ = client.call_with_record(
+        "inspector", build_messages(evidence), SessionSheet, interview_id=evidence.session_id
+    )
+    return sheet
+
+
+def _regrade(
+    client: LlmClient,
+    evidence: SessionEvidence,
+    model: str,
+    first: EvaluationContract,
+    missing: list[str],
+    elapsed_s: float,
+    deadline_s: float,
+) -> EvaluationContract:
+    """Grade again (up to ``_REGRADE_CALLS`` times) while columns stay unscored; keep the answer with fewest missing.
+
+    ``deadline_s`` is how long the whole grading call may take (``LiveInspector``): a re-grade starts only when
+    ``elapsed_s`` plus the inspector's own call limit still fits, so a slow second call can never cost the caller the
+    first answer. A tie keeps the earlier answer. A failed extra call never costs the grade already in hand: an
+    ordinary error (bad output, timeout, spent budget) keeps the best answer so far, which is what happened before this
+    existed. A 429 or a provider refusal also keeps it, unless the grading loop and the bridge would refuse that answer
+    anyway (no counted column assessed): then they pass through, so the queue waits without counting an attempt.
+    Logs the session id and column names only, never transcript text.
+    """
+    best, best_missing = first, missing
+    outcome = "no better"
+    limit_s = getattr(client.settings.for_agent("inspector"), "timeout_s", 0.0)
+    try:
+        for _ in range(_REGRADE_CALLS):
+            if elapsed_s + limit_s > deadline_s:
+                outcome = "skipped, not enough time left"
+                break
+            started = time.monotonic()
+            try:
+                with _provider_errors(evidence.session_id):
+                    sheet = _session_sheet(client, evidence)
+                contract = build_contract(evidence, sheet, model=model)
+                still = unscored_columns(evidence, contract)
+            except (RateLimited, ProviderUnavailable) as exc:
+                if column_check(best, evidence)[1] == 0:
+                    outcome = f"failed ({type(exc).__name__}), nothing usable in hand, raised"
+                    raise
+                outcome = f"failed ({type(exc).__name__}), first answer kept"
+                break
+            except Exception as exc:
+                outcome = f"failed ({type(exc).__name__}), first answer kept"
+                break
+            elapsed_s += time.monotonic() - started
+            if len(still) < len(best_missing):
+                best, best_missing = contract, still
+                outcome = "fixed" if not still else "improved"
+            if not best_missing:
+                break
+    finally:
+        logger.warning(
+            "inspector %s: answer left columns unscored %s; re-grade %s, now missing %s",
+            evidence.session_id, missing, outcome, best_missing,
+        )
+    return best
+
+
 class LiveInspector:
     """``InspectorPort`` backed by the real Inspector agent.
 
@@ -404,15 +495,22 @@ class LiveInspector:
         settings: LlmSettings | None = None,
         language: str = "vi",
         llm: LlmClient | None = None,
+        regrade_deadline_s: float | None = None,
     ) -> None:
         self._budget = budget
         self._logger = call_logger
         self._settings = settings
         self._language = language
         self._llm = llm  # injected by tests; the real path builds an LlmClient per call
+        # How long one ``evaluate_session`` may take in all, set by the caller from its own deadline (the grading
+        # loop's attempt watchdog, the bridge route's timeout). None: never grade twice.
+        self._regrade_deadline_s = regrade_deadline_s
 
     def evaluate(self, inp: InspectorInput) -> EvaluationContract:
         """Score one finished interview. Agent errors propagate to the caller.
+
+        The language is the session's (``inp.language``); an input built
+        without one uses this inspector's ``language``.
 
         Runs from a worker thread without an event loop, so ``asyncio.run``
         is safe here; do not call this from inside a running loop.
@@ -427,6 +525,7 @@ class LiveInspector:
         client = build_metered_chat_client(
             settings, self._budget, self._logger, inp.interview_id
         )
+        language = inp.language if "language" in inp.model_fields_set else self._language
         hits = _injection_hits(inp)
         if hits:
             logger.info(
@@ -436,7 +535,7 @@ class LiveInspector:
             )
         try:
             response = asyncio.run(
-                _run_and_close(inp, self._language, client, settings)
+                _run_and_close(inp, language, client, settings)
             )
         except ChatClientException as exc:
             err = _sanitized(exc)
@@ -444,7 +543,7 @@ class LiveInspector:
                 raise err
             raise err from None
         sc = _with_code_notes(
-            _scorecard(inp, response.report), inp, hits, self._language
+            _scorecard(inp, response.report), inp, hits, language
         )
         # The agent's own PDF/markdown carry a placeholder integrity section,
         # so only the markdown rebuilt here (integrity=None) is returned.
@@ -465,7 +564,11 @@ class LiveInspector:
     def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
         """v2 (``InspectorPort.evaluate_session``): grade one session from its content only.
 
-        One JSON call through ``LlmClient``, so the session Budget and CallLogger apply (B7). OA numbers come from the
+        One JSON call through ``LlmClient``, so the session Budget and CallLogger apply (B7). When the answer leaves a
+        column unscored that should have been (``unscored_columns``) and ``regrade_deadline_s`` leaves time for one more
+        call, it grades once more and keeps the better answer; a failed extra call keeps the first answer, except that a
+        429 or a provider refusal passes through when the first answer has no counted assessed column (the grading
+        loop would refuse it anyway). OA numbers come from the
         quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``. A 401 or 402
         (a bad key, no credit) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits); 403
         is not in that set (on OpenRouter it is one flagged input). Any other failure propagates as an ordinary error,
@@ -473,26 +576,17 @@ class LiveInspector:
         """
         if get_agent_runner("inspector") is not None:  # LLM_PROVIDER=mock: the fixed mock grade, no model call
             return MockInspector().evaluate_session(evidence)
-        try:
+        with _provider_errors(evidence.session_id):
             client = self._session_llm()  # settings load and the model lookup can raise LlmConfigError too
             model = client.settings.for_agent("inspector").model
-            sheet, _ = client.call_with_record(
-                "inspector",
-                build_messages(evidence),
-                SessionSheet,
-                interview_id=evidence.session_id,
-            )
-        except LlmTransportError as exc:
-            if exc.status_code == 429:
-                raise RateLimited() from exc
-            if exc.status_code in _REFUSED_STATUS:
-                logger.warning("inspector %s: provider refuses every call status=%s", evidence.session_id, exc.status_code)
-                raise ProviderUnavailable() from exc
-            raise
-        except LlmConfigError as exc:  # e.g. the API key is missing: the same for every session
-            logger.warning("inspector %s: provider refuses every call status=config", evidence.session_id)
-            raise ProviderUnavailable() from exc
+            started = time.monotonic()
+            sheet = _session_sheet(client, evidence)
         contract = build_contract(evidence, sheet, model=model)
+        missing = unscored_columns(evidence, contract)
+        if missing and self._regrade_deadline_s is not None:
+            contract = _regrade(
+                client, evidence, model, contract, missing, time.monotonic() - started, self._regrade_deadline_s
+            )
         sc = contract.scorecard
         logger.info(
             "inspector %s: graded session_type=%s assessed=%d/5 overall=%.2f red_flags=%d",

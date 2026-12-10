@@ -11,6 +11,7 @@ from app.agents.inspector.domain.session_eval import (
     SheetQuestion,
     build_contract,
     build_messages,
+    unscored_columns,
 )
 from app.contracts import (
     EvidenceCheckpoint,
@@ -766,3 +767,76 @@ def test_generic_note_counts_only_kept_rows():
 
 def test_question_rule_asks_for_the_generic_mark():
     assert '"generic": true when the' in build_messages(_two_tech_questions())[0]["content"]
+
+
+# ---- unscored_columns: the reason to grade once more
+
+
+def _unscored(evidence: SessionEvidence, *assessed: str) -> list[str]:
+    sheet = _sheet(*(_col(name, 3) for name in assessed))
+    return unscored_columns(evidence, build_contract(evidence, sheet, model="m"))
+
+
+def test_unscored_is_empty_for_an_oa_session():
+    assert _unscored(oa()) == []
+
+
+def test_unscored_is_empty_when_the_candidate_said_nothing():
+    silent = screening().model_copy(update={"transcript": [
+        EvidenceTurn(turn=0, speaker="agent", text="Cau hoi 1?", start_s=1, end_s=1, section="qa"),
+        EvidenceTurn(turn=1, speaker="candidate", text="  ", start_s=2, end_s=3, section="qa"),
+    ]})
+    assert _unscored(silent) == []
+
+
+def test_unscored_ignores_the_closing_part():
+    """What the candidate says in the closing part is context, not an answer."""
+    closing_only = screening().model_copy(update={"transcript": [
+        EvidenceTurn(turn=0, speaker="candidate", text="Cam on ban", start_s=2, end_s=3, section="closing"),
+    ]})
+    assert _unscored(closing_only) == []
+
+
+def test_unscored_is_empty_when_every_asked_column_is_assessed():
+    assert _unscored(screening(), "problem_solving") == []
+
+
+def test_unscored_lists_the_asked_column_the_answer_left_out():
+    assert _unscored(screening(), "communication") == ["problem_solving"]
+
+
+def test_unscored_flags_an_answer_with_no_assessed_column_at_all():
+    """Every column that counts in the grade, not only the asked ones: the whole answer is empty."""
+    assert _unscored(screening()) == ["problem_solving", "communication"]
+
+
+def test_unscored_does_not_list_communication_on_its_own():
+    """The prompt lets a column no question touched stay unassessed; communication has no question here."""
+    assert "communication" not in _unscored(screening(), "problem_solving")
+
+
+def test_unscored_skips_a_column_with_weight_zero():
+    evidence = screening().model_copy(update={"weights": {"communication": 1.0}})
+    assert _unscored(evidence, "communication") == []
+
+
+def test_unscored_flags_an_answer_whose_only_assessed_column_has_weight_zero():
+    """It counts for nothing in the grade (overall 0.0), and ``column_check`` refuses it: same as no column."""
+    evidence = screening().model_copy(update={"weights": {"communication": 1.0}})
+    assert _unscored(evidence, "collaboration") == ["communication"]
+
+
+def test_unscored_for_a_human_session_only_fires_when_nothing_is_assessed():
+    """A human interviewer leaves ``asked`` as None: the transcript is the only record."""
+    human = screening().model_copy(update={"session_type": "human", "mode": None, "questions": [
+        EvidenceQuestion(id="q1", text="Cau 1", competency="problem_solving", source="hr", asked=None),
+    ]})
+    assert _unscored(human, "communication") == []
+    assert _unscored(human) == ["problem_solving", "communication"]
+
+
+def test_unscored_follows_the_content_columns_filled_from_question_scores():
+    """Screening + ai fills a content column from its question rows even when the model left it out."""
+    evidence = screening()
+    sheet = SessionSheet(questions=[_q("q1", 4)])
+    assert unscored_columns(evidence, build_contract(evidence, sheet, model="m")) == []

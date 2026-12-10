@@ -170,6 +170,7 @@ class EndReason(str, Enum):
     no_show = "no_show"                  # #19
     precheck_failed = "precheck_failed"  # #23
     hr_canceled = "hr_canceled"
+    hr_timeout = "hr_timeout"            # v2: HR did not decide within ``hr_auto_cancel_hours`` of ``awaiting_hr``
     agent_failed = "agent_failed"
     time_cap = "time_cap"                # v2: the quan_sat ceiling (duration + 15') ended the session
     end_requested = "end_requested"      # v2: the interviewer / HR pressed the end button of a quan_sat session

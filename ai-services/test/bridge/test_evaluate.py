@@ -378,6 +378,48 @@ def test_inspector_llm_deadline_is_capped_below_the_route_timeout(monkeypatch):
     assert bridge_evaluate.LLM_TIMEOUT_S < bridge_router.EVALUATE_TIMEOUT_S
 
 
+def test_regrade_deadline_leaves_room_under_the_route_timeout(monkeypatch):
+    """A re-grade that starts must finish inside the route's own timeout: deadline + margin < route timeout, and
+    ``evaluate_team_ctx`` hands that deadline to the Inspector."""
+    assert bridge_evaluate.REGRADE_DEADLINE_S < bridge_router.EVALUATE_TIMEOUT_S
+    seen = []
+    real = bridge_evaluate.LiveInspector
+
+    def spy(**kwargs):
+        seen.append(kwargs.get("regrade_deadline_s"))
+        return real(**kwargs)
+
+    monkeypatch.setattr(bridge_evaluate, "LiveInspector", spy)
+    evaluate_team_ctx(load("ctx_ai_led.json"), llm=FakeLlm())
+    assert seen == [bridge_evaluate.REGRADE_DEADLINE_S]
+
+
+def test_regrade_budget_counts_the_wait_for_a_pool_worker(monkeypatch):
+    """The route's 170 s clock starts at submit: 30 s spent queued leave 130 s of the 160 s re-grade deadline."""
+    import time
+
+    seen = []
+    real = bridge_evaluate.LiveInspector
+
+    def spy(**kwargs):
+        seen.append(kwargs["regrade_deadline_s"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(bridge_evaluate, "LiveInspector", spy)
+    evaluate_team_ctx(load("ctx_ai_led.json"), llm=FakeLlm(), submitted_at=time.monotonic() - 30)
+    assert seen[0] == pytest.approx(bridge_evaluate.REGRADE_DEADLINE_S - 30, abs=2)
+
+
+def test_the_route_passes_the_submit_time_to_the_job(http, monkeypatch):
+    import time
+
+    seen = []
+    monkeypatch.setattr(bridge_router, "evaluate_team_ctx", lambda ctx, **kw: seen.append(kw["submitted_at"]))
+    before = time.monotonic()
+    assert http.post(URL, json=load("ctx_ai_led.json"), headers=KEY).status_code == 204
+    assert before <= seen[0] <= time.monotonic()
+
+
 # --- failures ---------------------------------------------------------------------------------------------------
 
 def test_no_assessed_column_is_an_error_not_a_zero_score():
@@ -439,7 +481,8 @@ def test_evaluate_runs_on_its_own_pool_not_the_default_one(http, monkeypatch):
     import threading
 
     seen = []
-    monkeypatch.setattr(bridge_router, "evaluate_team_ctx", lambda ctx: seen.append(threading.current_thread().name))
+    monkeypatch.setattr(bridge_router, "evaluate_team_ctx",
+                        lambda ctx, **_: seen.append(threading.current_thread().name))
     assert http.post(URL, json=load("ctx_ai_led.json"), headers=KEY).status_code == 204
     assert seen and seen[0].startswith("bridge-evaluate")
     assert bridge_router._EVALUATE_POOL._max_workers == 2
@@ -449,7 +492,7 @@ def test_route_timeout_is_503(http, monkeypatch):
     import time
 
     monkeypatch.setattr(bridge_router, "EVALUATE_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(bridge_router, "evaluate_team_ctx", lambda ctx: time.sleep(0.4))
+    monkeypatch.setattr(bridge_router, "evaluate_team_ctx", lambda ctx, **_: time.sleep(0.4))
     assert http.post(URL, json=load("ctx_ai_led.json"), headers=KEY).status_code == 503
 
 
