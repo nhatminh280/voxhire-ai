@@ -29,7 +29,10 @@ from evaluation.proctor_video.metrics import Event
 
 @dataclass(frozen=True)
 class OldRules:
-    """The constants of proctor.js, standard profile."""
+    """The constants of proctor.js, standard profile, as measured before 04/12. proctor.js moved on 04/12 (user, after the
+    cross-validation in browser_cv.py): tab grace 0.5 s, yaw 12, pitch 22, look-away 4 s (strict 3 s), eye check 0.25; that
+    is OldRules(yaw_deg=12.0, pitch_deg=22.0, gaze_s=4.0) with browser_eye eye_thresh 0.25. The defaults stay so the earlier
+    runs can be reproduced."""
 
     yaw_deg: float = 28.0  # line 12: YAW_LIMIT, degrees from the calibrated baseline
     pitch_deg: float = 22.0  # line 13: PITCH_LIMIT

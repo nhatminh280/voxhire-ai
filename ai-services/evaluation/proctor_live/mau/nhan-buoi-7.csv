@@ -1,0 +1,4 @@
+start,end,action,note
+# Giờ tính từ lúc màn hình bài thi hiện ra (bấm đồng hồ bấm giờ ngay lúc đó). M:SS hoặc số giây.
+1:00,1:08,quay_mat,quay sang trái nhìn tờ giấy
+2:30,2:40,nguoi_thu_hai,bạn ngồi cạnh ghé vào khung hình

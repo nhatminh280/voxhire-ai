@@ -1,0 +1,833 @@
+{
+ "browser_gaze": {
+  "all": {
+   "interval": {
+    "precision": 0.655,
+    "recall": 0.603,
+    "f1": 0.628,
+    "events": 313,
+    "hits": 340,
+    "intervals": 564,
+    "false_per_10min": 3.86
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 158,
+     "total": 192,
+     "recall": 0.823
+    },
+    "2": {
+     "hits": 144,
+     "total": 285,
+     "recall": 0.505
+    },
+    "3": {
+     "hits": 15,
+     "total": 52,
+     "recall": 0.288
+    },
+    "5": {
+     "hits": 6,
+     "total": 15,
+     "recall": 0.4
+    },
+    "6": {
+     "hits": 17,
+     "total": 20,
+     "recall": 0.85
+    }
+   },
+   "frame": {
+    "precision": 0.332,
+    "recall": 0.43,
+    "f1": 0.374,
+    "accuracy": 0.609,
+    "tp": 11756,
+    "fp": 23698,
+    "fn": 15607,
+    "tn": 49502
+   }
+  },
+  "actor": {
+   "interval": {
+    "precision": 0.672,
+    "recall": 0.605,
+    "f1": 0.637,
+    "events": 186,
+    "hits": 182,
+    "intervals": 301,
+    "false_per_10min": 3.78
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 102,
+     "total": 123,
+     "recall": 0.829
+    },
+    "2": {
+     "hits": 43,
+     "total": 92,
+     "recall": 0.467
+    },
+    "3": {
+     "hits": 15,
+     "total": 52,
+     "recall": 0.288
+    },
+    "5": {
+     "hits": 6,
+     "total": 15,
+     "recall": 0.4
+    },
+    "6": {
+     "hits": 16,
+     "total": 19,
+     "recall": 0.842
+    }
+   },
+   "frame": {
+    "precision": 0.386,
+    "recall": 0.454,
+    "f1": 0.417,
+    "accuracy": 0.673,
+    "tp": 6661,
+    "fp": 10594,
+    "fn": 8009,
+    "tn": 31674
+   }
+  },
+  "real": {
+   "interval": {
+    "precision": 0.63,
+    "recall": 0.601,
+    "f1": 0.615,
+    "events": 127,
+    "hits": 158,
+    "intervals": 263,
+    "false_per_10min": 3.96
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 56,
+     "total": 69,
+     "recall": 0.812
+    },
+    "2": {
+     "hits": 101,
+     "total": 193,
+     "recall": 0.523
+    },
+    "6": {
+     "hits": 1,
+     "total": 1,
+     "recall": 1.0
+    }
+   },
+   "frame": {
+    "precision": 0.28,
+    "recall": 0.401,
+    "f1": 0.33,
+    "accuracy": 0.525,
+    "tp": 5095,
+    "fp": 13104,
+    "fn": 7598,
+    "tn": 17828
+   }
+  }
+ },
+ "browser_faces": {
+  "all": {
+   "interval": {
+    "precision": 0.48,
+    "recall": 0.266,
+    "f1": 0.342,
+    "events": 179,
+    "hits": 150,
+    "intervals": 564,
+    "false_per_10min": 3.32
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 76,
+     "total": 192,
+     "recall": 0.396
+    },
+    "2": {
+     "hits": 72,
+     "total": 285,
+     "recall": 0.253
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 1,
+     "total": 15,
+     "recall": 0.067
+    },
+    "6": {
+     "hits": 1,
+     "total": 20,
+     "recall": 0.05
+    }
+   },
+   "frame": {
+    "precision": 0.156,
+    "recall": 0.103,
+    "f1": 0.124,
+    "accuracy": 0.604,
+    "tp": 2818,
+    "fp": 15256,
+    "fn": 24545,
+    "tn": 57944
+   }
+  },
+  "actor": {
+   "interval": {
+    "precision": 0.545,
+    "recall": 0.296,
+    "f1": 0.383,
+    "events": 88,
+    "hits": 89,
+    "intervals": 301,
+    "false_per_10min": 2.48
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 57,
+     "total": 123,
+     "recall": 0.463
+    },
+    "2": {
+     "hits": 31,
+     "total": 92,
+     "recall": 0.337
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 1,
+     "total": 15,
+     "recall": 0.067
+    },
+    "6": {
+     "hits": 0,
+     "total": 19,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.145,
+    "recall": 0.125,
+    "f1": 0.134,
+    "accuracy": 0.584,
+    "tp": 1839,
+    "fp": 10846,
+    "fn": 12831,
+    "tn": 31422
+   }
+  },
+  "real": {
+   "interval": {
+    "precision": 0.418,
+    "recall": 0.232,
+    "f1": 0.298,
+    "events": 91,
+    "hits": 61,
+    "intervals": 263,
+    "false_per_10min": 4.46
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 19,
+     "total": 69,
+     "recall": 0.275
+    },
+    "2": {
+     "hits": 41,
+     "total": 193,
+     "recall": 0.212
+    },
+    "6": {
+     "hits": 1,
+     "total": 1,
+     "recall": 1.0
+    }
+   },
+   "frame": {
+    "precision": 0.182,
+    "recall": 0.077,
+    "f1": 0.108,
+    "accuracy": 0.63,
+    "tp": 979,
+    "fp": 4410,
+    "fn": 11714,
+    "tn": 26522
+   }
+  }
+ },
+ "server_gaze": {
+  "all": {
+   "interval": {
+    "precision": 0.5,
+    "recall": 0.016,
+    "f1": 0.031,
+    "events": 16,
+    "hits": 9,
+    "intervals": 564,
+    "false_per_10min": 0.29
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 0,
+     "total": 192,
+     "recall": 0.0
+    },
+    "2": {
+     "hits": 8,
+     "total": 285,
+     "recall": 0.028
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 0,
+     "total": 15,
+     "recall": 0.0
+    },
+    "6": {
+     "hits": 1,
+     "total": 20,
+     "recall": 0.05
+    }
+   },
+   "frame": {
+    "precision": 0.323,
+    "recall": 0.01,
+    "f1": 0.02,
+    "accuracy": 0.725,
+    "tp": 281,
+    "fp": 588,
+    "fn": 27082,
+    "tn": 72612
+   }
+  },
+  "actor": {
+   "interval": {
+    "precision": 0.429,
+    "recall": 0.01,
+    "f1": 0.019,
+    "events": 7,
+    "hits": 3,
+    "intervals": 301,
+    "false_per_10min": 0.25
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 0,
+     "total": 123,
+     "recall": 0.0
+    },
+    "2": {
+     "hits": 2,
+     "total": 92,
+     "recall": 0.022
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 0,
+     "total": 15,
+     "recall": 0.0
+    },
+    "6": {
+     "hits": 1,
+     "total": 19,
+     "recall": 0.053
+    }
+   },
+   "frame": {
+    "precision": 0.395,
+    "recall": 0.007,
+    "f1": 0.014,
+    "accuracy": 0.741,
+    "tp": 101,
+    "fp": 155,
+    "fn": 14569,
+    "tn": 42113
+   }
+  },
+  "real": {
+   "interval": {
+    "precision": 0.556,
+    "recall": 0.023,
+    "f1": 0.044,
+    "events": 9,
+    "hits": 6,
+    "intervals": 263,
+    "false_per_10min": 0.34
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 0,
+     "total": 69,
+     "recall": 0.0
+    },
+    "2": {
+     "hits": 6,
+     "total": 193,
+     "recall": 0.031
+    },
+    "6": {
+     "hits": 0,
+     "total": 1,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.294,
+    "recall": 0.014,
+    "f1": 0.027,
+    "accuracy": 0.703,
+    "tp": 180,
+    "fp": 433,
+    "fn": 12513,
+    "tn": 30499
+   }
+  }
+ },
+ "server_faces": {
+  "all": {
+   "interval": {
+    "precision": 0.595,
+    "recall": 0.053,
+    "f1": 0.098,
+    "events": 37,
+    "hits": 30,
+    "intervals": 564,
+    "false_per_10min": 0.54
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 15,
+     "total": 192,
+     "recall": 0.078
+    },
+    "2": {
+     "hits": 15,
+     "total": 285,
+     "recall": 0.053
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 0,
+     "total": 15,
+     "recall": 0.0
+    },
+    "6": {
+     "hits": 0,
+     "total": 20,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.355,
+    "recall": 0.021,
+    "f1": 0.039,
+    "accuracy": 0.723,
+    "tp": 562,
+    "fp": 1023,
+    "fn": 26801,
+    "tn": 72177
+   }
+  },
+  "actor": {
+   "interval": {
+    "precision": 0.533,
+    "recall": 0.073,
+    "f1": 0.129,
+    "events": 30,
+    "hits": 22,
+    "intervals": 301,
+    "false_per_10min": 0.87
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 15,
+     "total": 123,
+     "recall": 0.122
+    },
+    "2": {
+     "hits": 7,
+     "total": 92,
+     "recall": 0.076
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 0,
+     "total": 15,
+     "recall": 0.0
+    },
+    "6": {
+     "hits": 0,
+     "total": 19,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.307,
+    "recall": 0.029,
+    "f1": 0.052,
+    "accuracy": 0.733,
+    "tp": 421,
+    "fp": 949,
+    "fn": 14249,
+    "tn": 41319
+   }
+  },
+  "real": {
+   "interval": {
+    "precision": 0.857,
+    "recall": 0.03,
+    "f1": 0.059,
+    "events": 7,
+    "hits": 8,
+    "intervals": 263,
+    "false_per_10min": 0.08
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 0,
+     "total": 69,
+     "recall": 0.0
+    },
+    "2": {
+     "hits": 8,
+     "total": 193,
+     "recall": 0.041
+    },
+    "6": {
+     "hits": 0,
+     "total": 1,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.656,
+    "recall": 0.011,
+    "f1": 0.022,
+    "accuracy": 0.711,
+    "tp": 141,
+    "fp": 74,
+    "fn": 12552,
+    "tn": 30858
+   }
+  }
+ },
+ "server_phone": {
+  "all": {
+   "interval": {
+    "precision": 0.322,
+    "recall": 0.046,
+    "f1": 0.081,
+    "events": 59,
+    "hits": 26,
+    "intervals": 564,
+    "false_per_10min": 1.43
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 8,
+     "total": 192,
+     "recall": 0.042
+    },
+    "2": {
+     "hits": 10,
+     "total": 285,
+     "recall": 0.035
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 8,
+     "total": 15,
+     "recall": 0.533
+    },
+    "6": {
+     "hits": 0,
+     "total": 20,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.318,
+    "recall": 0.015,
+    "f1": 0.029,
+    "accuracy": 0.723,
+    "tp": 412,
+    "fp": 883,
+    "fn": 26951,
+    "tn": 72317
+   }
+  },
+  "actor": {
+   "interval": {
+    "precision": 0.273,
+    "recall": 0.056,
+    "f1": 0.094,
+    "events": 44,
+    "hits": 17,
+    "intervals": 301,
+    "false_per_10min": 1.98
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 6,
+     "total": 123,
+     "recall": 0.049
+    },
+    "2": {
+     "hits": 3,
+     "total": 92,
+     "recall": 0.033
+    },
+    "3": {
+     "hits": 0,
+     "total": 52,
+     "recall": 0.0
+    },
+    "5": {
+     "hits": 8,
+     "total": 15,
+     "recall": 0.533
+    },
+    "6": {
+     "hits": 0,
+     "total": 19,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.281,
+    "recall": 0.02,
+    "f1": 0.037,
+    "accuracy": 0.734,
+    "tp": 288,
+    "fp": 736,
+    "fn": 14382,
+    "tn": 41532
+   }
+  },
+  "real": {
+   "interval": {
+    "precision": 0.467,
+    "recall": 0.034,
+    "f1": 0.064,
+    "events": 15,
+    "hits": 9,
+    "intervals": 263,
+    "false_per_10min": 0.67
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 2,
+     "total": 69,
+     "recall": 0.029
+    },
+    "2": {
+     "hits": 7,
+     "total": 193,
+     "recall": 0.036
+    },
+    "6": {
+     "hits": 0,
+     "total": 1,
+     "recall": 0.0
+    }
+   },
+   "frame": {
+    "precision": 0.458,
+    "recall": 0.01,
+    "f1": 0.019,
+    "accuracy": 0.709,
+    "tp": 124,
+    "fp": 147,
+    "fn": 12569,
+    "tn": 30785
+   }
+  }
+ },
+ "system": {
+  "all": {
+   "interval": {
+    "precision": 0.562,
+    "recall": 0.722,
+    "f1": 0.632,
+    "events": 552,
+    "hits": 407,
+    "intervals": 564,
+    "false_per_10min": 8.64
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 172,
+     "total": 192,
+     "recall": 0.896
+    },
+    "2": {
+     "hits": 191,
+     "total": 285,
+     "recall": 0.67
+    },
+    "3": {
+     "hits": 15,
+     "total": 52,
+     "recall": 0.288
+    },
+    "5": {
+     "hits": 12,
+     "total": 15,
+     "recall": 0.8
+    },
+    "6": {
+     "hits": 17,
+     "total": 20,
+     "recall": 0.85
+    }
+   },
+   "frame": {
+    "precision": 0.279,
+    "recall": 0.489,
+    "f1": 0.356,
+    "accuracy": 0.517,
+    "tp": 13392,
+    "fp": 34570,
+    "fn": 13971,
+    "tn": 38630
+   },
+   "chance": {
+    "hits": 407,
+    "chance_median": 313.0,
+    "p_one_sided": 0.005
+   }
+  },
+  "actor": {
+   "interval": {
+    "precision": 0.58,
+    "recall": 0.728,
+    "f1": 0.645,
+    "events": 319,
+    "hits": 219,
+    "intervals": 301,
+    "false_per_10min": 8.3
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 111,
+     "total": 123,
+     "recall": 0.902
+    },
+    "2": {
+     "hits": 65,
+     "total": 92,
+     "recall": 0.707
+    },
+    "3": {
+     "hits": 15,
+     "total": 52,
+     "recall": 0.288
+    },
+    "5": {
+     "hits": 12,
+     "total": 15,
+     "recall": 0.8
+    },
+    "6": {
+     "hits": 16,
+     "total": 19,
+     "recall": 0.842
+    }
+   },
+   "frame": {
+    "precision": 0.287,
+    "recall": 0.511,
+    "f1": 0.368,
+    "accuracy": 0.548,
+    "tp": 7495,
+    "fp": 18580,
+    "fn": 7175,
+    "tn": 23688
+   },
+   "chance": {
+    "hits": 219,
+    "chance_median": 170.0,
+    "p_one_sided": 0.005
+   }
+  },
+  "real": {
+   "interval": {
+    "precision": 0.536,
+    "recall": 0.715,
+    "f1": 0.613,
+    "events": 233,
+    "hits": 188,
+    "intervals": 263,
+    "false_per_10min": 9.1
+   },
+   "recall_by_type": {
+    "1": {
+     "hits": 61,
+     "total": 69,
+     "recall": 0.884
+    },
+    "2": {
+     "hits": 126,
+     "total": 193,
+     "recall": 0.653
+    },
+    "6": {
+     "hits": 1,
+     "total": 1,
+     "recall": 1.0
+    }
+   },
+   "frame": {
+    "precision": 0.269,
+    "recall": 0.465,
+    "f1": 0.341,
+    "accuracy": 0.478,
+    "tp": 5897,
+    "fp": 15990,
+    "fn": 6796,
+    "tn": 14942
+   },
+   "chance": {
+    "hits": 188,
+    "chance_median": 144.0,
+    "p_one_sided": 0.005
+   }
+  }
+ }
+}

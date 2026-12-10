@@ -1050,3 +1050,7 @@ false events by kind: old {'gaze_away': 13}; new {'face_absent': 17, 'gaze_away'
 Vòng 1, CPU: máy 20 nhân không ghim: 221,9 CPU s và 14,1 s thật mỗi phút video, 15,7 nhân (cả 5 video, 89 phút); `taskset` 2 nhân, 120 s đầu: 18,1 (subject1) và
 16,5 (subject10) CPU s, 9,2 và 8,4 s thật mỗi phút video, 1,96 nhân (lệnh chạy khi đó không được ghi lại; vòng 1b ghi lại ở `runs/2026-11-27-cpu.json`).
 Vòng 1, giá trị đề xuất: báo nhầm 5,07 -> 2,36, 19/93 trúng (cũ bản đầu 11/93), sinh viên thật 9/45 (cũ 7/45), `phone_k=3` "vẫn 5/8 type 5" (không nói 7 khoảng bị mất).
+
+## Vòng 04/12 (cải thiện): chỉnh ngưỡng bằng kiểm chéo và âm thanh
+
+Xem `ket-qua-cai-thien-2026-12-04.md`. Tóm tắt: kiểm chéo cả 5 bộ cùng lúc không làm F1 hệ thống tốt hơn mốc 0,632 (giới hạn báo nhầm ≤ 6: F1 0,633, báo nhầm 8,64 -> 5,39, recall 0,722 -> 0,644, chỉ là đổi-chác). Âm thanh: chỉ 5/24 người có `.wav` (8-bit, 8 kHz), precision 1,00 và 0 báo nhầm nhưng gần như chỉ có một người có tiếng nói. Chưa đổi gì trong sản phẩm.

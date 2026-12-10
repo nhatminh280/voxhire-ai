@@ -1,0 +1,752 @@
+{
+ "bf": [
+  {
+   "component": "bf",
+   "cap": 1.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "điểm ≥ 0.7, cao ≥ 0, 2 s",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "điểm ≥ 0.7, cao ≥ 0, 5 s",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "điểm ≥ 0.7, cao ≥ 0, 2 s",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "điểm ≥ 0.7, cao ≥ 0, 5 s",
+     "off": false
+    }
+   ],
+   "today_option": "điểm ≥ 0.5, cao ≥ 0, 2 s",
+   "before": {
+    "precision": 0.48,
+    "recall": 0.266,
+    "f1": 0.342,
+    "false_per_10min": 3.32
+   },
+   "after_out_of_fold": {
+    "precision": 0.444,
+    "recall": 0.037,
+    "f1": 0.069,
+    "false_per_10min": 0.535
+   },
+   "before_counts": {
+    "events": 179,
+    "hit_events": 86,
+    "hits": 150,
+    "intervals": 564,
+    "false": 93
+   },
+   "after_counts": {
+    "events": 27,
+    "hit_events": 12,
+    "hits": 21,
+    "intervals": 564,
+    "false": 15
+   }
+  },
+  {
+   "component": "bf",
+   "cap": 2.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "điểm ≥ 0.5, cao ≥ 0, 3 s",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "điểm ≥ 0.6, cao ≥ 0, 1.5 s",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "điểm ≥ 0.7, cao ≥ 0, 2 s",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "điểm ≥ 0.7, cao ≥ 0, 5 s",
+     "off": false
+    }
+   ],
+   "today_option": "điểm ≥ 0.5, cao ≥ 0, 2 s",
+   "before": {
+    "precision": 0.48,
+    "recall": 0.266,
+    "f1": 0.342,
+    "false_per_10min": 3.32
+   },
+   "after_out_of_fold": {
+    "precision": 0.38,
+    "recall": 0.128,
+    "f1": 0.191,
+    "false_per_10min": 1.749
+   },
+   "before_counts": {
+    "events": 179,
+    "hit_events": 86,
+    "hits": 150,
+    "intervals": 564,
+    "false": 93
+   },
+   "after_counts": {
+    "events": 79,
+    "hit_events": 30,
+    "hits": 72,
+    "intervals": 564,
+    "false": 49
+   }
+  },
+  {
+   "component": "bf",
+   "cap": 3.32,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "điểm ≥ 0.5, cao ≥ 0, 2 s",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "điểm ≥ 0.6, cao ≥ 0, 1.5 s",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "điểm ≥ 0.7, cao ≥ 0, 2 s",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "điểm ≥ 0.5, cao ≥ 0, 2 s",
+     "off": false
+    }
+   ],
+   "today_option": "điểm ≥ 0.5, cao ≥ 0, 2 s",
+   "before": {
+    "precision": 0.48,
+    "recall": 0.266,
+    "f1": 0.342,
+    "false_per_10min": 3.32
+   },
+   "after_out_of_fold": {
+    "precision": 0.44,
+    "recall": 0.222,
+    "f1": 0.295,
+    "false_per_10min": 3.32
+   },
+   "before_counts": {
+    "events": 179,
+    "hit_events": 86,
+    "hits": 150,
+    "intervals": 564,
+    "false": 93
+   },
+   "after_counts": {
+    "events": 166,
+    "hit_events": 73,
+    "hits": 125,
+    "intervals": 564,
+    "false": 93
+   }
+  },
+  {
+   "component": "bf",
+   "cap": 5.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "điểm ≥ 0.5, cao ≥ 0, 2 s",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "điểm ≥ 0.5, cao ≥ 0, 1.5 s",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "điểm ≥ 0.5, cao ≥ 0, 1.5 s",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "điểm ≥ 0.5, cao ≥ 0, 1.5 s",
+     "off": false
+    }
+   ],
+   "today_option": "điểm ≥ 0.5, cao ≥ 0, 2 s",
+   "before": {
+    "precision": 0.48,
+    "recall": 0.266,
+    "f1": 0.342,
+    "false_per_10min": 3.32
+   },
+   "after_out_of_fold": {
+    "precision": 0.481,
+    "recall": 0.273,
+    "f1": 0.348,
+    "false_per_10min": 3.499
+   },
+   "before_counts": {
+    "events": 179,
+    "hit_events": 86,
+    "hits": 150,
+    "intervals": 564,
+    "false": 93
+   },
+   "after_counts": {
+    "events": 189,
+    "hit_events": 91,
+    "hits": 154,
+    "intervals": 564,
+    "false": 98
+   }
+  }
+ ],
+ "sg": [
+  {
+   "component": "sg",
+   "cap": 0.29,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "nền 120 s, mở 3 s, đầu 28°/22°, mắt không",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "nền 60 s, mở 5 s, đầu 28°/22°, mắt 0.5",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "nền 120 s, mở 8 s, đầu 35°/28°, mắt 0.5",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "nền 60 s, mở 4 s, đầu 28°/22°, mắt 0.4",
+     "off": false
+    }
+   ],
+   "today_option": "nền 60 s, mở 5 s, đầu 28°/22°, mắt 0.4",
+   "before": {
+    "precision": 0.5,
+    "recall": 0.016,
+    "f1": 0.031,
+    "false_per_10min": 0.286
+   },
+   "after_out_of_fold": {
+    "precision": 0.361,
+    "recall": 0.025,
+    "f1": 0.046,
+    "false_per_10min": 0.821
+   },
+   "before_counts": {
+    "events": 16,
+    "hit_events": 8,
+    "hits": 9,
+    "intervals": 564,
+    "false": 8
+   },
+   "after_counts": {
+    "events": 36,
+    "hit_events": 13,
+    "hits": 14,
+    "intervals": 564,
+    "false": 23
+   }
+  },
+  {
+   "component": "sg",
+   "cap": 1.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "nền 120 s, mở 4 s, đầu 20°/15°, mắt 0.4",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "nền 60 s, mở 4 s, đầu 20°/15°, mắt 0.4",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "nền 120 s, mở 5 s, đầu 35°/28°, mắt 0.4",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "nền 60 s, mở 4 s, đầu 28°/22°, mắt 0.4",
+     "off": false
+    }
+   ],
+   "today_option": "nền 60 s, mở 5 s, đầu 28°/22°, mắt 0.4",
+   "before": {
+    "precision": 0.5,
+    "recall": 0.016,
+    "f1": 0.031,
+    "false_per_10min": 0.286
+   },
+   "after_out_of_fold": {
+    "precision": 0.358,
+    "recall": 0.041,
+    "f1": 0.073,
+    "false_per_10min": 1.214
+   },
+   "before_counts": {
+    "events": 16,
+    "hit_events": 8,
+    "hits": 9,
+    "intervals": 564,
+    "false": 8
+   },
+   "after_counts": {
+    "events": 53,
+    "hit_events": 19,
+    "hits": 23,
+    "intervals": 564,
+    "false": 34
+   }
+  },
+  {
+   "component": "sg",
+   "cap": 2.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "nền 120 s, mở 3 s, đầu 20°/15°, mắt 0.4",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "nền 120 s, mở 3 s, đầu 28°/22°, mắt 0.4",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "nền 120 s, mở 3 s, đầu 28°/22°, mắt 0.4",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "nền 60 s, mở 4 s, đầu 28°/22°, mắt 0.4",
+     "off": false
+    }
+   ],
+   "today_option": "nền 60 s, mở 5 s, đầu 28°/22°, mắt 0.4",
+   "before": {
+    "precision": 0.5,
+    "recall": 0.016,
+    "f1": 0.031,
+    "false_per_10min": 0.286
+   },
+   "after_out_of_fold": {
+    "precision": 0.352,
+    "recall": 0.055,
+    "f1": 0.095,
+    "false_per_10min": 1.642
+   },
+   "before_counts": {
+    "events": 16,
+    "hit_events": 8,
+    "hits": 9,
+    "intervals": 564,
+    "false": 8
+   },
+   "after_counts": {
+    "events": 71,
+    "hit_events": 25,
+    "hits": 31,
+    "intervals": 564,
+    "false": 46
+   }
+  }
+ ],
+ "sf": [
+  {
+   "component": "sf",
+   "cap": 0.54,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "≥ 2 s, điểm ≥ 0.7, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "≥ 8 s, điểm ≥ 0.6, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "≥ 5 s, điểm ≥ 0.7, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "≥ 8 s, điểm ≥ 0.6, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    }
+   ],
+   "today_option": "≥ 5 s, điểm ≥ 0.6, cao ≥ 0.08, bỏ mặt đứng yên",
+   "before": {
+    "precision": 0.595,
+    "recall": 0.053,
+    "f1": 0.098,
+    "false_per_10min": 0.535
+   },
+   "after_out_of_fold": {
+    "precision": 0.417,
+    "recall": 0.021,
+    "f1": 0.04,
+    "false_per_10min": 0.25
+   },
+   "before_counts": {
+    "events": 37,
+    "hit_events": 22,
+    "hits": 30,
+    "intervals": 564,
+    "false": 15
+   },
+   "after_counts": {
+    "events": 12,
+    "hit_events": 5,
+    "hits": 12,
+    "intervals": 564,
+    "false": 7
+   }
+  },
+  {
+   "component": "sf",
+   "cap": 1.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "≥ 2 s, điểm ≥ 0.7, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "≥ 8 s, điểm ≥ 0.6, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "≥ 5 s, điểm ≥ 0.7, cao ≥ 0.05, không bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "≥ 8 s, điểm ≥ 0.6, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    }
+   ],
+   "today_option": "≥ 5 s, điểm ≥ 0.6, cao ≥ 0.08, bỏ mặt đứng yên",
+   "before": {
+    "precision": 0.595,
+    "recall": 0.053,
+    "f1": 0.098,
+    "false_per_10min": 0.535
+   },
+   "after_out_of_fold": {
+    "precision": 0.417,
+    "recall": 0.021,
+    "f1": 0.04,
+    "false_per_10min": 0.25
+   },
+   "before_counts": {
+    "events": 37,
+    "hit_events": 22,
+    "hits": 30,
+    "intervals": 564,
+    "false": 15
+   },
+   "after_counts": {
+    "events": 12,
+    "hit_events": 5,
+    "hits": 12,
+    "intervals": 564,
+    "false": 7
+   }
+  },
+  {
+   "component": "sf",
+   "cap": 2.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "≥ 2 s, điểm ≥ 0.7, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "≥ 8 s, điểm ≥ 0.6, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "≥ 5 s, điểm ≥ 0.7, cao ≥ 0.05, không bỏ mặt đứng yên",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "≥ 8 s, điểm ≥ 0.6, cao ≥ 0.05, bỏ mặt đứng yên",
+     "off": false
+    }
+   ],
+   "today_option": "≥ 5 s, điểm ≥ 0.6, cao ≥ 0.08, bỏ mặt đứng yên",
+   "before": {
+    "precision": 0.595,
+    "recall": 0.053,
+    "f1": 0.098,
+    "false_per_10min": 0.535
+   },
+   "after_out_of_fold": {
+    "precision": 0.417,
+    "recall": 0.021,
+    "f1": 0.04,
+    "false_per_10min": 0.25
+   },
+   "before_counts": {
+    "events": 37,
+    "hit_events": 22,
+    "hits": 30,
+    "intervals": 564,
+    "false": 15
+   },
+   "after_counts": {
+    "events": 12,
+    "hit_events": 5,
+    "hits": 12,
+    "intervals": 564,
+    "false": 7
+   }
+  }
+ ],
+ "sp": [
+  {
+   "component": "sp",
+   "cap": 0.5,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "2/2 kết quả ≥ 0.7",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "2/2 kết quả ≥ 0.7",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "2/2 kết quả ≥ 0.7",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "2/2 kết quả ≥ 0.8",
+     "off": false
+    }
+   ],
+   "today_option": "3/3 kết quả ≥ 0.5",
+   "before": {
+    "precision": 0.322,
+    "recall": 0.046,
+    "f1": 0.081,
+    "false_per_10min": 1.428
+   },
+   "after_out_of_fold": {
+    "precision": 0.5,
+    "recall": 0.007,
+    "f1": 0.014,
+    "false_per_10min": 0.286
+   },
+   "before_counts": {
+    "events": 59,
+    "hit_events": 19,
+    "hits": 26,
+    "intervals": 564,
+    "false": 40
+   },
+   "after_counts": {
+    "events": 16,
+    "hit_events": 8,
+    "hits": 4,
+    "intervals": 564,
+    "false": 8
+   }
+  },
+  {
+   "component": "sp",
+   "cap": 1.0,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "3/4 kết quả ≥ 0.6",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "3/3 kết quả ≥ 0.5",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "2/2 kết quả ≥ 0.7",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "1/1 kết quả ≥ 0.7",
+     "off": false
+    }
+   ],
+   "today_option": "3/3 kết quả ≥ 0.5",
+   "before": {
+    "precision": 0.322,
+    "recall": 0.046,
+    "f1": 0.081,
+    "false_per_10min": 1.428
+   },
+   "after_out_of_fold": {
+    "precision": 0.275,
+    "recall": 0.025,
+    "f1": 0.046,
+    "false_per_10min": 1.321
+   },
+   "before_counts": {
+    "events": 59,
+    "hit_events": 19,
+    "hits": 26,
+    "intervals": 564,
+    "false": 40
+   },
+   "after_counts": {
+    "events": 51,
+    "hit_events": 14,
+    "hits": 14,
+    "intervals": 564,
+    "false": 37
+   }
+  },
+  {
+   "component": "sp",
+   "cap": 1.43,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "1/1 kết quả ≥ 0.7",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "3/3 kết quả ≥ 0.5",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "2/2 kết quả ≥ 0.7",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "1/1 kết quả ≥ 0.7",
+     "off": false
+    }
+   ],
+   "today_option": "3/3 kết quả ≥ 0.5",
+   "before": {
+    "precision": 0.322,
+    "recall": 0.046,
+    "f1": 0.081,
+    "false_per_10min": 1.428
+   },
+   "after_out_of_fold": {
+    "precision": 0.286,
+    "recall": 0.025,
+    "f1": 0.046,
+    "false_per_10min": 1.428
+   },
+   "before_counts": {
+    "events": 59,
+    "hit_events": 19,
+    "hits": 26,
+    "intervals": 564,
+    "false": 40
+   },
+   "after_counts": {
+    "events": 56,
+    "hit_events": 16,
+    "hits": 14,
+    "intervals": 564,
+    "false": 40
+   }
+  },
+  {
+   "component": "sp",
+   "cap": 2.5,
+   "per_fold": [
+    {
+     "fold": 0,
+     "option": "3/4 kết quả ≥ 0.5",
+     "off": false
+    },
+    {
+     "fold": 1,
+     "option": "2/2 kết quả ≥ 0.5",
+     "off": false
+    },
+    {
+     "fold": 2,
+     "option": "3/3 kết quả ≥ 0.5",
+     "off": false
+    },
+    {
+     "fold": 3,
+     "option": "3/3 kết quả ≥ 0.5",
+     "off": false
+    }
+   ],
+   "today_option": "3/3 kết quả ≥ 0.5",
+   "before": {
+    "precision": 0.322,
+    "recall": 0.046,
+    "f1": 0.081,
+    "false_per_10min": 1.428
+   },
+   "after_out_of_fold": {
+    "precision": 0.295,
+    "recall": 0.062,
+    "f1": 0.103,
+    "false_per_10min": 2.392
+   },
+   "before_counts": {
+    "events": 59,
+    "hit_events": 19,
+    "hits": 26,
+    "intervals": 564,
+    "false": 40
+   },
+   "after_counts": {
+    "events": 95,
+    "hit_events": 28,
+    "hits": 35,
+    "intervals": 564,
+    "false": 67
+   }
+  }
+ ]
+}

@@ -1,0 +1,262 @@
+{
+ "cap_false_per_10min": 4.0,
+ "folds": 4,
+ "seed": 1,
+ "grid": {
+  "yaw": [
+   10.0,
+   12.0,
+   15.0,
+   18.0,
+   20.0,
+   22.0,
+   25.0,
+   28.0,
+   32.0
+  ],
+  "pitch": [
+   8.0,
+   10.0,
+   12.0,
+   15.0,
+   18.0,
+   22.0,
+   26.0
+  ],
+  "gaze_s": [
+   2.0,
+   3.0,
+   4.0,
+   5.0
+  ],
+  "eye": [
+   null,
+   0.2,
+   0.25,
+   0.3,
+   0.4,
+   0.5,
+   0.6
+  ]
+ },
+ "per_fold": [
+  {
+   "fold": 0,
+   "test": [
+    "subject2",
+    "subject5",
+    "subject6",
+    "subject12",
+    "subject13",
+    "subject22"
+   ],
+   "chosen": "25°/22°, 3 s, mắt 0.2",
+   "train_hits": 290,
+   "train_excess": 59.5,
+   "train_false_per_10min": 3.69
+  },
+  {
+   "fold": 1,
+   "test": [
+    "subject1",
+    "subject7",
+    "subject10",
+    "subject15",
+    "subject23",
+    "subject24"
+   ],
+   "chosen": "12°/18°, 4 s, mắt 0.25",
+   "train_hits": 248,
+   "train_excess": 74.0,
+   "train_false_per_10min": 3.32
+  },
+  {
+   "fold": 2,
+   "test": [
+    "subject4",
+    "subject8",
+    "subject16",
+    "subject17",
+    "subject19",
+    "subject20"
+   ],
+   "chosen": "22°/26°, 2 s, mắt 0.25",
+   "train_hits": 245,
+   "train_excess": 74.5,
+   "train_false_per_10min": 3.89
+  },
+  {
+   "fold": 3,
+   "test": [
+    "subject3",
+    "subject9",
+    "subject11",
+    "subject14",
+    "subject18",
+    "subject21"
+   ],
+   "chosen": "12°/22°, 4 s, mắt 0.25",
+   "train_hits": 263,
+   "train_excess": 69.0,
+   "train_false_per_10min": 3.79
+  }
+ ],
+ "out_of_fold": {
+  "all": {
+   "eye_only_listed_outside_per_10min": 3.07,
+   "hits": 322,
+   "total": 564,
+   "recall": 0.571,
+   "chance_median": 247.0,
+   "excess": 75.0,
+   "p_one_sided": 0.005,
+   "false": 111,
+   "honest_min": 280.1,
+   "false_per_10min": 3.96
+  },
+  "actor": {
+   "eye_only_listed_outside_per_10min": 4.4,
+   "hits": 157,
+   "total": 301,
+   "recall": 0.522,
+   "chance_median": 120.0,
+   "excess": 37.0,
+   "p_one_sided": 0.005,
+   "false": 55,
+   "honest_min": 161.4,
+   "false_per_10min": 3.41
+  },
+  "real": {
+   "eye_only_listed_outside_per_10min": 1.26,
+   "hits": 165,
+   "total": 263,
+   "recall": 0.627,
+   "chance_median": 126.5,
+   "excess": 38.5,
+   "p_one_sided": 0.005,
+   "false": 56,
+   "honest_min": 118.7,
+   "false_per_10min": 4.72
+  }
+ },
+ "final": "12°/22°, 4 s, mắt 0.25",
+ "fixed": {
+  "cũ (trước 04/12)": {
+   "config": "28°/22°, 5 s, mắt không",
+   "all": {
+    "eye_only_listed_outside_per_10min": 0.0,
+    "hits": 99,
+    "total": 564,
+    "recall": 0.176,
+    "chance_median": 93.0,
+    "excess": 6.0,
+    "p_one_sided": 0.289,
+    "false": 63,
+    "honest_min": 280.1,
+    "false_per_10min": 2.25
+   },
+   "actor": {
+    "eye_only_listed_outside_per_10min": 0.0,
+    "hits": 46,
+    "total": 301,
+    "recall": 0.153,
+    "chance_median": 34.0,
+    "excess": 12.0,
+    "p_one_sided": 0.035,
+    "false": 22,
+    "honest_min": 161.4,
+    "false_per_10min": 1.36
+   },
+   "real": {
+    "eye_only_listed_outside_per_10min": 0.0,
+    "hits": 53,
+    "total": 263,
+    "recall": 0.202,
+    "chance_median": 59.0,
+    "excess": -6.0,
+    "p_one_sided": 0.781,
+    "false": 41,
+    "honest_min": 118.7,
+    "false_per_10min": 3.45
+   }
+  },
+  "hiện tại (04/12)": {
+   "config": "25°/18°, 3 s, mắt 0.4",
+   "all": {
+    "eye_only_listed_outside_per_10min": 1.11,
+    "hits": 220,
+    "total": 564,
+    "recall": 0.39,
+    "chance_median": 161.5,
+    "excess": 58.5,
+    "p_one_sided": 0.005,
+    "false": 116,
+    "honest_min": 280.1,
+    "false_per_10min": 4.14
+   },
+   "actor": {
+    "eye_only_listed_outside_per_10min": 1.3,
+    "hits": 100,
+    "total": 301,
+    "recall": 0.332,
+    "chance_median": 68.0,
+    "excess": 32.0,
+    "p_one_sided": 0.005,
+    "false": 51,
+    "honest_min": 161.4,
+    "false_per_10min": 3.16
+   },
+   "real": {
+    "eye_only_listed_outside_per_10min": 0.84,
+    "hits": 120,
+    "total": 263,
+    "recall": 0.456,
+    "chance_median": 95.0,
+    "excess": 25.0,
+    "p_one_sided": 0.01,
+    "false": 65,
+    "honest_min": 118.7,
+    "false_per_10min": 5.48
+   }
+  },
+  "chọn cuối": {
+   "config": "12°/22°, 4 s, mắt 0.25",
+   "all": {
+    "eye_only_listed_outside_per_10min": 1.32,
+    "hits": 340,
+    "total": 564,
+    "recall": 0.603,
+    "chance_median": 251.0,
+    "excess": 89.0,
+    "p_one_sided": 0.005,
+    "false": 108,
+    "honest_min": 280.1,
+    "false_per_10min": 3.86
+   },
+   "actor": {
+    "eye_only_listed_outside_per_10min": 1.49,
+    "hits": 182,
+    "total": 301,
+    "recall": 0.605,
+    "chance_median": 135.0,
+    "excess": 47.0,
+    "p_one_sided": 0.005,
+    "false": 61,
+    "honest_min": 161.4,
+    "false_per_10min": 3.78
+   },
+   "real": {
+    "eye_only_listed_outside_per_10min": 1.1,
+    "hits": 158,
+    "total": 263,
+    "recall": 0.601,
+    "chance_median": 116.0,
+    "excess": 42.0,
+    "p_one_sided": 0.005,
+    "false": 47,
+    "honest_min": 118.7,
+    "false_per_10min": 3.96
+   }
+  }
+ }
+}
