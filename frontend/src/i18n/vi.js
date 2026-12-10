@@ -511,7 +511,7 @@ export default {
     workspace: 'Không gian làm việc tự do (mở trong buổi gọi)', editorLine: 'Trình soạn thảo · {lang} · lưu lần cuối bởi {by}',
     whiteboardLine: 'Đã dùng bảng trắng · {n} nét vẽ · bởi {by}',
     integrity: 'Toàn vẹn · {note}', checkingVideo: 'Đang kiểm tra video…',
-    dismissAll: 'Bỏ qua tất cả “{kind}”', notCheckedLine: 'Chưa kiểm tra: {list}', noMoments: 'Không có thời điểm nào bị gắn cờ.', forInformation: 'Để tham khảo · {n}',
+    dismissAll: 'Bỏ qua tất cả “{kind}”', notCheckedLine: 'Chưa kiểm tra: {list}', noMoments: 'Không có thời điểm nào bị gắn cờ.', forInformation: 'Để tham khảo · {n}', forInformationRejected: 'Chỉ để tham khảo (server không xác nhận) · {n}',
     recordingPart: 'Phần ghi hình {n}', recordingPartBtn: '▶ phần {n} · {status}',
     bulkPrompt: 'Bỏ qua mọi “{kind}” trong Giai đoạn {n}? Ghi chú:',
     decisionCaps: 'Quyết định của HR', completedTitle: 'Đã hoàn tất · {decision}', decisionTitle: 'Quyết định', reopen: 'Mở lại hồ sơ',

@@ -7,6 +7,15 @@ export const pct = (c) => (typeof c === 'number' && Number.isFinite(c) ? `${Math
 export const isServerEvent = (e) => e?.details?.source === 'server'
 export const isStale = (e) => !!e?.details?.stale
 
+// A browser event the server video check took back: the same rule as backend evaluator.server_rejected. Such a row is
+// still listed (and HR can still review it) but is left out of the counted total, so the report shows it apart.
+export function isServerRejected(e) {
+  const d = e?.details
+  if (!d || d.source === 'server') return false
+  return (e.kind === 'multiple_faces' && !!d.server_static)
+    || ((e.kind === 'gaze_away' || e.kind === 'multiple_faces') && d.server_check === 'not_seen')
+}
+
 // "Server: seen (confidence 92%)" on a browser event; '' when the server did not look at it (or it is a server event).
 // "seen, likely a picture": the server saw two faces there, but the extra one was a still picture (a poster).
 export function formatServerCheck(details, t) {
@@ -18,9 +27,9 @@ export function formatServerCheck(details, t) {
   return c ? t('integrity.serverCheckConfidence', { word: words, pct: c }) : t('integrity.serverCheck', { word: words })
 }
 
-// The kind pill's tone: by severity when counted; an uncounted or outdated (stale) row looks secondary.
+// The kind pill's tone: by severity when counted; an uncounted, outdated (stale) or server-rejected row looks secondary.
 export function pillTone(e) {
-  if (!e?.counted || isStale(e)) return 'dim'
+  if (!e?.counted || isStale(e) || isServerRejected(e)) return 'dim'
   return e.severity === 'high' ? 'danger' : e.severity === 'medium' ? 'human' : 'dim'
 }
 
@@ -45,12 +54,14 @@ export function eventLabel(e, t) {
   return kindLabel(e.kind, t)
 }
 
-// Counted events first-class, the rest (listed, not counted) go under "For information".
+// Counted events first-class, the rest go under "For information": `info` = listed, not counted (no review buttons);
+// `rejected` = counted rows the server did not confirm (not in the header count; HR can still review them).
 export function splitEvents(events) {
   const main = []
   const info = []
-  for (const e of events || []) (e.counted ? main : info).push(e)
-  return { main, info }
+  const rejected = []
+  for (const e of events || []) (!e.counted ? info : isServerRejected(e) ? rejected : main).push(e)
+  return { main, info, rejected }
 }
 
 // Tokens of `integrity.not_checked` (and of a risk's coverage); '?' = a detection_unsupported event that did not name its detector.

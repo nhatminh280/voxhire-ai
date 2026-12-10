@@ -4,7 +4,7 @@ import { translate } from './i18n.js'
 import en from '../i18n/en.js'
 import vi from '../i18n/vi.js'
 import { KINDS } from './format.js'
-import { COVERAGE_TOKENS, NOT_CHECKED_TOKENS, RISK_LEVELS, coverageLabel, coverageText, eventLabel, riskLabel, flagTitle, screenCheckable, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedLabel, notCheckedText, openForPrint, pct, pillTone, splitEvents } from './integrity.js'
+import { COVERAGE_TOKENS, NOT_CHECKED_TOKENS, RISK_LEVELS, coverageLabel, coverageText, eventLabel, riskLabel, flagTitle, screenCheckable, formatServerCheck, infoReason, isServerEvent, isServerRejected, isStale, notCheckedLabel, notCheckedText, openForPrint, pct, pillTone, splitEvents } from './integrity.js'
 
 const t = (k, v) => translate({ en, vi }, 'en', k, v)
 const tvi = (k, v) => translate({ en, vi }, 'vi', k, v)
@@ -33,7 +33,7 @@ test('split: uncounted go to information', () => {
   const { main, info } = splitEvents(evs)
   assert.deepEqual(main.map((e) => e.id), [1, 3])
   assert.deepEqual(info.map((e) => e.id), [2])
-  assert.deepEqual(splitEvents(undefined), { main: [], info: [] })
+  assert.deepEqual(splitEvents(undefined), { main: [], info: [], rejected: [] })
 })
 test('not checked in plain words', () => {
   assert.equal(notCheckedText(['server_video', 'server_voice'], t), 'server video check, other-voice check (off)')
@@ -144,4 +144,40 @@ test('every kind, risk level, not-checked token and coverage token has words in 
   }
   for (const k of NOT_CHECKED_TOKENS) assert.notEqual(notCheckedLabel(k, tvi), notCheckedLabel(k, t), k)
   for (const k of COVERAGE_TOKENS) assert.notEqual(coverageLabel(k, tvi), coverageLabel(k, t), k)
+})
+
+const rej = (kind, details, extra = {}) => ({ kind, counted: true, severity: 'medium', details, ...extra })
+test('server rejected: same rule as the backend (look-away or extra face not seen, still picture)', () => {
+  assert.equal(isServerRejected(rej('gaze_away', { server_check: 'not_seen', server_confidence: 0.8 })), true)
+  assert.equal(isServerRejected(rej('multiple_faces', { server_check: 'not_seen' })), true)
+  assert.equal(isServerRejected(rej('multiple_faces', { server_static: true, server_check: 'seen' })), true)
+  assert.equal(isServerRejected(rej('gaze_away', { server_check: 'seen' })), false)
+  assert.equal(isServerRejected(rej('gaze_away', { server_static: true })), false)  // a still picture only matters for another face
+  assert.equal(isServerRejected(rej('tab_hidden', { server_check: 'not_seen' })), false)  // only the server-checked kinds
+  assert.equal(isServerRejected(rej('gaze_away', {})), false)
+  assert.equal(isServerRejected(rej('gaze_away', { source: 'server', server_check: 'not_seen' })), false)  // an Orchestrator checkpoint
+  assert.equal(isServerRejected(undefined), false)
+  assert.equal(isServerRejected({ kind: 'gaze_away' }), false)
+})
+test('split: rows the server did not see leave the counted list, keep their order and review state', () => {
+  const evs = [
+    rej('gaze_away', { server_check: 'seen' }, { id: 1 }),
+    rej('gaze_away', { server_check: 'not_seen' }, { id: 2, review_status: 'confirmed' }),
+    { id: 3, kind: 'gaze_away', counted: false, details: { server_check: 'not_seen' } },  // uncounted stays "listed, not counted"
+    rej('multiple_faces', { server_static: true }, { id: 4 }),
+    rej('tab_hidden', {}, { id: 5 }),
+  ]
+  const { main, info, rejected } = splitEvents(evs)
+  assert.deepEqual(main.map((e) => e.id), [1, 5])
+  assert.deepEqual(rejected.map((e) => e.id), [2, 4])
+  assert.deepEqual(info.map((e) => e.id), [3])
+  assert.equal(rejected[0].review_status, 'confirmed')  // the same row objects, so Confirm/Dismiss/jump/frames work as before
+})
+test('pill tone: a server-rejected row looks secondary, a seen one keeps its severity', () => {
+  assert.equal(pillTone(rej('gaze_away', { server_check: 'not_seen' }, { severity: 'high' })), 'dim')
+  assert.equal(pillTone(rej('gaze_away', { server_check: 'seen' }, { severity: 'high' })), 'danger')
+})
+test('the "for information (not confirmed by the server)" heading, EN and VI', () => {
+  assert.equal(t('report.forInformationRejected', { n: 3 }), 'For information (not confirmed by the server) · 3')
+  assert.equal(tvi('report.forInformationRejected', { n: 3 }), 'Chỉ để tham khảo (server không xác nhận) · 3')
 })
