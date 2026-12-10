@@ -77,6 +77,10 @@ test('why a server row is only listed', () => {
   assert.equal(infoReason({ counted: false, details: { source: 'server', duplicate_of: 'e1' } }, t), 'same moment as a browser event')
   assert.equal(infoReason({ counted: false, details: { source: 'server', provisional: true } }, t), 'provisional, not counted yet')
   assert.equal(infoReason({ counted: false, details: { source: 'server' } }, t), '')
+  assert.equal(infoReason({ kind: 'gaze_away', counted: false, details: { reason: 'eyes' } }, t), 'eyes only, head in view')
+  assert.equal(infoReason({ kind: 'gaze_away', counted: false, details: { reason: 'eyes' } }, tvi), 'chỉ do mắt, đầu vẫn trong khung')
+  assert.equal(infoReason({ kind: 'gaze_away', counted: false, details: { reason: 'head_turned' } }, t), '')
+  assert.equal(infoReason({ kind: 'gaze_away', counted: true, details: { reason: 'eyes' } }, t), '')
   assert.equal(infoReason({ counted: true, details: { provisional: true } }, t), '')
 })
 test('print opens the closed groups and puts them back after', () => {
@@ -127,7 +131,7 @@ test('vi labels differ from en and never leak a raw key', () => {
     eventLabel({ kind: 'face_absent' }, tvi), eventLabel({ kind: 'multiple_faces', details: { static: true } }, tvi),
     formatServerCheck({ server_check: 'seen', server_confidence: 0.917 }, tvi),
     formatServerCheck({ server_check: 'seen', server_confidence: 0.5, server_static: true }, tvi),
-    infoReason({ counted: false, details: { duplicate_of: 'e1' } }, tvi), infoReason({ counted: false, details: { provisional: true } }, tvi),
+    infoReason({ counted: false, details: { duplicate_of: 'e1' } }, tvi), infoReason({ counted: false, details: { provisional: true } }, tvi), infoReason({ kind: 'gaze_away', counted: false, details: { reason: 'eyes' } }, tvi),
     notCheckedText(['server_video', '?'], tvi), coverageText({ checked: ['face'], not_checked: ['recording'] }, tvi),
   ]
   assert.notEqual(out[0], eventLabel({ kind: 'face_absent' }, t))

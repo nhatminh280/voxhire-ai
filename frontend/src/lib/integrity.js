@@ -28,6 +28,7 @@ export function pillTone(e) {
 export function infoReason(e, t) {
   if (!e || e.counted) return ''
   if (e.details?.duplicate_of) return t('integrity.sameMoment')
+  if (e.kind === 'gaze_away' && e.details?.reason === 'eyes') return t('integrity.eyesOnly')
   if (e.details?.provisional) return t('integrity.provisional')
   return ''
 }

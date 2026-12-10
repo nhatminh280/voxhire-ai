@@ -1,7 +1,8 @@
 // Browser proctoring (SOW-04 §3). Every signal is evidence for a human: nothing here ever
 // interrupts, warns or pauses the candidate. Every phase the backend proctors (Phase 2 since 29/11, #28/#29).
 import { useEffect, useState } from 'react'
-import { blendshapeMap, eyeGaze, eyesAway } from './eyeGaze.js'
+import { blendshapeMap, eyeGaze } from './eyeGaze.js'
+import { gazeEndDetails, gazeStep, newGazeState } from './gazeRule.js'
 import { client } from './api.js'
 import { clipMemory, copiedText } from './clip.js'
 import { newId } from './media.js'
@@ -158,6 +159,7 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
 
     // ── AI vision: look-away / extra faces + evidence frames ──
     const frames = [] // { t, blob }
+    const gaze = newGazeState() // the look-away rule's state (gazeRule.js)
     const uploadFrames = (episodeId, startAt) => {
       const wait = Math.max(0, startAt + 3000 - Date.now())
       const t = setTimeout(async () => {
@@ -206,9 +208,6 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
         const eyeSamples = []
         let base = null
         let eyeBase = null
-        let awayFrom = null // when the face went away / turned
-        let runHead = false // the current away run had a no-face or head-turned frame (else it is eyes only)
-        let backFrom = null
         let multiFrom = null
         let singleFrom = null
         let lastTs = 0
@@ -244,25 +243,15 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
             }
             eyeBase = [eyeAvg(0), eyeAvg(1)]
           }
-          const headAway = n === 0 || (pose && (Math.abs(pose.yaw - base.yaw) > YAW_LIMIT || Math.abs(pose.pitch - base.pitch) > PITCH_LIMIT))
-          const away = headAway || eyesAway(eyes, eyeBase)
-          if (away) {
-            backFrom = null
-            if (awayFrom == null) {
-              awayFrom = now
-              if (!open.has('gaze_away')) runHead = false // inside an open episode a short return keeps what it was
-            }
-            runHead ||= !!headAway
-            if (now - awayFrom >= GAZE_MS && !open.has('gaze_away')) {
-              // eyes only (head in range all along): the backend lists it, does not count it (OEP measure 04/12)
-              const reason = n === 0 ? 'no_face' : runHead ? 'head_turned' : 'eyes'
-              const id = start('gaze_away', awayFrom, { reason, profile })
-              if (id) uploadFrames(id, awayFrom)
-            }
-          } else {
-            awayFrom = null
-            if (open.has('gaze_away')) { backFrom ??= now; if (now - backFrom >= 1000) end('gaze_away', backFrom) }
+          const r = gazeStep(gaze, { n, pose, eyes, now, open: open.has('gaze_away') },
+            { base, eyeBase, yawLimit: YAW_LIMIT, pitchLimit: PITCH_LIMIT, gazeMs: GAZE_MS })
+          if (r.start) {
+            // eyes only (head in range all along): the backend lists it, does not count it (OEP measure 04/12), unless the
+            // head turns later in the same episode: the end then sends the final reason (decided over the whole episode)
+            const id = start('gaze_away', r.start.at, { reason: r.start.reason, profile })
+            if (id) uploadFrames(id, r.start.at)
           }
+          if (r.end) end('gaze_away', r.end.at, r.end.details)
           if (n >= 2) {
             singleFrom = null
             multiFrom ??= now
@@ -285,7 +274,7 @@ export function useProctoring({ sid, token, enabled, aiVision, videoEl, profile 
 
     return () => {
       alive = false
-      for (const kind of [...open.keys()]) end(kind)
+      for (const kind of [...open.keys()]) end(kind, undefined, kind === 'gaze_away' ? gazeEndDetails(gaze) : undefined)
       cleanups.forEach((f) => f())
     }
   }, [sid, token, enabled, aiVision, videoEl, profile])
