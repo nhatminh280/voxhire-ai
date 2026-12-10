@@ -8,7 +8,7 @@ import { errText, hr } from '../lib/api.js'
 import { candidateQuestionsOf } from '../lib/candidateQuestions.js'
 import { fmtClock, fmtTime, kindLabel, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
-import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
+import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isServerRejected, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
 import { mailStatusKey, notProctored } from '../lib/phase.js'
 import { criterionLabel, integrityNote, itemComment, modeLabel, ratingLabel } from '../lib/report.js'
 import { canResend } from '../lib/mail.js'
@@ -49,7 +49,7 @@ function EventRow({ e, onJump, onReview }) {
   const serverCheck = formatServerCheck(e.details, t)
   const reason = infoReason(e, t)
   return (
-    <div className="list-row" style={{ opacity: e.counted ? (isStale(e) ? 0.8 : 1) : 0.6, gridTemplateColumns: '1.6fr 1fr 1.6fr 1.4fr', padding: '10px 14px' }}>
+    <div className="list-row" style={{ opacity: e.counted && !isServerRejected(e) ? (isStale(e) ? 0.8 : 1) : 0.6, gridTemplateColumns: '1.6fr 1fr 1.6fr 1.4fr', padding: '10px 14px' }}>
       <div className="col gap-4">
         <div className="row gap-8 wrap">
           <Pill tone={pillTone(e)} dot>{eventLabel(e, t)}</Pill>
@@ -192,9 +192,9 @@ const scorecardWord = (code, t) => (SCORECARD.includes(code) ? t(`report.scoreca
 function PhaseSection({ p, onJump, onReview, onBulk }) {
   const { t } = useT()
   const rep = p.report
-  const { main: counted, info } = splitEvents(p.events)
+  const { main: counted, info, rejected } = splitEvents(p.events)
   const integ = rep?.integrity
-  const kinds = [...new Set(counted.map((e) => e.kind))]
+  const kinds = [...new Set([...counted, ...rejected].map((e) => e.kind))]  // "dismiss all" also covers the rows the server did not confirm
   return (
     <Card className="col gap-16" caps={t('report.phaseCaps', { n: p.order, mode: modeLabel(p.mode, t) })} title={t(`phase.${p.type}`)}
       actions={<div className="row gap-8">
@@ -305,6 +305,12 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
           {!integ?.risk && integ?.not_checked?.length > 0 && <div className="muted-2 small">{t('report.notCheckedLine', { list: notCheckedText(integ.not_checked, t) })}</div>}
           {p.events.length === 0 ? <div className="muted-2 small">{t('report.noMoments')}</div> : <>
             {counted.length > 0 && <div className="rows">{counted.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>}
+            {rejected.length > 0 && (
+              <details data-print-open open={rejected.some((e) => e.review_status === 'confirmed')}>
+                <summary className="caps" style={{ cursor: 'pointer' }}>{t('report.forInformationRejected', { n: rejected.length })}</summary>
+                <div className="rows mt-8">{rejected.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>
+              </details>
+            )}
             {info.length > 0 && (
               <details data-print-open>
                 <summary className="caps" style={{ cursor: 'pointer' }}>{t('report.forInformation', { n: info.length })}</summary>

@@ -511,7 +511,7 @@ export default {
     workspace: 'Free workspace (opened during the call)', editorLine: 'Editor · {lang} · last saved by {by}',
     whiteboardLine: 'Whiteboard used · {n} strokes · by {by}',
     integrity: 'Integrity · {note}', checkingVideo: 'Checking video…',
-    dismissAll: 'Dismiss all “{kind}”', notCheckedLine: 'Not checked: {list}', noMoments: 'No moments flagged.', forInformation: 'For information · {n}',
+    dismissAll: 'Dismiss all “{kind}”', notCheckedLine: 'Not checked: {list}', noMoments: 'No moments flagged.', forInformation: 'For information · {n}', forInformationRejected: 'For information (not confirmed by the server) · {n}',
     recordingPart: 'Recording part {n}', recordingPartBtn: '▶ part {n} · {status}',
     bulkPrompt: 'Dismiss every “{kind}” in Phase {n}? Note:',
     decisionCaps: 'HR decision', completedTitle: 'Completed · {decision}', decisionTitle: 'Decision', reopen: 'Reopen case',
