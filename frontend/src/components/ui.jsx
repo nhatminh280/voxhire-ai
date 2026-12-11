@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { initials } from '../lib/format.js'
+import { useT } from '../i18n/I18nProvider.jsx'
 
 export function Button({ variant = '', size = '', loading, children, className = '', ...p }) {
   return (
@@ -50,16 +51,22 @@ export const NumberStepper = ({ value, min = 0, max = 99, onChange, disabled }) 
   </span>
 )
 
-export const Bubble = ({ n, state = '' }) => <span className={`bubble ${state}`}>{String(n).padStart(2, '0')}</span>
 export const Avatar = ({ name }) => <span className="avatar">{initials(name)}</span>
 export const Spinner = () => <span className="spinner" />
 
-export function CopyPill({ value, label = 'copy' }) {
+// A failed page load: the error and a retry, instead of a skeleton that never ends.
+export function LoadError({ message, onRetry }) {
+  const { t } = useT()
+  return <div className="alert danger"><span>{message}</span><Button size="sm" className="right" onClick={onRetry}>{t('common.retry')}</Button></div>
+}
+
+export function CopyPill({ value, label }) {
+  const { t } = useT()
   const [done, setDone] = useState(false)
   return (
     <span className="copy" title={value}>
       <span>{value}</span>
-      <button type="button" onClick={() => { navigator.clipboard?.writeText(value); setDone(true); setTimeout(() => setDone(false), 1200) }}>{done ? 'copied' : label}</button>
+      <button type="button" onClick={() => { navigator.clipboard?.writeText(value); setDone(true); setTimeout(() => setDone(false), 1200) }}>{done ? t('common.copied') : (label ?? t('common.copy'))}</button>
     </span>
   )
 }
@@ -67,6 +74,7 @@ export function CopyPill({ value, label = 'copy' }) {
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
 
 export function Modal({ title, caps, onClose, children, wide, footer }) {
+  const { t } = useT()
   const box = useRef(null)
   const close = useRef(onClose)
   close.current = onClose
@@ -93,7 +101,7 @@ export function Modal({ title, caps, onClose, children, wide, footer }) {
       <div ref={box} tabIndex={-1} className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} style={{ outline: 'none' }}>
         <div className="modal-head">
           <div className="grow">{caps && <div className="caps">{caps}</div>}<h2>{title}</h2></div>
-          {onClose && <button className="btn ghost icon" onClick={onClose} aria-label="Close"><Icon name="close" /></button>}
+          {onClose && <button className="btn ghost icon" onClick={onClose} aria-label={t('common.close')}><Icon name="close" /></button>}
         </div>
         {children}
         {footer && <div className="row mt-24" style={{ justifyContent: 'flex-end' }}>{footer}</div>}
@@ -186,6 +194,7 @@ export function ConfirmProvider({ children }) {
 export const useConfirm = () => useContext(ConfirmCtx)
 
 function AskDialog({ req, onDone }) {
+  const { t } = useT()
   const inp = req.input
   const [v, setV] = useState(inp?.initial ?? '')
   const bad = !!inp?.required && !String(v).trim()
@@ -194,8 +203,8 @@ function AskDialog({ req, onDone }) {
     <Modal caps={req.caps} title={req.title} onClose={() => onDone(null)}
       footer={<>
         {/* a destructive question starts on the safe answer, so Enter never deletes by accident */}
-        <Button variant="ghost" onClick={() => onDone(null)} data-autofocus={!inp && req.tone === 'danger' ? true : undefined}>{req.cancelLabel || 'Back'}</Button>
-        <Button variant={req.tone || 'primary'} disabled={bad} onClick={submit} data-autofocus={!inp && req.tone !== 'danger' ? true : undefined}>{req.confirmLabel || 'OK'}</Button>
+        <Button variant="ghost" onClick={() => onDone(null)} data-autofocus={!inp && req.tone === 'danger' ? true : undefined}>{req.cancelLabel || t('common.back')}</Button>
+        <Button variant={req.tone || 'primary'} disabled={bad} onClick={submit} data-autofocus={!inp && req.tone !== 'danger' ? true : undefined}>{req.confirmLabel || t('common.ok')}</Button>
       </>}>
       {req.body && <p className="muted">{req.body}</p>}
       {inp && (

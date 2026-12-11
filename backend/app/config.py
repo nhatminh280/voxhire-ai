@@ -27,6 +27,11 @@ class Settings:
     CODE_RUNNER_URL: str = _env("CODE_RUNNER_URL", "http://code-runner:8080")
     SMTP_HOST: str = _env("SMTP_HOST", "mailpit")
     SMTP_PORT: int = int(_env("SMTP_PORT", "1025"))
+    # A real mail server (the home server: Gmail): login when SMTP_USER is set; SMTP_SECURITY starttls | ssl | none,
+    # empty = by port (465 ssl, 587 starttls, else none — mailpit's 1025 is plain)
+    SMTP_USER: str = _env("SMTP_USER", "")
+    SMTP_PASSWORD: str = _env("SMTP_PASSWORD", "")
+    SMTP_SECURITY: str = _env("SMTP_SECURITY", "").strip().lower()
     MAIL_FROM: str = _env("MAIL_FROM", "VoxHire HR <hr@voxhire.local>")
     COMPANY_NAME: str = _env("COMPANY_NAME", "VoxHire")
     # LiveKit (calls of Phase 2 human mode / Phase 3)
@@ -74,6 +79,26 @@ def voice_screening() -> bool:
     g = globals()  # the module-level aliases, so tests can monkeypatch them
     return all(g[k] for k in ("VOICE_SCREENING", "ORCHESTRATOR_URL", "ORCH_KEY_BACKEND", "BACKEND_WEBHOOK_KEY", "AGENT_NAME",
                               "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
+
+
+def voice_screening_languages() -> set[str]:
+    """Case languages that may use voice screening (VOICE_SCREENING_LANGUAGES, comma-separated; default vi,en)."""
+    raw = _env("VOICE_SCREENING_LANGUAGES", "") or "vi,en"
+    return {p.strip().lower() for p in raw.split(",") if p.strip()}
+
+
+# HR_PASSWORD only seeds the account once (ensure_hr), so the env value says nothing about the
+# password in use: the startup guard checks the stored hash against these instead.
+DEFAULT_HR_PASSWORDS = ("voxhire123", "change-me")
+
+
+def unsafe_public_defaults() -> list[str]:
+    """Names of the secrets still at a shipped default while PUBLIC_URL is https (a real deploy)."""
+    g = globals()  # module-level aliases, so tests can monkeypatch them
+    if not g["PUBLIC_URL"].startswith("https://"):
+        return []
+    defaults = {"JWT_SECRET": ("dev-secret-change-me", "change-me")}
+    return [name for name, bad in defaults.items() if g[name] in bad]
 
 
 def public() -> dict:

@@ -47,6 +47,30 @@ def ics(uid: str, seq: int, start: datetime, minutes: int, summary: str, descrip
     return "\r\n".join(lines) + "\r\n"
 
 
+def smtp_security() -> str:
+    """'ssl' | 'starttls' | 'none': SMTP_SECURITY, or by port when it is empty (465 ssl, 587 starttls)."""
+    if config.SMTP_SECURITY in ("ssl", "starttls", "none"):
+        return config.SMTP_SECURITY
+    return {465: "ssl", 587: "starttls"}.get(config.SMTP_PORT, "none")
+
+
+def _connect() -> smtplib.SMTP:
+    """An SMTP connection ready to send: TLS as smtp_security() says, logged in when SMTP_USER is set."""
+    if smtp_security() == "ssl":
+        s = smtplib.SMTP_SSL(config.SMTP_HOST, config.SMTP_PORT, timeout=10)
+    else:
+        s = smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=10)
+    try:
+        if smtp_security() == "starttls":
+            s.starttls()
+        if config.SMTP_USER:
+            s.login(config.SMTP_USER, config.SMTP_PASSWORD)
+    except Exception:
+        s.close()
+        raise
+    return s
+
+
 def send(to: str | None, subject: str, body: str, ics_text: str | None = None,
          ics_method: str = "REQUEST") -> str:
     """→ delivery status string: 'sent' | 'failed: …' | 'skipped: …'."""
@@ -65,7 +89,7 @@ def send(to: str | None, subject: str, body: str, ics_text: str | None = None,
         msg.add_attachment(ics_text.encode(), maintype="text", subtype="calendar",
                            filename="invite.ics", params={"method": ics_method})
     try:
-        with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=10) as s:
+        with _connect() as s:
             s.send_message(msg)
         return "sent"
     except Exception as e:  # noqa: BLE001 — status is shown to HR
