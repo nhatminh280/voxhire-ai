@@ -2,15 +2,15 @@
 // transcript jumps, Phase 3 stations + scorecards, decision history, Complete + outcome mail.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../lib/api.js'
 import { candidateQuestionsOf } from '../lib/candidateQuestions.js'
 import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
 import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
-import { notProctored, PHASE_TITLE } from '../lib/phase.js'
-import { Button, Card, Field, Modal, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
+import { notProctored, PHASE_TITLE, STATE_LABEL } from '../lib/phase.js'
+import { Button, Card, Field, Icon, Modal, Pill, Score, Segmented, useConfirm, useToast } from '../components/ui.jsx'
 import CompleteDialog from './case/CompleteDialog.jsx'
 
 function VideoModal({ jump, title, onClose }) {
@@ -300,6 +300,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
 
 function Decision({ data, reload }) {
   const toast = useToast()
+  const ask = useConfirm()
   const c = data.case
   const [d, setD] = useState(c.final_decision || 'hold')
   const [note, setNote] = useState(c.final_note || '')
@@ -307,7 +308,7 @@ function Decision({ data, reload }) {
   const last = data.decisions.find((x) => x.completed)
   return (
     <Card caps="HR decision" title={c.completed_at ? `Completed · ${c.final_decision}` : 'Decision'} raised
-      actions={c.completed_at && <Button size="sm" onClick={async () => { const reason = prompt('Why reopen this case?'); if (reason) { try { await hr.post(`/cases/${c.id}/reopen`, { reason }); reload() } catch (e) { toast(errText(e), true) } } }}>Reopen case</Button>}>
+      actions={c.completed_at && <Button size="sm" onClick={async () => { const reason = (await ask({ title: 'Reopen this case?', input: { label: 'Why reopen it? (logged)', required: true }, confirmLabel: 'Reopen' }))?.trim(); if (reason) { try { await hr.post(`/cases/${c.id}/reopen`, { reason }); reload() } catch (e) { toast(errText(e), true) } } }}>Reopen case</Button>}>
       {!c.completed_at ? (
         <div className="col gap-12">
           <Segmented value={d} onChange={setD} options={[['hire', 'Hire'], ['reject', 'Reject'], ['hold', 'Hold']]} />
@@ -331,9 +332,30 @@ function Decision({ data, reload }) {
   )
 }
 
+// ?phase=N shows only that phase's report (tabs switch phases); no ?phase = the final report over all phases.
+const PHASE_TONE = (p) => p.state === 'skipped' ? 'skip' : p.hr_decision === 'pass' ? 'done' : p.hr_decision === 'fail' ? 'fail' : ''
+
+function ReportTabs({ id, phases, current }) {
+  return (
+    <nav className="tabs" aria-label="Report">
+      <Link to={`/interviews/${id}/report`} className={current == null ? 'on' : ''} aria-current={current == null ? 'page' : undefined}>Final</Link>
+      {phases.map((p) => (
+        <Link key={p.id} to={`/interviews/${id}/report?phase=${p.order}`} className={current === p.order ? 'on' : ''} aria-current={current === p.order ? 'page' : undefined}>
+          P{p.order} {PHASE_TITLE[p.type]}
+          <span className="sub">{p.hr_decision || STATE_LABEL[p.state] || p.state}</span>
+          {PHASE_TONE(p) === 'done' && <Icon name="check" size={12} />}
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
 export default function FinalReport() {
   const { id } = useParams()
   const toast = useToast()
+  const ask = useConfirm()
+  const [params] = useSearchParams()
+  const { hash } = useLocation()
   const [data, setData] = useState(null)
   const [video, setVideo] = useState(null)
   const load = useCallback(() => hr.get(`/cases/${id}/report`).then(setData).catch((e) => toast(errText(e), true)), [id]) // eslint-disable-line
@@ -348,23 +370,59 @@ export default function FinalReport() {
     return () => { window.removeEventListener('beforeprint', before); window.removeEventListener('afterprint', after) }
   }, [])
   const review = async (e, status) => { try { await hr.patch(`/sessions/${e.session_id}/integrity/${e.id}`, { review_status: status }); load() } catch (x) { toast(errText(x), true) } }
-  const bulk = async (p, kind) => { const note = prompt(`Dismiss every “${KIND_LABEL[kind]}” in Phase ${p.order}? Note:`); if (note !== null) { await hr.post(`/sessions/${p.id}/integrity/review`, { kind, review_status: 'dismissed', note }); load() } }
+  const bulk = async (p, kind) => { const note = await ask({ title: `Dismiss every “${KIND_LABEL[kind]}” in Phase ${p.order}?`, input: { label: 'Note (optional)' }, confirmLabel: 'Dismiss all' }); if (note !== null) { await hr.post(`/sessions/${p.id}/integrity/review`, { kind, review_status: 'dismissed', note }); load() } }
+  const asked = +params.get('phase') || null
+  const phase = asked && data?.phases.find((p) => p.order === asked)
+  useEffect(() => { // old links: …/report#phase-N scroll to that section once it is rendered
+    if (data && hash.startsWith('#phase-')) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [data, hash])
   if (!data) return <div className="page"><div className="skeleton" style={{ height: 300 }} /></div>
   const c = data.case
   const r = data.rollup
+  const onJump = (jump, title) => setVideo({ jump, title })
+  if (phase) {
+    const strip = data.integrity_strip.filter((e) => e.phase === phase.order)
+    return (
+      <div className="page">
+        <div className="page-head">
+          <div className="grow"><Link to={`/interviews/${c.id}?phase=${phase.order}`} className="label-mono-sm muted"><Icon name="arrowLeft" size={12} /> {c.candidate_name}</Link><h1 className="mt-8">Phase {phase.order} report · {PHASE_TITLE[phase.type]}</h1><div className="muted">{c.candidate_name} · {c.position}</div></div>
+          <Button onClick={() => window.print()}>Export PDF</Button>
+        </div>
+        <ReportTabs id={c.id} phases={data.phases} current={phase.order} />
+        <div className="col gap-16">
+          {strip.length > 0 && (
+            <Card caps="Integrity strip" title={`${strip.length} moment${strip.length > 1 ? 's' : ''} in this phase`}>
+              <div className="row wrap gap-4">{strip.map((e) => (
+                <button key={e.id} className={`pill ${e.review_status === 'confirmed' ? 'danger' : e.review_status === 'dismissed' ? 'dim' : 'human'}`} style={{ cursor: 'pointer' }} onClick={() => e.jump && onJump(e.jump, eventLabel(e))}>
+                  {eventLabel(e)} · {fmtClock(e.started_at)}{isStale(e) ? ' · outdated' : ''}
+                </button>))}</div>
+            </Card>
+          )}
+          <PhaseSection p={phase} onJump={onJump} onReview={review} onBulk={bulk} />
+          <div className="row">
+            <span className="muted small">{phase.hr_decision ? <>HR decision: <b className="name">{phase.hr_decision}</b></> : 'No HR decision on this phase yet.'}</span>
+            <span className="spacer" />
+            {!c.completed_at && <Link className="btn sm primary" to={`/interviews/${c.id}?phase=${phase.order}`}>Decide on the case page<Icon name="arrowRight" size={14} /></Link>}
+          </div>
+        </div>
+        {video && <VideoModal jump={video.jump} title={video.title} onClose={() => setVideo(null)} />}
+      </div>
+    )
+  }
   return (
     <div className="page">
       <div className="page-head">
-        <div className="grow"><Link to={`/interviews/${c.id}`} className="label-mono-sm muted">← Setup screen</Link><h1 className="mt-8">Final report · {c.candidate_name}</h1><div className="muted">{c.position}</div></div>
+        <div className="grow"><Link to={`/interviews/${c.id}`} className="label-mono-sm muted"><Icon name="arrowLeft" size={12} /> {c.candidate_name}</Link><h1 className="mt-8">Final report · {c.candidate_name}</h1><div className="muted">{c.position}</div></div>
         <Button onClick={() => window.print()}>Export PDF</Button>
       </div>
+      <ReportTabs id={c.id} phases={data.phases} current={null} />
       <div className="split">
         <div className="col gap-16">
           <Card caps="AI summary · all phases" title={r ? `Recommendation: ${r.recommendation}` : 'No roll-up yet'} raised
             actions={<div className="row gap-8">
               {data.rollup_status === 'pending' && <Pill tone="ai" dot live>generating</Pill>}
               {data.rollup_stale && <Pill tone="human">out of date</Pill>}
-              <Button size="sm" onClick={async () => { await hr.post(`/cases/${c.id}/rollup`); toast('Refreshing…'); load() }}>⟳ refresh</Button>
+              <Button size="sm" onClick={async () => { await hr.post(`/cases/${c.id}/rollup`); toast('Refreshing…'); load() }}><Icon name="refresh" size={14} />Refresh</Button>
             </div>}>
             {r ? <div className="col gap-8">
               <p>{r.summary}</p>
@@ -388,7 +446,7 @@ export default function FinalReport() {
                 </button>))}</div>
             </Card>
           )}
-          {data.phases.map((p) => <PhaseSection key={p.id} p={p} onJump={(jump, title) => setVideo({ jump, title })} onReview={review} onBulk={bulk} />)}
+          {data.phases.map((p) => <PhaseSection key={p.id} p={p} onJump={onJump} onReview={review} onBulk={bulk} />)}
         </div>
         <div className="col gap-16 sticky"><Decision data={data} reload={load} /></div>
       </div>

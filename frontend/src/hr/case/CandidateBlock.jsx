@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { normEmail, normPhone } from '../../lib/normalize.js'
 import { DOC_ACCEPT, DOC_MAX_CHARS, docErrorText } from '../../lib/docText.js'
-import { Button, Field, Modal, Pill, Segmented, useToast } from '../../components/ui.jsx'
+import { Button, Field, Icon, Modal, Pill, Segmented, useConfirm, useToast } from '../../components/ui.jsx'
 
 export function useLookup(email, phone, excludeCase) {
   const [res, setRes] = useState(null)
@@ -41,7 +41,7 @@ export function DuplicateModal({ lookup, onSame, onDifferent, onCancel }) {
                   <td>{x.position}</td><td className="mono small">{x.created_month}</td><td className="small">{x.status} · reached P{x.phase_reached}</td>
                   <td>{x.final_decision ? <Pill>{x.final_decision}</Pill> : '—'}</td>
                   <td className="small">{x.integrity.confirmed ? <span className="danger-text">{x.integrity.confirmed} confirmed </span> : null}{x.integrity.unreviewed ? <span className="warn-text">{x.integrity.unreviewed} unreviewed</span> : null}{!x.integrity.confirmed && !x.integrity.unreviewed && '—'}</td>
-                  <td><Link to={`/interviews/${x.interview_id}`} target="_blank">open ▸</Link></td>
+                  <td><Link to={`/interviews/${x.interview_id}`} target="_blank">open <Icon name="external" size={12} /></Link></td>
                 </tr>))}</tbody>
             </table>
           </div>
@@ -65,13 +65,14 @@ export function DuplicateModal({ lookup, onSame, onDifferent, onCancel }) {
 // box for HR to check and edit before saving. The file itself is never uploaded nor stored.
 function LoadFromFile({ what, current, onText }) {
   const toast = useToast()
+  const ask = useConfirm()
   const input = useRef(null)
   const [busy, setBusy] = useState(false)
   const pick = async (e) => {
     const file = e.target.files?.[0]
     e.target.value = '' // the same file can be picked again
     if (!file) return
-    if (current.trim() && !window.confirm(`Replace the ${what} text with the text of "${file.name}"?`)) return
+    if (current.trim() && !await ask({ title: `Replace the ${what} text?`, body: `The box gets the text of “${file.name}”. You can still edit it before saving.`, confirmLabel: 'Replace' })) return
     setBusy(true)
     try {
       const { readDocText } = await import('../../lib/readDoc.js')
@@ -135,7 +136,7 @@ export default function CandidateBlock({ data, onCreated, onSaved }) {
       <div className="card-head">
         <div className="grow"><div className="caps">{isNew ? 'New candidate' : 'Candidate'}</div><h3>{isNew ? 'Who are we interviewing?' : 'Details'}</h3></div>
         {lookup?.flagged && <Pill tone="danger" dot>confirmed flag before</Pill>}
-        {!lookup?.flagged && lookup?.candidates?.some((c) => c.id !== data?.candidate_id) && <Pill tone="human" dot>interviewed before ▸</Pill>}
+        {!lookup?.flagged && lookup?.candidates?.some((c) => c.id !== data?.candidate_id) && <Pill tone="human" dot>interviewed before</Pill>}
       </div>
       <div className="grid-3">
         <Field label="Full name"><input className="input" value={f.name} onChange={set('name')} placeholder="Nguyen Van A" /></Field>
@@ -146,7 +147,7 @@ export default function CandidateBlock({ data, onCreated, onSaved }) {
         <Field label="Position"><input className="input" value={f.position} onChange={set('position')} placeholder="Backend Engineer" /></Field>
         <Field label="Language of the case"><Segmented value={f.language} onChange={(v) => setF((x) => ({ ...x, language: v }))} options={[['en', 'English'], ['vi', 'Tiếng Việt']]} /></Field>
         <div className="row" style={{ alignItems: 'flex-end', justifyContent: 'flex-end' }}>
-          <Button variant="ghost" size="sm" onClick={() => setDocs((d) => !d)}>{docs ? '▾' : '▸'} JD / CV (optional)</Button>
+          <Button variant="ghost" size="sm" onClick={() => setDocs((d) => !d)}><Icon name={docs ? 'chevronDown' : 'chevronRight'} size={12} />JD / CV (optional)</Button>
           <Button variant="primary" loading={busy} disabled={!f.name.trim() || !f.position.trim() || (!f.email.trim() && !f.phone.trim()) || (!isNew && !dirty)} onClick={onSave}>{isNew ? 'Save & create phases' : 'Save'}</Button>
         </div>
       </div>

@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { fmtTime, fromLocalInput, toLocalInput } from '../../lib/format.js'
 import { actions, editable, notProctored, PHASE_TITLE, profileEditable, STATE_LABEL } from '../../lib/phase.js'
-import { Button, CopyPill, Field, Modal, NumberStepper, Pill, Score, Segmented, Switch, useToast } from '../../components/ui.jsx'
+import { Button, CopyPill, Field, Icon, Modal, NumberStepper, Pill, Score, Segmented, Switch, useConfirm, useToast } from '../../components/ui.jsx'
 import CompleteDialog from './CompleteDialog.jsx'
 import { InterviewInfo, OaEditor, ScreeningEditor } from './Editors.jsx'
 
@@ -57,6 +57,7 @@ function SkipDialog({ s, onClose, onDone }) {
 
 function Schedule({ s, links, reload, completed }) {
   const toast = useToast()
+  const ask = useConfirm()
   const acts = actions(s, completed)
   const [when, setWhen] = useState(toLocalInput(s.scheduled_at))
   const [dur, setDur] = useState(s.duration_min)
@@ -69,7 +70,7 @@ function Schedule({ s, links, reload, completed }) {
       await hr.post(`/sessions/${s.id}/invite`, { scheduled_at: fromLocalInput(when), duration_min: dur, override_gate: override })
       toast('Invites sent'); reload()
     } catch (e) {
-      if (e.detail === 'gate_closed' && confirm(`Phase ${s.order - 1} has no Pass yet. Send this invite anyway? (logged as an override)`)) { setBusy(false); return invite(true) }
+      if (e.detail === 'gate_closed' && await ask({ title: 'Send without a Pass?', body: `Phase ${s.order - 1} has no Pass yet. Sending anyway is logged as an override.`, confirmLabel: 'Send anyway', tone: 'warn' })) { setBusy(false); return invite(true) }
       toast(errText(e), true)
     } finally { setBusy(false) }
   }
@@ -94,10 +95,10 @@ function Schedule({ s, links, reload, completed }) {
           {s.state === 'expired' && <Pill tone="danger">window passed, never started</Pill>}
           <span className="spacer" />
           {acts.includes('timeline') && <Button size="sm" onClick={() => setDlg('timeline')}>Change timeline</Button>}
-          {acts.includes('cancel') && <Button size="sm" variant="danger" onClick={() => confirm('Cancel this phase and mail everyone?') && post(`/sessions/${s.id}/cancel`, {}, 'Canceled')}>Cancel</Button>}
+          {acts.includes('cancel') && <Button size="sm" variant="danger" onClick={async () => await ask({ title: `Cancel Phase ${s.order}?`, body: 'The candidate and the interviewers get a cancel mail.', confirmLabel: 'Cancel the phase', cancelLabel: 'Keep it', tone: 'danger' }) && post(`/sessions/${s.id}/cancel`, {}, 'Canceled')}>Cancel</Button>}
           {acts.includes('skip') && s.state === 'expired' && <Button size="sm" variant="ghost" onClick={() => setDlg('skip')}>Skip…</Button>}
-          {acts.includes('extend') && <Button size="sm" onClick={() => { const m = prompt('Add how many minutes?', '10'); if (m) post(`/sessions/${s.id}/oa/extend`, { minutes: +m }, `+${m} min`) }}>Extend time</Button>}
-          {acts.includes('end') && <Button size="sm" variant="danger" onClick={() => confirm(s.type === 'oa' ? 'Submit the test now?' : 'End this session now?') && post(`/sessions/${s.id}/end`, {}, 'Ended')}>{s.type === 'oa' ? 'Finalize' : 'End'}</Button>}
+          {acts.includes('extend') && <Button size="sm" onClick={async () => { const m = await ask({ title: 'Extend the test', input: { label: 'Minutes to add', type: 'number', min: 1, initial: '10', required: true }, confirmLabel: 'Add time' }); if (+m > 0) post(`/sessions/${s.id}/oa/extend`, { minutes: +m }, `+${m} min`) }}>Extend time</Button>}
+          {acts.includes('end') && <Button size="sm" variant="danger" onClick={async () => await ask({ title: s.type === 'oa' ? 'Submit the test now?' : 'End this session now?', body: s.type === 'oa' ? 'The candidate’s answers so far are submitted and graded.' : 'Everyone in the call is disconnected.', confirmLabel: s.type === 'oa' ? 'Finalize' : 'End session', tone: 'danger' }) && post(`/sessions/${s.id}/end`, {}, 'Ended')}>{s.type === 'oa' ? 'Finalize' : 'End'}</Button>}
         </div>
       )}
       {s.state === 'skipped' && (
@@ -112,6 +113,7 @@ function Schedule({ s, links, reload, completed }) {
 
 function RequestCard({ s, links, reload }) {
   const toast = useToast()
+  const ask = useConfirm()
   const [dlg, setDlg] = useState(false)
   const r = s.reschedule_request
   if (!r) return null
@@ -124,7 +126,7 @@ function RequestCard({ s, links, reload }) {
       </div>
       <div className="col gap-8">
         <Button size="sm" variant="primary" onClick={() => setDlg(true)}>Pick a time</Button>
-        <Button size="sm" onClick={async () => { const note = prompt('Note to the candidate (optional)') ?? null; try { await hr.post(`/sessions/${s.id}/reschedule-requests/${r.id}/decline`, { note }); toast('Kept the time — candidate mailed'); reload() } catch (e) { toast(errText(e), true) } }}>Keep the time</Button>
+        <Button size="sm" onClick={async () => { const note = await ask({ title: 'Keep the current time?', body: 'The candidate gets a mail that the time stays.', input: { label: 'Note to the candidate (optional)' }, confirmLabel: 'Keep the time' }); if (note === null) return; try { await hr.post(`/sessions/${s.id}/reschedule-requests/${r.id}/decline`, { note: note.trim() || null }); toast('Kept the time — candidate mailed'); reload() } catch (e) { toast(errText(e), true) } }}>Keep the time</Button>
       </div>
       {dlg && <TimelineDialog s={s} links={links} onClose={() => setDlg(false)} onDone={() => { setDlg(false); reload() }} />}
     </div>
@@ -133,6 +135,7 @@ function RequestCard({ s, links, reload }) {
 
 function People({ s, links, reload, completed }) {
   const toast = useToast()
+  const ask = useConfirm()
   const [emails, setEmails] = useState('')
   const hidden = s.type === 'oa' || s.mode === 'ai_led'
   const rows = (links?.interviewers || []).filter((i) => i.hidden === hidden)
@@ -163,7 +166,7 @@ function People({ s, links, reload, completed }) {
           {p.last_mail_status && <MailStatus status={p.last_mail_status} at={p.last_mail_at} />}
           {!completed && <>
             <Button size="sm" variant="ghost" onClick={() => call(() => hr.post(`/sessions/${s.id}/interviewers/${p.id}/resend`), 'New link sent; the old one stopped working')}>resend</Button>
-            <Button size="sm" variant="ghost" onClick={() => confirm('Revoke this link?') && call(() => hr.del(`/sessions/${s.id}/interviewers/${p.id}`), 'Revoked')}>revoke</Button>
+            <Button size="sm" variant="ghost" onClick={async () => await ask({ title: 'Revoke this link?', body: 'It stops working at once.', confirmLabel: 'Revoke', tone: 'danger' }) && call(() => hr.del(`/sessions/${s.id}/interviewers/${p.id}`), 'Revoked')}>revoke</Button>
           </>}
         </div>
       ))}
@@ -171,7 +174,7 @@ function People({ s, links, reload, completed }) {
         <div className="row" style={{ paddingLeft: 108 }}>
           <input className="input mono" style={{ maxWidth: 360 }} placeholder="add emails, comma separated" value={emails} onChange={(e) => setEmails(e.target.value)} disabled={rows.length >= limit} />
           <Button size="sm" disabled={!emails.trim() || rows.length >= limit} onClick={() => call(() => hr.post(`/sessions/${s.id}/interviewers`, { emails: emails.split(/[,\s;]+/).filter(Boolean) }).then(() => setEmails('')), s.state === 'invited' ? 'Invited — mails sent' : 'Added — mailed with the invite')}>+ add</Button>
-          <Button size="sm" variant="ghost" disabled={rows.length >= limit} onClick={() => { const label = prompt('Label for the open link (e.g. “Team lead”)'); if (label) call(() => hr.post(`/sessions/${s.id}/open-links`, { label })) }}>+ open link</Button>
+          <Button size="sm" variant="ghost" disabled={rows.length >= limit} onClick={async () => { const label = await ask({ title: 'Add an open link', input: { label: 'Label', placeholder: 'e.g. Team lead', required: true }, confirmLabel: 'Add link' }); if (label?.trim()) call(() => hr.post(`/sessions/${s.id}/open-links`, { label: label.trim() })) }}>+ open link</Button>
         </div>
       )}
     </div>
@@ -203,6 +206,7 @@ const AI_CHOICE = {
 /** Phase 2 AI-led by voice (#15): the Orchestrator session as HR sees it, and HR's decision when it pauses. */
 function VoiceStatus({ s, reload }) {
   const toast = useToast()
+  const ask = useConfirm()
   const [busy, setBusy] = useState(null)
   const v = s.voice
   if (!v?.session_id) return null
@@ -210,10 +214,10 @@ function VoiceStatus({ s, reload }) {
   const decide = async (choice) => {
     let body = { choice }
     if (choice === 'reschedule') {
-      const when = prompt('New date and time (YYYY-MM-DD HH:MM, Vietnam time)', toLocalInput(null).replace('T', ' '))
+      const when = await ask({ title: 'Reschedule the AI screening', body: 'The candidate keeps the same link.', input: { label: 'New date & time (Asia/Ho_Chi_Minh)', type: 'datetime-local', initial: toLocalInput(null), required: true }, confirmLabel: 'Reschedule' })
       if (!when) return
-      body = { choice, new_scheduled_at: fromLocalInput(when.trim().replace(' ', 'T')) }
-    } else if (choice === 'cancel' && !confirm('Cancel this AI session?')) return
+      body = { choice, new_scheduled_at: fromLocalInput(when) }
+    } else if (choice === 'cancel' && !await ask({ title: 'Cancel this AI session?', confirmLabel: 'Cancel the session', cancelLabel: 'Keep it', tone: 'danger' })) return
     setBusy(choice)
     try { await hr.post(`/sessions/${s.id}/ai-decision`, body); toast(`${AI_CHOICE[choice][0]} — sent`); reload() } catch (e) {
       toast(e.detail?.rejected ? `Refused: ${JSON.stringify(e.detail.rejected[0])}` : errText(e), true)
@@ -268,7 +272,7 @@ function Results({ s, caseData, reload, onScheduleNext, completed }) {
               <Pill tone={s.integrity.confirmed ? 'danger' : ''}>{s.integrity.confirmed} confirmed</Pill>
               <Pill tone={s.integrity.unreviewed ? 'human' : ''}>{s.integrity.unreviewed} unreviewed</Pill>
             </div> : <Pill tone="dim">not proctored</Pill>}
-            <Link to={`/interviews/${caseData.id}/report#phase-${s.order}`}>Open the phase report ▸</Link>
+            <Link className="btn sm" style={{ alignSelf: 'flex-start' }} to={`/interviews/${caseData.id}/report?phase=${s.order}`}><Icon name="report" size={14} />Open the Phase {s.order} report</Link>
           </div>
         </div>
       )}
@@ -302,14 +306,14 @@ export default function PhasePanel({ s, caseData, reload, onScheduleNext }) {
     try { await hr.put(`/sessions/${s.id}/structure`, { structure: st }); setDirty(false); toast('Content saved'); reload() } catch (e) { toast(errText(e), true) }
   }
   const aiLocked = s.ai_assist_locked
-  return (
-    <section className="card raised col gap-16" id={`panel-${s.order}`}>
-      <div className="row wrap">
-        <span className="bubble">{String(s.order).padStart(2, '0')}</span>
-        <div className="grow">
-          <div className="caps">Phase {s.order}</div>
-          <h2>{PHASE_TITLE[s.type]}</h2>
-        </div>
+  // The panel shows what matters in this state first; the rest folds away (still one click).
+  const stage = ['not_set_up', 'ready', 'canceled'].includes(s.state) ? 'setup'
+    : ['evaluating', 'done'].includes(s.state) ? 'done' : s.state === 'skipped' ? 'skipped' : 'live'
+  const modeLabel = s.type === 'oa' ? 'Automated' : s.mode === 'ai_led' ? 'AI-led' : 'Human-led'
+
+  const content = (
+    <>
+      <div className="row wrap gap-16">
         {s.type === 'screening' && (
           <Field label="Interviewer"><Segmented value={s.mode} disabled={!canEdit || s.state === 'invited'} onChange={async (m) => { try { await hr.put(`/sessions/${s.id}/mode`, { mode: m }); reload() } catch (e) { toast(errText(e), true) } }} options={[['ai_led', 'AI'], ['human_led', 'Human']]} /></Field>
         )}
@@ -317,24 +321,61 @@ export default function PhasePanel({ s, caseData, reload, onScheduleNext }) {
           title={aiLocked ? 'AI-led screening: the AI is the interviewer, so it cannot be switched off' : 'AI evaluation report + AI vision proctoring for this phase'}
           label={<span className="label-mono-sm">AI assistance {aiLocked ? '(required in AI mode)' : s.ai_assist ? 'on' : 'off'}</span>}
           onChange={(v) => { const st = { ...structure, ai_assist: v }; setStructure(st); saveContent(st) }} />
-        <Pill tone={s.type === 'screening' && s.mode === 'ai_led' ? 'ai' : s.type === 'oa' ? 'ai' : 'human'}>{s.type === 'oa' ? 'automated' : s.mode === 'ai_led' ? 'AI-led' : 'human-led'}</Pill>
-        {notProctored(s) && <Pill tone="dim">not proctored</Pill>}
-        <StatePill s={s} />
       </div>
-
       {s.type === 'oa' && <OaEditor structure={structure} onChange={change} disabled={!canEdit} />}
       {s.type === 'screening' && <ScreeningEditor structure={structure} onChange={change} disabled={!canEdit} mode={s.mode} language={caseData.language} proctoring={profileEditable(s)} sid={s.id} />}
       {s.type === 'interview' && <InterviewInfo structure={structure} onChange={change} disabled={!canEdit} />}
       {canEdit && <div className="row"><span className="spacer" />{dirty && <span className="label-mono-sm warn-text">unsaved changes</span>}<Button size="sm" disabled={!dirty} onClick={() => saveContent()}>Save content</Button></div>}
-      {!canEdit && editable(s) === false && ['invited'].includes(s.state) && <div className="muted-2 small">Content is locked after the invite. To change it, cancel and invite again.</div>}
+      {!canEdit && ['invited'].includes(s.state) && <div className="muted-2 small">Content is locked after the invite. To change it, cancel and invite again.</div>}
+    </>
+  )
+  const fold = (title, body, open = false) => (
+    <details className="fold" open={open}>
+      <summary><Icon name="chevronRight" size={12} />{title}</summary>
+      <div className="fold-body">{body}</div>
+    </details>
+  )
+  const people = <People s={s} links={s.links} reload={reload} completed={completed} />
+  const schedule = <Schedule s={s} links={s.links} reload={reload} completed={completed} />
 
-      <div className="divider" style={{ margin: 0 }} />
-      <RequestCard s={s} links={s.links} reload={reload} />
-      <Schedule s={s} links={s.links} reload={reload} completed={completed} />
-      <VoiceStatus s={s} reload={reload} />
-      <div className="divider" style={{ margin: 0 }} />
-      <People s={s} links={s.links} reload={reload} completed={completed} />
-      <Results s={s} caseData={caseData} reload={reload} onScheduleNext={onScheduleNext} completed={completed} />
+  return (
+    <section className="card raised col gap-16" id={`panel-${s.order}`}>
+      <div className="row wrap">
+        <span className="bubble">{String(s.order).padStart(2, '0')}</span>
+        <div className="grow">
+          <h2>{PHASE_TITLE[s.type]}</h2>
+          <div className="status-line">Phase {s.order} · {modeLabel} · {notProctored(s) ? 'not proctored' : 'proctored'}{!s.ai_assist ? ' · AI off' : ''}</div>
+        </div>
+        <StatePill s={s} />
+      </div>
+
+      {stage === 'setup' && <>
+        <div className="col gap-12"><div className="caps">Content</div>{content}</div>
+        <div className="divider" style={{ margin: 0 }} />
+        {schedule}
+        {fold(s.type === 'oa' || s.mode === 'ai_led' ? 'Observers & links' : 'Interviewers & links', people)}
+      </>}
+
+      {stage === 'live' && <>
+        <RequestCard s={s} links={s.links} reload={reload} />
+        <VoiceStatus s={s} reload={reload} />
+        {schedule}
+        <div className="divider" style={{ margin: 0 }} />
+        {people}
+        {fold('Content', content)}
+      </>}
+
+      {stage === 'done' && <>
+        <VoiceStatus s={s} reload={reload} />
+        <Results s={s} caseData={caseData} reload={reload} onScheduleNext={onScheduleNext} completed={completed} />
+        {fold('Time, links & people', <>{schedule}{people}</>)}
+        {fold('Content', content)}
+      </>}
+
+      {stage === 'skipped' && <>
+        {schedule}
+        {fold('Content', content)}
+      </>}
     </section>
   )
 }

@@ -1,7 +1,7 @@
-import { lazy, Suspense } from 'react'
-import { Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useRef } from 'react'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { hrToken } from './lib/api.js'
-import { Logo, Spinner } from './components/ui.jsx'
+import { Icon, Logo, Spinner } from './components/ui.jsx'
 import Login from './hr/Login.jsx'
 
 const CaseList = lazy(() => import('./hr/CaseList.jsx'))
@@ -13,6 +13,26 @@ const CandidateEntry = lazy(() => import('./candidate/CandidateEntry.jsx'))
 const RescheduleRequest = lazy(() => import('./candidate/RescheduleRequest.jsx'))
 const InterviewerJoin = lazy(() => import('./interviewer/InterviewerJoin.jsx'))
 
+function AccountMenu({ onSignOut }) {
+  const ref = useRef(null)
+  const loc = useLocation()
+  useEffect(() => { if (ref.current) ref.current.open = false }, [loc.pathname]) // close after navigating
+  useEffect(() => { // close on outside click
+    const k = (e) => { if (ref.current?.open && !ref.current.contains(e.target)) ref.current.open = false }
+    document.addEventListener('mousedown', k)
+    return () => document.removeEventListener('mousedown', k)
+  }, [])
+  return (
+    <details className="menu" ref={ref}>
+      <summary className="btn ghost sm"><Icon name="user" size={14} />Account<Icon name="chevronDown" size={12} /></summary>
+      <div className="menu-pop">
+        <Link to="/account"><Icon name="user" size={14} />Account settings</Link>
+        <button type="button" onClick={onSignOut}><Icon name="logout" size={14} />Sign out</button>
+      </div>
+    </details>
+  )
+}
+
 function HrShell() {
   const nav = useNavigate()
   if (!hrToken.get()) return <Navigate to="/login" replace />
@@ -21,14 +41,12 @@ function HrShell() {
       <header className="topbar">
         <Logo />
         <nav className="nav">
-          <NavLink to="/interviews" end>Candidates</NavLink>
-          <NavLink to="/interviews/new">New</NavLink>
+          <NavLink to="/interviews">Candidates</NavLink>
           <NavLink to="/bank">Bank</NavLink>
         </nav>
         <div className="spacer" />
-        <a className="label-mono-sm muted" href="http://localhost:8025" target="_blank" rel="noreferrer">mail inbox ↗</a>
-        <NavLink className="btn ghost sm" to="/account">Account</NavLink>
-        <button className="btn ghost sm" onClick={() => { hrToken.set(null); nav('/login') }}>Sign out</button>
+        {import.meta.env.DEV && <a className="label-mono-sm muted" href="http://localhost:8025" target="_blank" rel="noreferrer">mail inbox <Icon name="external" size={12} /></a>}
+        <AccountMenu onSignOut={() => { hrToken.set(null); nav('/login') }} />
       </header>
       <Suspense fallback={<div className="page center"><Spinner /></div>}><Outlet /></Suspense>
     </div>
