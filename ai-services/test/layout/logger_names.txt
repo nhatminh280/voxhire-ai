@@ -1,6 +1,5 @@
 app.agents.assignment.agent
 app.agents.assignment.domain.tools
-app.agents.coding_assistant.agent
 app.agents.hr_assist.agent
 app.agents.inspector.agent
 app.agents.inspector.domain.tools
@@ -10,7 +9,6 @@ app.agents.interview_core.agent
 app.agents.interview_core.guard
 app.agents.planning.agent
 app.api.assignment_router
-app.api.coding_assistant_router
 app.api.hr_assist_router
 app.api.inspector_router
 app.api.planning_router
