@@ -16,7 +16,6 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 | --- | --- |
 | Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs plus a phased question set; reworks the question set from HR feedback (refine) |
 | Assignment Agent | Builds a coding or cognitive assignment from the hiring context |
-| Coding Assistant | Answers the candidate's questions in the editor when enabled |
 | Inspector Agent | Scores the transcript, assignment result and proctoring events against the plan; rolls up question coverage (planned / asked / skipped); renders the markdown/PDF report (en/vi) |
 | Interview Agent worker | Joins the LiveKit room, runs STT -> LLM -> TTS, interviews the candidate, publishes the live transcript and phase progress, obeys HR control relays and uses the MCP tools |
 
@@ -157,7 +156,7 @@ Main groups:
 | REST/MCP | `backend_url`, `mcp_host`, `mcp_port`, `internal_service_key` |
 | Planning | `openai_base_url`, `planning_model`, `planning_temperature`, `planning_max_tokens` |
 | Assignment | `assignment_model`, `assignment_temperature`, `assignment_max_tokens` |
-| HR Assist (uses `coding_assistant_*`) | `coding_assistant_model`, `coding_assistant_temperature` |
+| HR Assist | `coding_assistant_model` (temperature fixed at 0.2) |
 | Inspector | `inspector_model`, `inspector_temperature`, `inspector_max_tokens` |
 | Interview worker | `livekit_url`, `agent_name`, `language`, `mcp_sse_url`, `duration_minutes` |
 | Question engine | `question_engine_enabled` (kill switch, default false), `per_question_silence_sec`, `question_reprompt_max`, `question_babble_min_words` |
