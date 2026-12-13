@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+
+import httpx
 
 from . import config
 
@@ -25,6 +28,7 @@ logger = logging.getLogger(__name__)
 PART_BYTES = 5 * 1024 * 1024  # the S3 minimum part size; R2 wants all parts but the last one this size
 PART_URL_TTL_S = 3600  # a part URL is asked for again at every 10 s ping, so one hour is plenty
 VIEW_URL_TTL_S = 6 * 3600  # the player asks ranges for as long as the page plays the video
+CORS_RECHECK_S = 300  # how long a CORS answer is trusted before uploads_allowed() asks the bucket again
 
 
 class StoreError(Exception):
@@ -74,6 +78,33 @@ def _call(fn, *args, **kw):
         return fn(*args, **kw)
     except (Boto3Error, BotoCoreError, ClientError) as e:
         raise StoreError(str(e)) from e
+
+
+_cors: dict = {"ok": None, "at": 0.0}
+
+
+def uploads_allowed() -> bool:
+    """The bucket lets PUBLIC_URL's pages PUT (a CORS preflight, as the browser sends it before each part). Without
+    that rule every part the page sends is refused and the recording is lost, so start_part records to disk instead.
+    The answer is kept CORS_RECHECK_S; a refusal is logged once per check."""
+    now = time.monotonic()
+    with _lock:
+        if _cors["ok"] is not None and now - _cors["at"] < CORS_RECHECK_S:
+            return _cors["ok"]
+    try:
+        r = httpx.options(f"{endpoint()}/{config.MEDIA_S3_BUCKET}/cors-probe.webm", timeout=10,
+                          headers={"Origin": config.PUBLIC_URL, "Access-Control-Request-Method": "PUT"})
+        methods = r.headers.get("access-control-allow-methods")
+        ok = (r.status_code < 300 and r.headers.get("access-control-allow-origin") in (config.PUBLIC_URL, "*")
+              and (methods is None or "PUT" in methods.upper()))
+    except httpx.HTTPError:
+        ok = False
+    if not ok:
+        logger.warning("recordings: the bucket's CORS rules do not let PUBLIC_URL upload (README \"Recordings in a "
+                       "bucket\"); new parts record to disk")
+    with _lock:
+        _cors.update(ok=ok, at=now)
+    return ok
 
 
 def key(sid: str, rid: str) -> str:
