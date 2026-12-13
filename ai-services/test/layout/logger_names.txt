@@ -10,8 +10,6 @@ app.agents.interview_core.guard
 app.agents.planning.agent
 app.api.assignment_router
 app.api.hr_assist_router
-app.api.inspector_router
-app.api.planning_router
 app.asr_fix.fixer
 app.asr_fix.guard
 app.contracts

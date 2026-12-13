@@ -4,6 +4,8 @@
 > Agent returned a single JSON `InterviewPlan` with structured topics. The current agent
 > produces three markdown briefs in sequence after a two-layer grounding step — see the
 > module docstring of `app/agents/planning/agent.py` and `app/skills/interview-planning/SKILL.md`.
+> The REST routes `POST /api/v1/planning/plan` and `/refine` were removed (#70 A1): the
+> backend never called them. `run_planning_agent` stays as an in-process entry point.
 
 > **Audience:** engineers and AI assistants who need to understand the Planning
 > Agent end-to-end before reading, changing, or extending it. This document is

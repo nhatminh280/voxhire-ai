@@ -1,11 +1,8 @@
-"""The Inspector LLM never sees proctor data; the HTTP router adds it back."""
+"""The Inspector LLM never sees proctor data; the integrity summary is computed in code."""
 
 import asyncio
-import base64
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from app.agents.inspector import agent as agent_mod
 from app.agents.inspector.domain.prompts import (
@@ -15,14 +12,8 @@ from app.agents.inspector.domain.prompts import (
     build_user_prompt,
 )
 from app.agents.inspector.domain.tools import make_inspector_tools
-from app.api import inspector_router
 from app.contracts import ScoreColumn
-from app.schemas.evaluation import (
-    CompetencyScore,
-    EvaluationRequest,
-    EvaluationResponse,
-    ScoreCard,
-)
+from app.schemas.evaluation import EvaluationRequest
 
 _EVENTS = [
     {"kind": "tab_switch", "severity": "high", "ts": 1},
@@ -39,51 +30,6 @@ def req_with_events() -> EvaluationRequest:
         candidate_name="An",
         proctor_events=list(_EVENTS),
     )
-
-
-@pytest.fixture
-def req_with_events_json(req_with_events) -> dict:
-    return req_with_events.model_dump(mode="json")
-
-
-def _fixed_response(req: EvaluationRequest) -> EvaluationResponse:
-    sc = ScoreCard(
-        overall_score=3.0,
-        recommendation="lean_hire",
-        headline="h",
-        summary="s",
-        competencies=[
-            CompetencyScore(name=n, score=3, weight=0.3, rationale="r")
-            for n in ("A", "B", "C")
-        ],
-        strengths=[],
-        concerns=[],
-    )
-    return EvaluationResponse(
-        interview_id=req.interview_id, report=sc.model_dump(mode="json")
-    )
-
-
-@pytest.fixture
-def fake_agent(monkeypatch):
-    seen = {}
-
-    async def _fake(
-        req: EvaluationRequest, *, integrity=None
-    ) -> EvaluationResponse:
-        seen["integrity"] = integrity
-        return _fixed_response(req)
-
-    monkeypatch.setattr(inspector_router, "run_inspector_agent", _fake)
-    monkeypatch.setattr(inspector_router, "get_agent_runner", lambda _n: None)
-    return seen
-
-
-@pytest.fixture
-def client() -> TestClient:
-    app = FastAPI()
-    app.include_router(inspector_router.router)
-    return TestClient(app)
 
 
 def test_prompt_never_mentions_proctoring(req_with_events):
@@ -160,43 +106,13 @@ def test_run_inspector_agent_does_not_read_proctor_events(
     assert resp.pdf_base64 and resp.report_markdown
 
 
-def test_http_router_keeps_integrity_section(
-    client, req_with_events_json, fake_agent
-):
-    body = client.post(
-        "/api/v1/inspector/evaluate", json=req_with_events_json
-    ).json()
-    integ = body["report"]["integrity"]
-    assert integ["total_violations"] == len(req_with_events_json["proctor_events"])
-    assert integ["high_severity_count"] == 2
-    assert integ["risk"] == "high"  # 2 high-severity events
-    # the router handed the real summary to the agent (for the one render)
-    given = fake_agent["integrity"]
-    assert given is not None
-    assert given.total_violations == len(req_with_events_json["proctor_events"])
-    assert given.counts_by_kind == {"tab_switch": 2, "face_missing": 1}
-
-
-def test_http_router_leaves_rendered_files_untouched(
-    client, req_with_events_json, monkeypatch
-):
-    """Files are rendered once inside run_inspector_agent; the router only
-    attaches report["integrity"] and must not re-render them."""
-
-    async def _fake(req, *, integrity=None):
-        resp = _fixed_response(req)
-        resp.report_markdown = "as-rendered"
-        resp.pdf_base64 = base64.b64encode(b"as-rendered").decode()
-        return resp
-
-    monkeypatch.setattr(inspector_router, "run_inspector_agent", _fake)
-    monkeypatch.setattr(inspector_router, "get_agent_runner", lambda _n: None)
-    body = client.post(
-        "/api/v1/inspector/evaluate", json=req_with_events_json
-    ).json()
-    assert body["report_markdown"] == "as-rendered"
-    assert base64.b64decode(body["pdf_base64"]) == b"as-rendered"
-    assert body["report"]["integrity"]["total_violations"] == 3
+def test_integrity_summary_is_the_deterministic_rollup(req_with_events):
+    """What a report's integrity section is built from (never the LLM's output)."""
+    integ = agent_mod._summarize_integrity(req_with_events.proctor_events)
+    assert integ.total_violations == len(_EVENTS)
+    assert integ.high_severity_count == 2
+    assert integ.risk == "high"  # 2 high-severity events
+    assert integ.counts_by_kind == {"tab_switch": 2, "face_missing": 1}
 
 
 def test_orchestrator_prompt_says_system_computes_overall_and_verdict():
