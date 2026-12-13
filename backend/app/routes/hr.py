@@ -266,6 +266,7 @@ def put_structure(sid: str, body: StructureIn, db=Depends(get_db)):
     if s.type == "screening":
         sc = st.get("screening") or {}
         sc["followups_max"] = max(0, min(5, int(sc.get("followups_max", 3))))
+        sc["closing_facts"] = orch.closing_facts(sc.get("closing_facts"))  # #70 B2: answers in the closing part
         for i, q in enumerate(sc.get("questions", [])):
             q.setdefault("id", f"q{i + 1}")
             q["followup"] = q.get("followup") if q.get("followup") in ("auto", "off") else "auto"

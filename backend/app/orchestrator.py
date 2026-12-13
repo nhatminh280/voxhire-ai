@@ -43,7 +43,9 @@ logger = logging.getLogger("orchestrator")
 CONTRACT_VERSION = "2.0"
 TIMEOUT = 8.0
 DISPATCH_GAP_S = 20  # no second dispatch while the first worker is still on its way
-CLOSING_MINUTES = 3  # the candidate's-questions part after the questions; no facts, so every question goes to HR
+CLOSING_MINUTES = 3  # the candidate's-questions part after the questions
+MAX_FACTS = 20  # HR's closing facts: the Orchestrator contract's ClosingBlock.facts limit
+FACT_CHARS = 300  # one fact (salary, location, process…) is a short line
 HR_SLOTS = 5  # the worker sends HR-only messages to hr-<sid>-1 … hr-<sid>-5
 RUNNING = ("precheck", "in_qa", "in_closing", "disconnected", "awaiting_hr")
 ENDED = ("evaluating", "completed", "failed", "canceled")
@@ -221,6 +223,18 @@ def _question(q: dict) -> dict:
             "follow_up": {"enabled": q.get("followup") != "off", "max": 1 if q.get("followup") != "off" else 0}}
 
 
+def closing_facts(raw) -> list[str]:
+    """HR's closing facts as sent and stored: trimmed strings, no blank ones, at most MAX_FACTS of FACT_CHARS each.
+
+    The AI answers the candidate's questions about the company from these only; with none, every
+    question is deferred to HR by email.
+    """
+    if not isinstance(raw, list):
+        return []
+    out = [str(f).strip()[:FACT_CHARS] for f in raw if isinstance(f, (str, int, float))]
+    return [f for f in out if f][:MAX_FACTS]
+
+
 def session_body(s: PhaseSession, orch_sid: str, scheduled_at: float) -> dict:
     c = s.case
     sc = (s.structure or {}).get("screening") or {}
@@ -235,7 +249,7 @@ def session_body(s: PhaseSession, orch_sid: str, scheduled_at: float) -> dict:
         "candidate": {"name": c.candidate_name[:200], "cv_text": c.cv_text or ""},
         "job": {"position": c.position[:200], "level": _level(c.position), "jd_text": (c.jd_text or "").strip() or c.position},
         "pass_threshold": PASS_THRESHOLD,
-        "screening": {"questions": qs, "closing": {"minutes": CLOSING_MINUTES, "facts": []}},
+        "screening": {"questions": qs, "closing": {"minutes": CLOSING_MINUTES, "facts": closing_facts(sc.get("closing_facts"))}},
     }
 
 

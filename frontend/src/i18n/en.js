@@ -270,6 +270,9 @@ export default {
       suggesting: 'Suggesting…', add: '+ Add', qPlaceholder: 'Question as spoken / shown', details: 'Details', up: 'Up',
       remove: 'Remove', expected: 'What a good answer covers (AI rubric, never shown to the candidate)', mustAsk: 'Must ask',
       aiFollowUp: 'AI may follow up', estMinutes: 'Estimated minutes', none: 'No questions yet — load the “Introduction” set or add your own.',
+      facts: 'Facts for the candidate\'s questions · {n}/{max}',
+      factsHint: 'One fact per line (salary, location, process…). At the end, the AI answers the candidate\'s questions from these lines only; anything not covered goes to HR by email.',
+      factsPlaceholder: 'Salary: 15–20 million VND, negotiable\nLocation: District 1, Ho Chi Minh City, hybrid 2 days remote\nProcess: 3 rounds, result within a week',
     },
     interview: {
       noSetup: 'No setup beforehand.', panel: 'One panel call with up to 4 interviewers. Inside the call, interviewers switch between',
