@@ -2,7 +2,7 @@
 
 `ai-services/` holds VoxHire's AI agents and MCP tools. The service has two main surfaces:
 
-- REST APIs the backend calls to produce plans, assignments, coding-assistant replies and
+- REST APIs the backend calls to produce plans, assignments and
   evaluation reports.
 - MCP/SSE tools the LiveKit Interview Agent uses to observe, control and record the
   interview in real time.
@@ -16,7 +16,6 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 | --- | --- |
 | Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs plus a phased question set; reworks the question set from HR feedback (refine) |
 | Assignment Agent | Builds a coding or cognitive assignment from the hiring context |
-| Coding Assistant | Answers the candidate's questions in the editor when enabled |
 | Inspector Agent | Scores the transcript, assignment result and proctoring events against the plan; rolls up question coverage (planned / asked / skipped); renders the markdown/PDF report (en/vi) |
 | Interview Agent worker | Joins the LiveKit room, runs STT -> LLM -> TTS, interviews the candidate, publishes the live transcript and phase progress, obeys HR control relays and uses the MCP tools |
 
@@ -26,8 +25,6 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
   draft interview, and `POST /api/v1/planning/refine` when HR refines the draft plan.
 - The backend calls `POST /api/v1/assignment/generate` to prepare the assignment before
   the candidate joins.
-- The backend calls `POST /api/v1/coding-assistant/chat` when the candidate asks the AI
-  in the editor.
 - The backend calls `POST /api/v1/inspector/evaluate` when the interview ends to produce
   the report.
 - The Interview Agent uses `/mcp/sse` to read context, the transcript, code and run logs,
@@ -110,7 +107,6 @@ the candidate's answer and never drive the question pacing.
 | `POST` | `/api/v1/planning/plan` | Build an `InterviewPlan` from the CV/JD |
 | `POST` | `/api/v1/planning/refine` | Rework the plan's question set from HR feedback (one bounded call) |
 | `POST` | `/api/v1/assignment/generate` | Build a coding/cognitive assignment |
-| `POST` | `/api/v1/coding-assistant/chat` | Coding-assistant reply |
 | `POST` | `/api/v1/inspector/evaluate` | Score the interview and build the report |
 | `POST` | `/api/v1/hr-assist/transcribe` | HR live question: dictated audio -> text (session-language Whisper) |
 | `POST` | `/api/v1/hr-assist/polish` | HR live question: one question in the session language + duplicate check |
@@ -160,7 +156,7 @@ Main groups:
 | REST/MCP | `backend_url`, `mcp_host`, `mcp_port`, `internal_service_key` |
 | Planning | `openai_base_url`, `planning_model`, `planning_temperature`, `planning_max_tokens` |
 | Assignment | `assignment_model`, `assignment_temperature`, `assignment_max_tokens` |
-| Coding Assistant | `coding_assistant_model`, `coding_assistant_temperature` |
+| HR Assist | `coding_assistant_model` (temperature fixed at 0.2) |
 | Inspector | `inspector_model`, `inspector_temperature`, `inspector_max_tokens` |
 | Interview worker | `livekit_url`, `agent_name`, `language`, `mcp_sse_url`, `duration_minutes` |
 | Question engine | `question_engine_enabled` (kill switch, default false), `per_question_silence_sec`, `question_reprompt_max`, `question_babble_min_words` |
@@ -238,7 +234,6 @@ ai-services/
 │   ├── agents/
 │   │   ├── planning/
 │   │   ├── assignment/
-│   │   ├── coding_assistant/
 │   │   ├── inspector/
 │   │   └── interview/
 │   ├── infra/
