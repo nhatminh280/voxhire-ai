@@ -1,4 +1,4 @@
-"""Recordings in an S3-compatible bucket (Cloudflare R2, Backblaze B2, MinIO), so the candidate's browser uploads and
+"""Recordings in an S3-compatible bucket (Backblaze B2, Cloudflare R2, MinIO), so the candidate's browser uploads and
 HR's player downloads straight from the bucket instead of through this server.
 
 Off unless MEDIA_S3_ENDPOINT, MEDIA_S3_BUCKET, MEDIA_S3_ACCESS_KEY and MEDIA_S3_SECRET_KEY are all set; then:
@@ -153,7 +153,7 @@ def upload(sid: str, rid: str, path: str) -> None:
 
 def view_url(sid: str, rid: str) -> str:
     return _call(_s3().generate_presigned_url, "get_object", ExpiresIn=VIEW_URL_TTL_S,
-                 Params={"Bucket": config.MEDIA_S3_BUCKET, "Key": key(sid, rid), "ResponseContentType": "video/webm"})
+                 Params={"Bucket": config.MEDIA_S3_BUCKET, "Key": key(sid, rid)})  # stored as video/webm already
 
 
 def delete(sid: str, rid: str) -> None:
