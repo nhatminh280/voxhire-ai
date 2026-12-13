@@ -41,17 +41,29 @@ def enabled() -> bool:
                 and config.MEDIA_S3_SECRET_KEY)
 
 
+def endpoint() -> str:
+    """MEDIA_S3_ENDPOINT with a scheme: the bucket pages show it bare (s3.<region>.backblazeb2.com)."""
+    url = config.MEDIA_S3_ENDPOINT.strip().rstrip("/")
+    return url if "://" in url else f"https://{url}"
+
+
 def _s3():
+    """The client; a setting boto3 refuses (a bad endpoint, an unknown region) is a StoreError like a refused call,
+    so every caller falls back (disk recording, disk copy) instead of failing the request."""
     global _client
     with _lock:
         if _client is None:
             import boto3
             from botocore.config import Config
-            _client = boto3.client(
-                "s3", endpoint_url=config.MEDIA_S3_ENDPOINT, region_name=config.MEDIA_S3_REGION or "auto",
-                aws_access_key_id=config.MEDIA_S3_ACCESS_KEY, aws_secret_access_key=config.MEDIA_S3_SECRET_KEY,
-                config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
-                              retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=10, read_timeout=60))
+            try:
+                _client = boto3.client(
+                    "s3", endpoint_url=endpoint(), region_name=config.MEDIA_S3_REGION or "auto",
+                    aws_access_key_id=config.MEDIA_S3_ACCESS_KEY, aws_secret_access_key=config.MEDIA_S3_SECRET_KEY,
+                    config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
+                                  retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=10,
+                                  read_timeout=60))
+            except Exception as e:  # noqa: BLE001 — ValueError for the endpoint, botocore errors for the rest
+                raise StoreError(f"bucket client: {type(e).__name__}") from e
         return _client
 
 
