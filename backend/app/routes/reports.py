@@ -6,20 +6,23 @@ Tables: cases (rw) · case_decisions (rw) · sessions (r) · integrity_events (r
   GET report ─▶ phases + reports + integrity strip (jump = t − part.start − 5 s) + transcript (− 2 s)
   decision (Save, no mail) ─▶ Complete (hire|reject, template preview, send) ─▶ case locked ─▶ Reopen
 """
+import logging
 import os
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from .. import config, mail, security
+from .. import config, mail, media_store, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
 from ..entities import (Case, CaseDecision, IntegrityEvent, RecordingPart, TranscriptLine, log, now)
 from ..security import require_hr
 from .hr import get_case
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["reports"], dependencies=[Depends(require_hr)])
 media = APIRouter(prefix="/api/media", tags=["media"])
@@ -246,6 +249,12 @@ def recording_file(rid: str, token: str, db=Depends(get_db)):
         raise HTTPException(404, "not_found")
     if p.status == "deleted":
         raise HTTPException(410, f"deleted after {config.RETENTION_DAYS} days")
+    if media_store.enabled():  # the player downloads from the bucket, not through this server
+        try:
+            if media_store.exists(p.session_id, rid):
+                return RedirectResponse(media_store.view_url(p.session_id, rid), status_code=307)
+        except media_store.StoreError:
+            logger.warning("media: bucket unreachable for part %s; serving the copy on disk", rid, exc_info=True)
     path = os.path.join(sv.part_dir(p.session_id), f"{rid}.webm")
     if not os.path.exists(path):
         raise HTTPException(425, "video_processing")
