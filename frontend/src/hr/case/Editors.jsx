@@ -4,6 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../../lib/api.js'
 import { changeTag, existingTexts, requestSuggestion } from '../../lib/suggest.js'
+import { MAX_FACTS, factCount, factsToText, textToFacts } from '../../lib/closingFacts.js'
 import { LANG_LABEL } from '../../lib/format.js'
 import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch, useToast } from '../../components/ui.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
@@ -197,6 +198,12 @@ export function ScreeningEditor({ structure, onChange, disabled, mode, language,
         ))}
         {sc.questions.length === 0 && <div className="cradle muted small">{t('hr.screening.none')}</div>}
       </div>
+      {mode === 'ai_led' && (  // #70 B2: what the AI may say when the candidate asks about the company
+        <Field label={t('hr.screening.facts', { n: factCount(sc.closing_facts), max: MAX_FACTS })} hint={t('hr.screening.factsHint')}>
+          <textarea className="textarea" value={factsToText(sc.closing_facts)} disabled={disabled} placeholder={t('hr.screening.factsPlaceholder')}
+            onChange={(e) => set({ closing_facts: textToFacts(e.target.value) })} />
+        </Field>
+      )}
     </div>
   )
 }

@@ -270,6 +270,9 @@ export default {
       suggest: 'AI gợi ý', suggesting: 'Đang gợi ý…', add: '+ Thêm', qPlaceholder: 'Câu hỏi như sẽ nói / hiển thị', details: 'Chi tiết',
       up: 'Lên', remove: 'Xóa', expected: 'Câu trả lời tốt cần có gì (tiêu chí cho AI, không hiển thị cho ứng viên)', mustAsk: 'Bắt buộc hỏi',
       aiFollowUp: 'AI được hỏi thêm', estMinutes: 'Số phút dự kiến', none: 'Chưa có câu hỏi — hãy nạp bộ “Giới thiệu” hoặc tự thêm câu hỏi.',
+      facts: 'Thông tin cho phần ứng viên hỏi · {n}/{max}',
+      factsHint: 'Mỗi dòng một thông tin (lương, địa điểm, quy trình…). Cuối buổi, AI chỉ trả lời câu hỏi của ứng viên dựa trên các dòng này; câu hỏi không có trong đây sẽ chuyển cho HR trả lời qua email.',
+      factsPlaceholder: 'Mức lương: 15–20 triệu, thương lượng theo năng lực\nĐịa điểm: Quận 1, TP.HCM, hybrid 2 ngày ở nhà\nQuy trình: 3 vòng, có kết quả trong 1 tuần',
     },
     interview: {
       noSetup: 'Không cần thiết lập trước.', panel: 'Một cuộc gọi hội đồng tối đa 4 người phỏng vấn. Trong cuộc gọi, người phỏng vấn chuyển qua lại giữa',
