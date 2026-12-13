@@ -57,6 +57,13 @@ class Settings:
     P2_PROCTORING: bool = _env("P2_PROCTORING", "1") == "1"
     # storage + bank
     MEDIA_DIR: str = _env("MEDIA_DIR", "/data/media")
+    # recordings in an S3-compatible bucket (Backblaze B2, Cloudflare R2, MinIO): the browser uploads and HR's player
+    # downloads straight from it (media_store.py). Off unless the endpoint, bucket and both keys are set.
+    MEDIA_S3_ENDPOINT: str = _env("MEDIA_S3_ENDPOINT", "")  # B2: https://s3.<region>.backblazeb2.com
+    MEDIA_S3_BUCKET: str = _env("MEDIA_S3_BUCKET", "")
+    MEDIA_S3_ACCESS_KEY: str = _env("MEDIA_S3_ACCESS_KEY", "")
+    MEDIA_S3_SECRET_KEY: str = _env("MEDIA_S3_SECRET_KEY", "")
+    MEDIA_S3_REGION: str = _env("MEDIA_S3_REGION", "auto")  # B2: the endpoint's region (us-west-004…); R2: auto
     BANK_DIR: str = _env("BANK_DIR", "/app/data/bank")
     BANK_SYNC_ON_STARTUP: bool = _env("BANK_SYNC_ON_STARTUP", "1") == "1"
     # policy

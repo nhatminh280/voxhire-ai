@@ -9,6 +9,7 @@ Tables: participants (rw join) · segments (rw) · session_notes (rw) · session
   candidate:   proctor-event (409 when the phase is not proctored) · frames · recording parts (10 s chunks → ffmpeg remux)
 """
 import json
+import logging
 import os
 from datetime import datetime, timezone
 
@@ -17,13 +18,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 
-from .. import bank, config, events, livekit, security
+from .. import bank, config, events, livekit, media_store, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
 from ..entities import (IntegrityEvent, Note, Participant, PhaseSession, RecordingPart, Scorecard, Segment,
                       TranscriptLine, log, now)
 from ..security import Actor, actor
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/room", tags=["room"])
 # the colour of each row's pill only (the risk brain never reads it); tab_switch and secondary_monitor are high since the
@@ -596,8 +599,48 @@ def start_part(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     p = RecordingPart(session_id=sid)
     db.add(p)
     db.commit()
+    out = {"id": p.id, "started_at": sv.iso(p.started_at)}
+    if media_store.enabled():
+        try:  # the browser PUTs fixed-size parts straight to the bucket (media_store); no chunk folder here
+            media_store.start_upload(sid, p.id)
+            return {**out, "upload": _bucket_part(sid, p.id, 0)}
+        except media_store.StoreError:
+            logger.warning("recordings: bucket upload for part %s did not start; recording to disk", p.id, exc_info=True)
     os.makedirs(os.path.join(sv.part_dir(sid), p.id), exist_ok=True)
-    return {"id": p.id, "started_at": sv.iso(p.started_at)}
+    return out
+
+
+def _bucket_part(sid: str, rid: str, done: int) -> dict:
+    """URLs for the next two parts: the second lets the page send its last bytes on pagehide without asking again."""
+    return {"part_bytes": media_store.PART_BYTES, "part": done + 1,
+            "urls": [media_store.part_url(sid, rid, done + 1), media_store.part_url(sid, rid, done + 2)]}
+
+
+class NextPartIn(BaseModel):
+    done: int = Field(ge=0)  # parts the page has uploaded so far
+
+
+@router.post("/{sid}/recordings/{rid}/next-part")
+def next_part(sid: str, rid: str, body: NextPartIn, a: Actor = Depends(actor), db=Depends(get_db)):
+    """The bucket page's ping (every 10 s): counts its uploaded parts (the idle sweep and the live check read
+    `last_chunk_at`, as for a disk chunk) and hands it the URLs of the next parts."""
+    load(sid, a, db, ("candidate",))
+    p = db.get(RecordingPart, rid)
+    if not p or p.session_id != sid or p.status != "recording":
+        raise HTTPException(409, "part_closed")
+    if not sv.in_bucket(sid, rid):
+        raise HTTPException(409, "not_a_bucket_part")
+    if body.done + 2 > sv.MAX_CHUNKS_PER_PART:
+        raise HTTPException(422, "chunk_index_out_of_range")
+    p.chunks = max(p.chunks, body.done)
+    p.last_chunk_at = now()
+    db.commit()
+    if sv.session_media_bytes(sid) + sv.bucket_pending_bytes(db, sid) + media_store.PART_BYTES > sv.MAX_SESSION_MEDIA_BYTES:
+        raise HTTPException(413, "session_quota_exceeded")
+    try:
+        return _bucket_part(sid, rid, body.done)
+    except media_store.StoreError:
+        raise HTTPException(503, "bucket_unavailable")
 
 
 def _store_chunk(sid: str, rid: str, n: int, a: Actor, db, data: bytes) -> dict:
@@ -611,7 +654,7 @@ def _store_chunk(sid: str, rid: str, n: int, a: Actor, db, data: bytes) -> dict:
         raise HTTPException(422, "chunk_index_out_of_range")
     if len(data) > 25_000_000:
         raise HTTPException(413, "chunk_too_large")
-    if sv.session_media_bytes(sid) + len(data) > sv.MAX_SESSION_MEDIA_BYTES:
+    if sv.session_media_bytes(sid) + sv.bucket_pending_bytes(db, sid) + len(data) > sv.MAX_SESSION_MEDIA_BYTES:
         raise HTTPException(413, "session_quota_exceeded")
     with open(os.path.join(sv.part_dir(sid), rid, f"{n:05d}.bin"), "wb") as f:
         f.write(data)

@@ -27,7 +27,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, event, select, text
 from sqlalchemy.orm import Session
 
-from . import bank, config, evaluator, events, mail, runner, security
+from . import bank, config, evaluator, events, mail, media_store, runner, security
 from .db import db_session
 from .entities import (Answer, Case, IntegrityEvent, Note, Participant, PhaseSession, RecordingPart,
                      RescheduleRequest, Scorecard, Segment, TranscriptLine, log, now)
@@ -1823,10 +1823,31 @@ def session_media_bytes(sid: str) -> int:
     return total
 
 
+def bucket_pending_bytes(db: Session, sid: str) -> int:
+    """Bytes of the session's parts still uploading to the bucket (media_store), as whole parts: they are on disk here
+    only once merged, so session_media_bytes cannot see them."""
+    if not media_store.enabled():
+        return 0
+    total = 0
+    for p in db.scalars(select(RecordingPart).where(RecordingPart.session_id == sid,
+                                                   RecordingPart.status.in_(("recording", "processing")))):
+        if not os.path.isdir(os.path.join(part_dir(sid), p.id)):  # no chunk folder: the part records to the bucket
+            total += p.chunks * media_store.PART_BYTES
+    return total
+
+
+def in_bucket(sid: str, rid: str) -> bool:
+    """The part records to the bucket: buckets are on and it has no chunk folder here (start_part makes one only for a
+    part recording to disk, and the merge removes it only once the part is `ready`)."""
+    return media_store.enabled() and not os.path.isdir(os.path.join(part_dir(sid), rid))
+
+
 def finalize_part(rid: str):
     """Concatenate the chunks and remux with ffmpeg so the video can seek (SOW-04 §7). A timeout or a disk error sends
     the part back to `recording` (the idle sweep merges it again) until FINALIZE_MAX_FAILS, then `failed`; a merged part
-    drops its raw chunks. Marked in _FIN_ACTIVE while it runs: one merge of a part at a time in this process."""
+    drops its raw chunks. Marked in _FIN_ACTIVE while it runs: one merge of a part at a time in this process.
+    A part recorded to the bucket (in_bucket) is completed there, downloaded, remuxed into MEDIA_DIR like the others
+    and uploaded back over its key, so HR's player gets the seekable copy; a bucket error counts as a disk error."""
     with _JOBS_LOCK:
         if rid in _FIN_ACTIVE:  # the finish route and a sweep can both start it
             return
@@ -1848,18 +1869,27 @@ def _finalize_part(rid: str):
     d = part_dir(sid)
     raw = os.path.join(d, f"{rid}.raw.webm")
     out = os.path.join(d, f"{rid}.webm")
+    bucket = in_bucket(sid, rid)
     try:
-        with open(raw, "wb") as f:
-            for i in range(n):
-                cp = os.path.join(d, rid, f"{i:05d}.bin")
-                if os.path.exists(cp):
-                    with open(cp, "rb") as c:
-                        shutil.copyfileobj(c, f)
+        if bucket:
+            os.makedirs(d, exist_ok=True)
+            if not media_store.complete(sid, rid):
+                raise media_store.StoreError("nothing_uploaded")  # retried like a disk error, then `failed`
+            media_store.download(sid, rid, raw)
+        else:
+            with open(raw, "wb") as f:
+                for i in range(n):
+                    cp = os.path.join(d, rid, f"{i:05d}.bin")
+                    if os.path.exists(cp):
+                        with open(cp, "rb") as c:
+                            shutil.copyfileobj(c, f)
         ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-c", "copy", out],
                             capture_output=True, timeout=600).returncode == 0
         if not ok:
             shutil.copy(raw, out)  # still plays from the start
-    except (subprocess.TimeoutExpired, OSError):
+        if bucket and ok:  # the bucket already holds the plain copy when ffmpeg failed
+            media_store.upload(sid, rid, out)
+    except (subprocess.TimeoutExpired, OSError, media_store.StoreError):
         _remove_quietly(raw, out)  # half-written: a retry writes both again from the chunks, which are kept
         with _JOBS_LOCK:
             fails = _FIN_FAILS.get(rid, 0) + 1
@@ -1969,6 +1999,12 @@ def retention():
             s = db.get(PhaseSession, p.session_id)
             if s and s.case.legal_hold:
                 continue
+            if media_store.enabled():
+                try:  # a missing key is no error: the part may have recorded to disk
+                    media_store.delete(p.session_id, p.id)
+                except media_store.StoreError:
+                    logger.warning("retention: bucket delete of part %s failed; retried next sweep", p.id, exc_info=True)
+                    continue
             for f in (os.path.join(part_dir(p.session_id), f"{p.id}.webm"),):
                 if os.path.exists(f):
                     os.remove(f)
