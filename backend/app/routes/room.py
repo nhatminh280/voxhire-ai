@@ -600,7 +600,7 @@ def start_part(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     db.add(p)
     db.commit()
     out = {"id": p.id, "started_at": sv.iso(p.started_at)}
-    if media_store.enabled():
+    if media_store.enabled() and media_store.uploads_allowed():
         try:  # the browser PUTs fixed-size parts straight to the bucket (media_store); no chunk folder here
             media_store.start_upload(sid, p.id)
             return {**out, "upload": _bucket_part(sid, p.id, 0)}
