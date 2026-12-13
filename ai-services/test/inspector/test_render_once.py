@@ -1,14 +1,11 @@
 """Files are rendered exactly once, after scoring; the LLM has no render tool."""
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from app.agents.inspector import agent as agent_mod
 from app.agents.inspector.domain import report as report_module
 from app.agents.inspector.domain.prompts import build_instructions
 from app.agents.inspector.domain.tools import make_inspector_tools
-from app.api import inspector_router
 from app.contracts import ScoreColumn
 from app.schemas.evaluation import EvaluationRequest
 
@@ -48,16 +45,10 @@ def req() -> EvaluationRequest:
 
 
 @pytest.fixture
-def req_with_events_json(req) -> dict:
-    return req.model_dump(mode="json")
-
-
-@pytest.fixture
 def fake_agent(monkeypatch):
     monkeypatch.setattr(
         agent_mod, "_build_agent", lambda tools, *a, **k: _FakeAgent(tools)
     )
-    monkeypatch.setattr(inspector_router, "get_agent_runner", lambda _n: None)
 
 
 @pytest.fixture
@@ -75,36 +66,22 @@ def pdf_counter(monkeypatch):
     return _Counter
 
 
-@pytest.fixture
-def client() -> TestClient:
-    app = FastAPI()
-    app.include_router(inspector_router.router)
-    return TestClient(app)
-
-
-def test_router_renders_pdf_once_with_real_integrity(
-    client, req_with_events_json, fake_agent, pdf_counter
-):
-    body = client.post(
-        "/api/v1/inspector/evaluate", json=req_with_events_json
-    ).json()
+async def test_agent_renders_pdf_once_with_real_integrity(req, fake_agent, pdf_counter):
+    integrity = agent_mod._summarize_integrity(req.proctor_events)
+    resp = await agent_mod.run_inspector_agent(req, integrity=integrity)
     assert pdf_counter.calls == 1
-    md = body["report_markdown"]
+    md = resp.report_markdown
     assert "Interview Integrity" in md  # en request
     # Only the REAL summary prints these (the neutral one has no kinds).
     assert "tab_switch: 2" in md and "face_missing: 1" in md
-    assert body["report"]["integrity"]["total_violations"] == len(_EVENTS)
-    assert body["pdf_base64"]
+    assert resp.pdf_base64
 
 
-def test_vi_request_renders_vi_integrity_heading(
-    client, req_with_events_json, fake_agent
-):
-    req_with_events_json["language"] = "vi"
-    body = client.post(
-        "/api/v1/inspector/evaluate", json=req_with_events_json
-    ).json()
-    assert "Liêm chính buổi thi" in body["report_markdown"]
+async def test_vi_request_renders_vi_integrity_heading(req, fake_agent):
+    req = req.model_copy(update={"language": "vi"})
+    integrity = agent_mod._summarize_integrity(req.proctor_events)
+    resp = await agent_mod.run_inspector_agent(req, integrity=integrity)
+    assert "Liêm chính buổi thi" in resp.report_markdown
 
 
 async def test_render_false_returns_no_files(req, fake_agent, pdf_counter):

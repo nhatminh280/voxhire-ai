@@ -2,7 +2,7 @@
 AI Services entrypoint — serves FastAPI (REST) and FastMCP (MCP/SSE) on one port.
 
 Port 8001:
-  /api/v1/planning/plan  ← REST, called by the backend to build an interview plan
+  /api/v1/bridge/*       ← REST, called by the backend (follow-ups, grading, suggestions, proctoring)
   /mcp/*                 ← MCP/SSE, called by the Interview Agent (LLM) during an interview
 """
 
@@ -13,8 +13,6 @@ from fastapi import FastAPI
 from app.api.assignment_router import router as assignment_router
 from app.api.bridge_router import close_analyze_pool, router as bridge_router
 from app.api.hr_assist_router import router as hr_assist_router
-from app.api.inspector_router import router as inspector_router
-from app.api.planning_router import router as planning_router
 from app.config import settings
 from app.mcp.assignment_tools import mcp as assignment_mcp
 from app.mcp.interview_tools import mcp
@@ -39,9 +37,7 @@ app = FastAPI(
 )
 
 # REST endpoints cho backend
-app.include_router(planning_router)
 app.include_router(assignment_router)
-app.include_router(inspector_router)
 app.include_router(hr_assist_router)
 app.include_router(bridge_router)
 

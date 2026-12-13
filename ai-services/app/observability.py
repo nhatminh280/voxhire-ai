@@ -12,7 +12,7 @@ Usage:
      or with docker:
        docker run -p 6006:6006 arizephoenix/phoenix:latest
   2. Set OTEL_ENABLED=true in .env, then start ai-services.
-  3. Call POST /api/v1/planning/plan → inspect the trace (LLM, tools, latency,
+  3. Call POST /api/v1/bridge/suggest-questions → inspect the trace (LLM, tools, latency,
      tokens) in Phoenix.
 
 Idempotent: calling it repeatedly configures only once.

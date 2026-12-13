@@ -21,12 +21,13 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 
 ## Use cases
 
-- The backend calls `POST /api/v1/planning/plan` in the background when HR creates a
-  draft interview, and `POST /api/v1/planning/refine` when HR refines the draft plan.
-- The backend calls `POST /api/v1/assignment/generate` to prepare the assignment before
-  the candidate joins.
-- The backend calls `POST /api/v1/inspector/evaluate` when the interview ends to produce
-  the report.
+- The backend calls ai-services only through `/api/v1/bridge/*`: `followup`, `evaluate`
+  (grading and the report), `suggest-questions`, `proctor/analyze` and `integrity`. The
+  AI-led voice screening runs through the Orchestrator.
+- `POST /api/v1/assignment/generate` is not called by the backend yet: the online
+  assessment takes its problems from the bank (#70 A2).
+- The Planning Agent has no REST route (#70 A1): CV analysis and question suggestions
+  reuse the planning module in-process.
 - The Interview Agent uses `/mcp/sse` to read context, the transcript, code and run logs,
   switch the UI mode, toggle the assistant and end the interview.
 - The Assignment Agent tools at `/assignment-mcp/sse` control the AI coding assistant
@@ -104,10 +105,7 @@ the candidate's answer and never drive the question pacing.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Liveness probe |
-| `POST` | `/api/v1/planning/plan` | Build an `InterviewPlan` from the CV/JD |
-| `POST` | `/api/v1/planning/refine` | Rework the plan's question set from HR feedback (one bounded call) |
 | `POST` | `/api/v1/assignment/generate` | Build a coding/cognitive assignment |
-| `POST` | `/api/v1/inspector/evaluate` | Score the interview and build the report |
 | `POST` | `/api/v1/hr-assist/transcribe` | HR live question: dictated audio -> text (session-language Whisper) |
 | `POST` | `/api/v1/hr-assist/polish` | HR live question: one question in the session language + duplicate check |
 
