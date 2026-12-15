@@ -110,6 +110,11 @@ class VideoRules:
     #                                       is common (the same reasoning as other_voice)
     check_pad_s: float = 2.0  # (Claude chọn)
     check_gaze_frac: float = 0.5  # (Claude chọn) a browser gaze_away is "seen" when this share of its window frames is off
+    check_gaze_yaw_deg: float = 12.0  # head turn that counts as "off" when re-checking a browser gaze_away (the browser's own
+    #                                   12 deg, not the server detector's `gaze_yaw_deg` 28). Server detector unchanged.
+    #                                   Measured 10/12 on OEP (browser marks kept as "seen": 32/313 with 28 deg + eyes 0.4,
+    #                                   177/313 with 12 deg + eyes 0.25), with more honest sessions rated "medium".
+    check_eye_thresh: float = 0.25  # same for the eye offset (browser's 0.25, not the server detector's `eye_h/v_thresh` 0.4)
     check_min_frames: int = 2  # (Claude chọn) fewer measurable frames than this in the window: the check is "unknown"
     check_min_cover: float = 0.3  # (Claude chọn) a browser check needs frames INSIDE the event's own [start, end] worth at
     #                               least this share of its duration (frames * 1/fps / duration); else "unknown". The padded

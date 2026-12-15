@@ -152,6 +152,30 @@ def test_gaze_check_needs_half_of_the_window(tmp_path):
     assert got == {"a": "not_seen", "b": "seen"}
 
 
+def test_gaze_check_uses_the_browsers_thresholds_not_the_servers(tmp_path):
+    # a 20 degree turn is "off" for the browser (12) but not for the server's own gaze rule (28): the server detector
+    # reports nothing, yet re-checking the browser's mark with the browser's threshold says "seen"
+    base = fake_models()
+
+    def landmark(rgb):
+        r = float(rgb[..., 0].mean())
+        return Landmarks(yaw=20.0 if 150 < r < 200 else 0.0, pitch=0.0, eye_h=0.0, eye_v=0.0)
+
+    models = VisionModels(detect_faces=base.detect_faces, landmark=landmark, detect_phone=base.detect_phone)
+
+    def color(t):
+        return (170 if 10 <= t < 20 else 110, 40 + (6 if int(round(t * 4)) % 2 else 0), 110)
+
+    make_webm(tmp_path / "a.webm", times(40), size=(64, 48), color=color)
+    ev = [("g", "gaze_away", T0 + 11, T0 + 18)]
+    res = analyze_session(req([("a.webm", T0, T0 + 40)], events=ev), str(tmp_path), models, None)
+    assert kinds(res, "gaze_away") == []
+    assert {c.event_id: c.server_check for c in res.checks} == {"g": "seen"}
+    old = analyze_session(req([("a.webm", T0, T0 + 40)], events=ev), str(tmp_path), models, None,
+                          rules=VideoRules(check_gaze_yaw_deg=28.0))
+    assert {c.event_id: c.server_check for c in old.checks} == {"g": "not_seen"}
+
+
 def test_no_models_not_checked(tmp_path):
     make_webm(tmp_path / "a.webm", times(20), size=(64, 48), color=scripted_color([(5, 15, "red")]))
     ev = [("g", "gaze_away", T0 + 6, T0 + 12), ("m", "multiple_faces", T0 + 6, T0 + 12)]
