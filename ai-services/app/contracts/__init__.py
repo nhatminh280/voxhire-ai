@@ -84,6 +84,8 @@ from app.contracts.evaluation import (  # noqa: F401
     SkillFinding,
     ScoreCard,
     QuestionScore,
+    CodeSnippet,
+    ProblemCodeReview,
     EvaluationContract,
     EvidenceFlag,
     IntegrityReview,

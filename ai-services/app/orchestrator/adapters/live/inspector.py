@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -21,6 +22,7 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import ValidationError
 
 from app.agents.inspector.agent import run_inspector_agent
+from app.agents.inspector.domain.code_review import review_code, tasks_from_evidence
 from app.agents.inspector.domain.session_eval import (
     SessionSheet,
     build_contract,
@@ -63,6 +65,7 @@ from app.llm.client import LlmClient
 from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmTransportError
 from app.llm.settings import LlmSettings, load_settings
 from app.orchestrator.adapters.mock.inspector import MockInspector
+from app.orchestrator.config import code_review_enabled
 from app.orchestrator.ports import ProviderUnavailable, RateLimited
 from app.orchestrator.report_v2 import column_check
 from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
@@ -416,11 +419,30 @@ def _provider_errors(session_id: str) -> Iterator[None]:
 
 def _session_sheet(client: LlmClient, evidence: SessionEvidence) -> SessionSheet:
     """One model call for the session: the session Budget and CallLogger apply. The call log has no mark for a
-    re-grade: more than one inspector record for the same session id means one happened (the warning log says so)."""
+    re-grade: more than one inspector record for the same session id means one happened (the warning log says so), but
+    an OA session also logs one inspector record per code review (``_with_code_reviews``)."""
     sheet, _ = client.call_with_record(
         "inspector", build_messages(evidence), SessionSheet, interview_id=evidence.session_id
     )
     return sheet
+
+
+def _with_code_reviews(
+    client: LlmClient, evidence: SessionEvidence, contract: EvaluationContract, deadline_at: float | None,
+    enabled: bool | None,
+) -> EvaluationContract:
+    """``contract`` with the Inspector's per-problem code review (#78) of an OA session, when ``ORCH_CODE_REVIEW`` is on
+    (``enabled`` None reads it). Only ``code_reviews`` is added: every score, the overall and the recommendation stay as
+    they are. Any failure, a bad switch value included, leaves ``contract`` unchanged (the review is then absent)."""
+    try:
+        if not (code_review_enabled(os.environ) if enabled is None else enabled):
+            return contract
+        reviews = review_code(client, tasks_from_evidence(evidence), language=evidence.language,
+                              interview_id=evidence.session_id, deadline_at=deadline_at)
+    except Exception as exc:  # noqa: BLE001 - the grade never depends on the review
+        logger.warning("inspector %s: code review skipped error=%s", evidence.session_id, type(exc).__name__)
+        return contract
+    return contract.model_copy(update={"code_reviews": reviews}) if reviews else contract
 
 
 def _regrade(
@@ -496,6 +518,7 @@ class LiveInspector:
         language: str = "vi",
         llm: LlmClient | None = None,
         regrade_deadline_s: float | None = None,
+        code_review: bool | None = None,
     ) -> None:
         self._budget = budget
         self._logger = call_logger
@@ -505,6 +528,8 @@ class LiveInspector:
         # How long one ``evaluate_session`` may take in all, set by the caller from its own deadline (the grading
         # loop's attempt watchdog, the bridge route's timeout). None: never grade twice.
         self._regrade_deadline_s = regrade_deadline_s
+        # The OA code review (#78): None reads ``ORCH_CODE_REVIEW`` at each OA grade (on by default); tests pass a bool.
+        self._code_review = code_review
 
     def evaluate(self, inp: InspectorInput) -> EvaluationContract:
         """Score one finished interview. Agent errors propagate to the caller.
@@ -569,7 +594,9 @@ class LiveInspector:
         call, it grades once more and keeps the better answer; a failed extra call keeps the first answer, except that a
         429 or a provider refusal passes through when the first answer has no counted assessed column (the grading
         loop would refuse it anyway). OA numbers come from the
-        quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``. A 401 or 402
+        quiz and the judge; the LLM writes only the comment there, and (``ORCH_CODE_REVIEW``, on by default) a review of
+        each problem's code in ``code_reviews`` that never changes a score; it runs inside ``regrade_deadline_s`` and a
+        failed review is simply absent. A provider 429 becomes ``RateLimited``. A 401 or 402
         (a bad key, no credit) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits); 403
         is not in that set (on OpenRouter it is one flagged input). Any other failure propagates as an ordinary error,
         including a spent budget. Runs in a worker thread, not in an event loop.
@@ -587,6 +614,9 @@ class LiveInspector:
             contract = _regrade(
                 client, evidence, model, contract, missing, time.monotonic() - started, self._regrade_deadline_s
             )
+        if evidence.session_type == "oa":
+            deadline_at = None if self._regrade_deadline_s is None else started + self._regrade_deadline_s
+            contract = _with_code_reviews(client, evidence, contract, deadline_at, self._code_review)
         sc = contract.scorecard
         logger.info(
             "inspector %s: graded session_type=%s assessed=%d/5 overall=%.2f red_flags=%d",
