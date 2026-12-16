@@ -24,3 +24,19 @@ export function itemComment(it, t) {
 }
 
 export const integrityNote = (note, t) => (note === NOT_PROCTORED_NOTE ? t('report.notProctored') : note)
+
+// The Inspector's review of one OA coding task (#78), stored by the backend in report.oa.coding[i].ai_review next to
+// the task's test result. Descriptive only: the runner's score stays the number of record. Null when the report has
+// none for this task or it holds nothing to show; strings only, snippets with no code dropped.
+const text = (v) => (typeof v === 'string' ? v.trim() : '')
+export function codeReviewFor(report, taskId) {
+  const rows = report?.oa?.coding
+  const row = Array.isArray(rows) ? rows.find((c) => c && c.task_id === taskId) : null
+  const r = row?.ai_review
+  if (!r || typeof r !== 'object') return null
+  const snippets = (Array.isArray(r.snippets) ? r.snippets : [])
+    .filter((s) => s && typeof s.code === 'string' && s.code.trim())
+    .map((s) => ({ code: s.code, note: text(s.note) }))
+  const review = { approach: text(r.approach), quality: text(r.quality), failureCause: text(r.failure_cause), snippets }
+  return review.approach || review.quality || review.failureCause || snippets.length ? review : null
+}

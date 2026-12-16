@@ -538,6 +538,7 @@ export default {
     aiHint: 'Gợi ý của AI:', hrDecides: '— HR quyết định', hrEvaluation: 'Đánh giá của HR',
     oaDetail: 'Chi tiết bài đánh giá · trắc nghiệm {quiz}% · lập trình {coding}%',
     codingLine: '{lang} · {passed}/{total} test · {runs} lần chạy', compileError: ' · lỗi biên dịch', emptyCode: '(trống)',
+    codeReview: { title: 'AI nhận xét code', note: 'AI viết từ code và kết quả test. Nhận xét này không thay đổi điểm.', approach: 'Cách làm', quality: 'Chất lượng code', failureCause: 'Lý do có thể khiến test sai', snippets: 'Trích từ code' },
     followUp: '↳ câu hỏi thêm: {question}', notAsked: 'chưa hỏi', missed: 'bỏ sót: {list}',
     stations: 'Các trạm', qaStation: 'Hỏi đáp',
     workspace: 'Không gian làm việc tự do (mở trong buổi gọi)', editorLine: 'Trình soạn thảo · {lang} · lưu lần cuối bởi {by}',

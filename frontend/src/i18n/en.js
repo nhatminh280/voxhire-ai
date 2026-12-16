@@ -537,6 +537,7 @@ export default {
     aiHint: 'AI hint:', hrDecides: '— HR decides', hrEvaluation: 'HR evaluation',
     oaDetail: 'OA detail · quiz {quiz}% · coding {coding}%',
     codingLine: '{lang} · {passed}/{total} tests · {runs} runs', compileError: ' · compile error', emptyCode: '(empty)',
+    codeReview: { title: 'AI code review', note: 'Written by the AI from the code and its test results. It does not change the score.', approach: 'Approach', quality: 'Code quality', failureCause: 'Likely cause of the failing tests', snippets: 'From the code' },
     followUp: '↳ follow-up: {question}', notAsked: 'not asked', missed: 'missed: {list}',
     stations: 'Stations', qaStation: 'Questions & answers',
     workspace: 'Free workspace (opened during the call)', editorLine: 'Editor · {lang} · last saved by {by}',

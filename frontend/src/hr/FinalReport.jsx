@@ -10,7 +10,7 @@ import { fmtClock, fmtTime, kindLabel, LANG_LABEL, mmss } from '../lib/format.js
 import { useHrEvents } from '../lib/events.js'
 import { coverageText, eventLabel, findingTone, formatServerCheck, infoReason, isServerEvent, isServerRejected, isStale, notCheckedText, openForPrint, pct, pillTone, riskLabel, riskTone, splitEvents } from '../lib/integrity.js'
 import { mailStatusKey, notProctored } from '../lib/phase.js'
-import { criterionLabel, integrityNote, itemComment, modeLabel, ratingLabel } from '../lib/report.js'
+import { codeReviewFor, criterionLabel, integrityNote, itemComment, modeLabel, ratingLabel } from '../lib/report.js'
 import { canResend } from '../lib/mail.js'
 import { humanize } from '../lib/i18n.js'
 import { useT } from '../i18n/I18nProvider.jsx'
@@ -189,6 +189,30 @@ const recommendationWord = (code, t) => (RECOMMENDATIONS.includes(code) ? t(`rep
 const SCORECARD = ['strong_yes', 'yes', 'no', 'strong_no']
 const scorecardWord = (code, t) => (SCORECARD.includes(code) ? t(`report.scorecard.${code}`) : humanize(code))
 
+// The Inspector's review of one OA coding task (#78): approach, quality, likely cause of failing tests, and snippets
+// checked against the candidate's own code. Shown under the code; it never changes the score above.
+function CodeReview({ review }) {
+  const { t } = useT()
+  const rows = [['approach', review.approach], ['quality', review.quality], ['failureCause', review.failureCause]]
+  return (
+    <div className="col gap-8 small mt-8">
+      <div className="row gap-8"><span className="caps">{t('report.codeReview.title')}</span><span className="muted-2">{t('report.codeReview.note')}</span></div>
+      {rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><b>{t(`report.codeReview.${k}`)}:</b> {v}</div>)}
+      {review.snippets.length > 0 && (
+        <div className="col gap-8">
+          <div className="muted">{t('report.codeReview.snippets')}</div>
+          {review.snippets.map((sn, i) => (
+            <div key={i} className="col gap-4">
+              <pre style={{ fontFamily: 'var(--mono)', fontSize: 12, background: 'var(--field)', padding: 8, borderRadius: 6, overflow: 'auto', margin: 0 }}>{sn.code}</pre>
+              {sn.note && <span className="muted">{sn.note}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PhaseSection({ p, onJump, onReview, onBulk }) {
   const { t } = useT()
   const rep = p.report
@@ -231,12 +255,16 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
           {p.oa_detail && (
             <div className="cradle col gap-8">
               <div className="caps">{t('report.oaDetail', { quiz: p.oa_detail.quiz_pct ?? '—', coding: p.oa_detail.coding_pct ?? '—' })}</div>
-              {p.oa_detail.coding.map((c) => (
-                <details key={c.task_id}>
-                  <summary className="small" style={{ cursor: 'pointer' }}><b style={{ color: 'var(--text)' }}>{c.title}</b> · {t('report.codingLine', { lang: LANG_LABEL[c.language], passed: c.passed, total: c.total, runs: c.runs })}{c.compile_error ? t('report.compileError') : ''}</summary>
-                  <pre className="md" style={{ fontFamily: 'var(--mono)', fontSize: 12, background: 'var(--field)', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 300 }}>{c.code || t('report.emptyCode')}</pre>
-                </details>
-              ))}
+              {p.oa_detail.coding.map((c) => {
+                const review = codeReviewFor(rep, c.task_id)
+                return (
+                  <details key={c.task_id}>
+                    <summary className="small" style={{ cursor: 'pointer' }}><b style={{ color: 'var(--text)' }}>{c.title}</b> · {t('report.codingLine', { lang: LANG_LABEL[c.language], passed: c.passed, total: c.total, runs: c.runs })}{c.compile_error ? t('report.compileError') : ''}{review && <> <Pill tone="ai">{t('report.codeReview.title')}</Pill></>}</summary>
+                    <pre className="md" style={{ fontFamily: 'var(--mono)', fontSize: 12, background: 'var(--field)', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 300 }}>{c.code || t('report.emptyCode')}</pre>
+                    {review && <CodeReview review={review} />}
+                  </details>
+                )
+              })}
             </div>
           )}
           <Criteria rep={rep} onJump={onJump} />

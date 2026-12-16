@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CRITERIA, criterionLabel, integrityNote, itemComment, MODES, modeLabel, RATINGS, ratingLabel } from './report.js'
+import { codeReviewFor, CRITERIA, criterionLabel, integrityNote, itemComment, MODES, modeLabel, RATINGS, ratingLabel } from './report.js'
 import { hasKey, translate } from './i18n.js'
 import en from '../i18n/en.js'
 import vi from '../i18n/vi.js'
@@ -35,3 +35,21 @@ test('fixed backend tokens are translated, free text is kept', () => {
   assert.equal(integrityNote('2 moments, low risk', tVi), '2 moments, low risk')
   assert.equal(integrityNote('', tVi), '')
 })
+
+test('codeReviewFor finds the task review in report.oa.coding and keeps only what can be shown', () => {
+  const rep = { score: 40, oa: { coding: [
+    { task_id: 'c1', passed: 1, total: 4, ai_review: { approach: ' Closed form. ', quality: 'Tidy.', failure_cause: 'n - 1',
+      snippets: [{ code: 'print(n)', note: ' off by one ' }, { code: '  ' }, null, { note: 'no code' }] } },
+    { task_id: 'c2', passed: 0, total: 1 },
+    { task_id: 'c3', ai_review: { approach: '', quality: null, snippets: [] } },
+  ] } }
+  assert.deepEqual(codeReviewFor(rep, 'c1'), { approach: 'Closed form.', quality: 'Tidy.', failureCause: 'n - 1',
+    snippets: [{ code: 'print(n)', note: 'off by one' }] })
+  assert.equal(codeReviewFor(rep, 'c2'), null)
+  assert.equal(codeReviewFor(rep, 'c3'), null)
+  assert.equal(codeReviewFor(rep, 'c9'), null)
+  assert.equal(codeReviewFor(null, 'c1'), null)
+  assert.equal(codeReviewFor({ oa: { coding: 'x' } }, 'c1'), null)
+})
+
+test('the code review labels exist in en and vi', () => covers('report.codeReview', ['title', 'note', 'approach', 'quality', 'failureCause', 'snippets']))
