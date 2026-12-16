@@ -24,7 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.api.auth import ServiceKeys
-from app.orchestrator.config import (SAVER_SHARDS, TimingRules, code_review_enabled, cv_analysis_enabled,
+from app.orchestrator.config import (SAVER_SHARDS, TimingRules, check_code_review_env, cv_analysis_enabled,
                                      evaluation_waits, grader_settings, job_settings, retention_days, saver_shards)
 from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
 from app.orchestrator.background.grading import GraderLoop, GradingQueue, MemoryGradingQueue, PostgresGradingQueue
@@ -356,7 +356,7 @@ def main() -> None:
     contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
     jobs = job_settings(os.environ)  # ORCH_LLM_WORKERS / ORCH_REPLY_WAIT_S; a bad value: refuse to start
     cv_analyzer = _cv_analyzer_for(os.environ, contract)  # ORCH_CV_ANALYSIS; a bad value: refuse too
-    code_review_enabled(os.environ)  # ORCH_CODE_REVIEW (read again by the Inspector at each OA); a bad value: refuse too
+    check_code_review_env(os.environ)  # ORCH_CODE_REVIEW / _BUDGET_S (read again at each OA); a bad value: refuse too
     rules = evaluation_waits(os.environ, rules)  # ORCH_EVIDENCE_WAIT_S / ORCH_JUDGE_WAIT_S; a bad value: refuse too
     grading = grader_settings(os.environ)  # GRADER_*; a bad value: refuse too
     retention = retention_days(os.environ)  # ORCH_RETENTION_DAYS; a bad value: refuse too

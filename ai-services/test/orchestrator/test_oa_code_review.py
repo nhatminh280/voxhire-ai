@@ -21,7 +21,12 @@ from app.contracts import (
 )
 from app.llm.errors import LlmTransportError
 from app.orchestrator.adapters.live.inspector import LiveInspector
-from app.orchestrator.config import code_review_enabled
+from app.orchestrator.config import (
+    CODE_REVIEW_BUDGET_S,
+    check_code_review_env,
+    code_review_budget_s,
+    code_review_enabled,
+)
 from app.orchestrator.evidence_pack import build_evidence
 from app.orchestrator.report_v2 import build_report_v2
 from test.orchestrator.factories import v2_apply
@@ -38,6 +43,7 @@ def _real_path(monkeypatch):
 
     monkeypatch.setattr(live, "get_agent_runner", lambda agent: None)
     monkeypatch.delenv("ORCH_CODE_REVIEW", raising=False)
+    monkeypatch.delenv("ORCH_CODE_REVIEW_BUDGET_S", raising=False)
 
 
 class FakeLlm:
@@ -143,6 +149,77 @@ def test_reviews_run_inside_the_grading_deadline():
     late = FakeLlm()
     contract = LiveInspector(llm=late, regrade_deadline_s=5).evaluate_session(oa())  # less than one review call
     assert late.reviews() == 0 and contract.code_reviews == []
+
+
+def test_the_reviews_delay_the_grade_by_at_most_their_own_budget(monkeypatch):
+    llm = FakeLlm()  # no grading deadline at all: the budget alone bounds the wait
+    LiveInspector(llm=llm).evaluate_session(oa())
+    assert all(0 < c["timeout_s"] <= CODE_REVIEW_BUDGET_S for c in llm.calls if c["type"] is CodeReviewSheet)
+    monkeypatch.setenv("ORCH_CODE_REVIEW_BUDGET_S", "20")
+    short = FakeLlm()
+    LiveInspector(llm=short, regrade_deadline_s=240).evaluate_session(oa())
+    assert short.reviews() == 2 and all(c["timeout_s"] <= 20 for c in short.calls if c["type"] is CodeReviewSheet)
+
+
+def test_a_budget_below_one_call_skips_the_review(monkeypatch):
+    monkeypatch.setenv("ORCH_CODE_REVIEW_BUDGET_S", "3")
+    llm = FakeLlm()
+    contract = LiveInspector(llm=llm).evaluate_session(oa())
+    assert llm.reviews() == 0 and contract.code_reviews == []
+
+
+def test_the_review_budget_ends_a_slow_review_on_time(monkeypatch):
+    import time as clock
+
+    monkeypatch.setenv("ORCH_CODE_REVIEW_BUDGET_S", "12")
+    llm = FakeLlm()
+    original = llm.call_with_record
+
+    def slow(agent, msgs, result_type, **kw):  # a real client gives up at timeout_s; this one sleeps until then
+        if result_type is CodeReviewSheet:
+            clock.sleep(min(kw["timeout_s"], 0.2))
+        return original(agent, msgs, result_type, **kw)
+
+    llm.call_with_record = slow
+    started = clock.monotonic()
+    LiveInspector(llm=llm).evaluate_session(oa())
+    assert clock.monotonic() - started < 12
+
+
+def test_a_bad_budget_skips_the_review_and_keeps_the_grade(monkeypatch):
+    monkeypatch.setenv("ORCH_CODE_REVIEW_BUDGET_S", "soon")
+    llm = FakeLlm()
+    contract = LiveInspector(llm=llm).evaluate_session(oa())
+    assert llm.reviews() == 0 and contract.code_reviews == []
+    assert _scores(contract) == _scores(LiveInspector(llm=FakeLlm(), code_review=False).evaluate_session(oa()))
+
+
+@pytest.mark.parametrize("raw,want", [("", CODE_REVIEW_BUDGET_S), (" 30 ", 30.0), ("7.5", 7.5)])
+def test_code_review_budget_parses(raw, want):
+    assert code_review_budget_s({"ORCH_CODE_REVIEW_BUDGET_S": raw}) == want
+
+
+@pytest.mark.parametrize("env", [{"ORCH_CODE_REVIEW_BUDGET_S": "0"}, {"ORCH_CODE_REVIEW_BUDGET_S": "-1"},
+                                 {"ORCH_CODE_REVIEW_BUDGET_S": "inf"}, {"ORCH_CODE_REVIEW": "yes please"}])
+def test_a_bad_code_review_setting_stops_the_start(env):
+    with pytest.raises(ValueError, match=next(iter(env))):
+        check_code_review_env(env)
+
+
+def test_the_ai_services_app_refuses_to_start_with_a_bad_switch(monkeypatch):
+    import asyncio
+
+    from app import main
+
+    async def start():
+        async with main.lifespan(main.app):
+            pass
+
+    monkeypatch.setenv("ORCH_CODE_REVIEW", "maybe")
+    with pytest.raises(ValueError, match="ORCH_CODE_REVIEW"):
+        asyncio.run(start())
+    monkeypatch.setenv("ORCH_CODE_REVIEW", "off")
+    asyncio.run(start())
 
 
 def test_a_screening_is_never_code_reviewed():

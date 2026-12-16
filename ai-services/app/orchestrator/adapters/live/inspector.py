@@ -65,7 +65,7 @@ from app.llm.client import LlmClient
 from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmTransportError
 from app.llm.settings import LlmSettings, load_settings
 from app.orchestrator.adapters.mock.inspector import MockInspector
-from app.orchestrator.config import code_review_enabled
+from app.orchestrator.config import code_review_budget_s, code_review_enabled
 from app.orchestrator.ports import ProviderUnavailable, RateLimited
 from app.orchestrator.report_v2 import column_check
 from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
@@ -433,10 +433,14 @@ def _with_code_reviews(
 ) -> EvaluationContract:
     """``contract`` with the Inspector's per-problem code review (#78) of an OA session, when ``ORCH_CODE_REVIEW`` is on
     (``enabled`` None reads it). Only ``code_reviews`` is added: every score, the overall and the recommendation stay as
-    they are. Any failure, a bad switch value included, leaves ``contract`` unchanged (the review is then absent)."""
+    they are. The reviews (all problems at once) end within ``ORCH_CODE_REVIEW_BUDGET_S`` from here and never past
+    ``deadline_at``, so the grade waits at most that long; with less time left they are skipped. Any failure, a bad
+    setting included, leaves ``contract`` unchanged (the review is then absent)."""
     try:
         if not (code_review_enabled(os.environ) if enabled is None else enabled):
             return contract
+        budget_at = time.monotonic() + code_review_budget_s(os.environ)
+        deadline_at = budget_at if deadline_at is None else min(deadline_at, budget_at)
         reviews = review_code(client, tasks_from_evidence(evidence), language=evidence.language,
                               interview_id=evidence.session_id, deadline_at=deadline_at)
     except Exception as exc:  # noqa: BLE001 - the grade never depends on the review
@@ -595,9 +599,9 @@ class LiveInspector:
         429 or a provider refusal passes through when the first answer has no counted assessed column (the grading
         loop would refuse it anyway). OA numbers come from the
         quiz and the judge; the LLM writes only the comment there, and (``ORCH_CODE_REVIEW``, on by default) a review of
-        each problem's code in ``code_reviews`` that never changes a score; it runs inside ``regrade_deadline_s`` and a
-        failed review is simply absent. A provider 429 becomes ``RateLimited``. A 401 or 402
-        (a bad key, no credit) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits); 403
+        each problem's code in ``code_reviews`` that never changes a score; it delays the grade by at most
+        ``ORCH_CODE_REVIEW_BUDGET_S`` (45 s), never past ``regrade_deadline_s``, and a failed review is simply absent.
+        A provider 429 becomes ``RateLimited``. A 401 or 402 (a bad key, no credit) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits); 403
         is not in that set (on OpenRouter it is one flagged input). Any other failure propagates as an ordinary error,
         including a spent budget. Runs in a worker thread, not in an event loop.
         """

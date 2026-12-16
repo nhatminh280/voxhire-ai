@@ -6,6 +6,7 @@ Port 8001:
   /mcp/*                 ← MCP/SSE, called by the Interview Agent (LLM) during an interview
 """
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -16,6 +17,7 @@ from app.api.hr_assist_router import router as hr_assist_router
 from app.config import settings
 from app.mcp.assignment_tools import mcp as assignment_mcp
 from app.mcp.interview_tools import mcp
+from app.orchestrator.config import check_code_review_env
 from app.observability import setup_observability
 
 # Enable OpenTelemetry → Phoenix (no-op when OTEL_ENABLED=false). Called before
@@ -24,7 +26,9 @@ setup_observability()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Nothing to start; on shutdown stop the proctor-analyze worker process so the stop does not wait for it."""
+    """At start, refuse a bad ``ORCH_CODE_REVIEW`` / ``ORCH_CODE_REVIEW_BUDGET_S`` (``/bridge/code-review`` reads them),
+    as the Orchestrator does; on shutdown stop the proctor-analyze worker process so the stop does not wait for it."""
+    check_code_review_env(os.environ)
     yield
     close_analyze_pool()
 
