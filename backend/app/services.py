@@ -14,6 +14,7 @@ Tables:  sessions (rw) · cases (rw) · participants (rw) · reschedule_requests
 """
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -691,7 +692,7 @@ def _post_session(sid: str, wait_s: float) -> bool:
     """run_post_session's work. → True when a scorecard came while it graded (one more run is needed)."""
     if wait_s:
         time.sleep(wait_s)  # let the last transcript lines / chunks arrive
-    again = superseded = False
+    again = superseded = review = False
     try:
         with db_session() as db:
             s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK); held for a few ms
@@ -742,9 +743,11 @@ def _post_session(sid: str, wait_s: float) -> bool:
             elif rep is None:  # report_v2 was there at the first lock (so no grading) and is gone now: nothing to write
                 logger.warning("post-session: report_v2 gone at the write for session %s; nothing written", sid)
             else:
+                reviewed = evaluator.code_review_of(s.report), evaluator.code_reviews_in(s.report)  # the old report's
                 s.report = rep
                 if rep.get("integrity") is not None or from_v2:  # the fallback report keeps None
                     _refresh_from_live(db, s)
+                review = _keep_code_reviews(s, *reviewed)  # the Inspector's code review (#78) follows when needed
                 again = bool(live.get("regrade_pending"))  # a scorecard came while this run graded: once more
                 if again:
                     s.live = {**live, "regrade_pending": False}
@@ -752,7 +755,6 @@ def _post_session(sid: str, wait_s: float) -> bool:
                     s.status = "done"
                 touch(s.case)
             case_id = s.case_id
-            review = rep is not None and s.type == "oa" and ai_assist(s)  # the Inspector's code review (#78) follows
         if not (superseded or rep is None):  # the report is written: the failures before it no longer count
             with _JOBS_LOCK:
                 _PS_FAILS.pop(sid, None)
@@ -776,16 +778,25 @@ def _post_session(sid: str, wait_s: float) -> bool:
 
 
 # ─── OA code review (#78; ai-services /bridge/code-review, after the report) ─────────────────────────────────────────
-#   post-session wrote the OA report ─▶ start_code_review(sid) thread
-#     read (no lock): code_review_request(s) ─▶ evaluator.code_reviews (bridge; no lock held)
+#   post-session writes the OA report ─▶ _keep_code_reviews: the old report's reviews are for this very code
+#     (oa.code_review_of = code_review_key) ─ yes ─▶ copied into the new report, no job │ no ─▶ start_code_review(sid)
+#   start_code_review: one job per session (a call while it runs makes it run once more) ─▶ thread run_code_review
+#     read (no lock): code_review_request(s), already reviewed? ─ yes ─▶ stop
+#       ─▶ at most CODE_REVIEW_SLOTS at once ─▶ evaluator.code_reviews (bridge)
 #       ─ reviews ─▶ lock the session row alone ─▶ the request again: same? ─ yes ─▶ report.oa.coding[i].ai_review
 #                                                                         ─ no (re-graded / changed) ─▶ nothing written
 #       ─ none (off / 204 / error / timeout) ─▶ nothing written
+#     ─▶ SSE code_review_ready (the HR report reloads quietly; report_ready would toast a second time)
 #   The review is descriptive: the score, verdict hint, items and competencies are never touched (the runner's score
 #   stays the number of record), and the roll-up does not read it.
 
 CODE_REVIEW_MAX_CODE = 100_000      # the bridge refuses longer code (422); a draft this long is cut, not dropped
 CODE_REVIEW_MAX_STATEMENT = 20_000
+CODE_REVIEW_SLOTS = 2               # review jobs calling the bridge at once: a burst of auto-submitted OAs waits here
+_CR_SLOTS = threading.BoundedSemaphore(CODE_REVIEW_SLOTS)
+_CR_LOCK = threading.Lock()
+_CR_ACTIVE: set[str] = set()        # sessions whose review job is running (or about to) in this process
+_CR_AGAIN: set[str] = set()         # a review was asked while it ran: its job makes one more pass
 
 
 def code_review_request(s: PhaseSession | None) -> dict | None:
@@ -815,31 +826,87 @@ def code_review_request(s: PhaseSession | None) -> dict | None:
     return {"session_id": s.id, "language": s.case.language, "problems": problems}
 
 
+def code_review_of_now(sid: str) -> str | None:
+    """The key of the reviews the session's report holds now (no lock: a plain read)."""
+    with db_session() as db:
+        s = db.get(PhaseSession, sid)
+        return evaluator.code_review_of(s.report) if s is not None and evaluator.code_reviews_in(s.report) else None
+
+
+def code_review_key(req: dict) -> str:
+    """A fingerprint of what a review covers (code, results, statement, language), kept in the report with it."""
+    return hashlib.sha256(json.dumps(req, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+
+
+def _keep_code_reviews(s: PhaseSession, old_key: str | None, old_reviews: dict[str, dict]) -> bool:
+    """At a report write (row locks held, ``s.report`` is the new report): when the old report's reviews were written
+    for the code there is now, they are copied into the new one (a re-evaluate or a rerun on the same code never loses
+    them, not even for a moment, nor pays for them again). → True when a review job must start (start_code_review keeps
+    it to one job per session; a pass finds a review already there for this code and calls nothing)."""
+    request = code_review_request(s)
+    if request is None:
+        return False
+    key = code_review_key(request)
+    if old_reviews and old_key == key:
+        s.report = evaluator.with_code_reviews(s.report, old_reviews, key)
+        return False
+    return True
+
+
 def start_code_review(sid: str):
-    threading.Thread(target=run_code_review, args=(sid,), daemon=True).start()
+    """One review job per session: a call while it runs only makes it run once more (on the code as it is then)."""
+    with _CR_LOCK:
+        if sid in _CR_ACTIVE:
+            _CR_AGAIN.add(sid)
+            return
+        _CR_ACTIVE.add(sid)
+    try:
+        threading.Thread(target=run_code_review, args=(sid,), daemon=True).start()
+    except BaseException:
+        with _CR_LOCK:
+            _CR_ACTIVE.discard(sid)
+        raise
 
 
 def run_code_review(sid: str) -> None:
-    """Ask the Inspector to review the OA's code and store each review next to its task in the report (see above)."""
+    """The review job (see above): one pass, and one more for each start_code_review call made while it ran."""
+    try:
+        while True:
+            _code_review_pass(sid)
+            with _CR_LOCK:
+                if sid not in _CR_AGAIN:
+                    _CR_ACTIVE.discard(sid)
+                    return
+                _CR_AGAIN.discard(sid)
+    except BaseException:
+        with _CR_LOCK:
+            _CR_ACTIVE.discard(sid)
+            _CR_AGAIN.discard(sid)
+        raise
+
+
+def _code_review_pass(sid: str) -> None:
+    """Ask the Inspector to review the OA's code and store each review next to its task in the report."""
     try:
         with db_session() as db:
             req = code_review_request(db.get(PhaseSession, sid))
-        if req is None:
-            return
-        reviews = evaluator.code_reviews(req)
+        if req is None or code_review_of_now(sid) == code_review_key(req):
+            return  # nothing to review, or already reviewed (kept from the report before, or an earlier pass)
+        with _CR_SLOTS:
+            reviews = evaluator.code_reviews(req)
         if not reviews:
             return
         case_id = None
         with db_session() as db:
             s = lock_session(db, sid, case=False)  # writes the report only: the session row alone (SESSION_LOCK)
             if s is not None and code_review_request(s) == req:
-                s.report = evaluator.with_code_reviews(s.report, reviews)
+                s.report = evaluator.with_code_reviews(s.report, reviews, code_review_key(req))
                 case_id = s.case_id
         if case_id is None:
             logger.info("code review: session %s changed meanwhile; nothing written", sid)
             return
         logger.info("code review: session %s reviewed=%d", sid, len(reviews))
-        events.publish("report_ready", case_id=case_id, session_id=sid)
+        events.publish("code_review_ready", case_id=case_id, session_id=sid)
     except Exception as e:  # noqa: BLE001 — the report stays without a review
         logger.warning("code review failed for %s: %s", sid, type(e).__name__)
 

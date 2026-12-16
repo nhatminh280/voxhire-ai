@@ -405,7 +405,7 @@ def manual(ctx: dict) -> dict:
 
 
 # ─── OA code review (ai-services POST /api/v1/bridge/code-review, #78) ───────────────────────────────────────────────
-#   report written (our score) ─▶ services.run_code_review (background, no lock) ─▶ code_reviews() ─▶ bridge
+#   report written (our score) ─▶ services.run_code_review (background, no lock, 2 at once) ─▶ code_reviews() ─▶ bridge
 #     ─ reviews ─▶ with_code_reviews(report) ─▶ report.oa.coding[i].ai_review   (no score, column or verdict changes)
 #     ─ off / 204 / error / timeout ─▶ nothing written: the report stays as it was
 CODE_REVIEW_BRIDGE_TIMEOUT = 120  # seconds: a background job; the route answers 503 after 110 s
@@ -439,15 +439,31 @@ def code_reviews(payload: dict) -> dict[str, dict] | None:
     return out or None
 
 
-def with_code_reviews(report: dict, reviews: dict[str, dict]) -> dict:
-    """A copy of ``report`` whose ``oa.coding`` rows carry their task's ``ai_review``; every other key (the score, the
-    verdict hint, the items, the competencies) is left as it is. A report with no ``oa.coding`` is returned unchanged."""
+def code_reviews_in(report: dict | None) -> dict[str, dict]:
+    """The reviews ``report`` already holds, by task id (``with_code_reviews`` in reverse)."""
+    rows = ((report or {}).get("oa") or {}).get("coding") if isinstance(report, dict) else None
+    if not isinstance(rows, list):
+        return {}
+    return {c["task_id"]: c["ai_review"] for c in rows
+            if isinstance(c, dict) and isinstance(c.get("ai_review"), dict) and "task_id" in c}
+
+
+def with_code_reviews(report: dict, reviews: dict[str, dict], key: str | None = None) -> dict:
+    """A copy of ``report`` whose ``oa.coding`` rows carry their task's ``ai_review``, and ``oa.code_review_of`` = ``key``
+    (which code they review, services.code_review_key); every other key (the score, the verdict hint, the items, the
+    competencies) is left as it is. A report with no ``oa.coding`` is returned unchanged."""
     oa = report.get("oa")
     if not isinstance(oa, dict) or not isinstance(oa.get("coding"), list):
         return report
     coding = [{**c, "ai_review": reviews[c["task_id"]]} if isinstance(c, dict) and c.get("task_id") in reviews else c
               for c in oa["coding"]]
-    return {**report, "oa": {**oa, "coding": coding}}
+    return {**report, "oa": {**oa, "coding": coding, **({"code_review_of": key} if key else {})}}
+
+
+def code_review_of(report: dict | None) -> str | None:
+    """Which code the reviews of ``report`` were written for (``with_code_reviews``'s ``key``), or None."""
+    oa = (report or {}).get("oa") if isinstance(report, dict) else None
+    return oa.get("code_review_of") if isinstance(oa, dict) else None
 
 
 def rollup(phases: list[dict], language: str) -> dict:
