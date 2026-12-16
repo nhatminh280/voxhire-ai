@@ -18,6 +18,8 @@ _DOTENV_SECRET_FIELDS = {
     "livekit_api_secret",
     "stt_api_key",
     "stt_vi_api_key",
+    "stt_fallback_api_key",
+    "stt_vi_fallback_api_key",
     "assemblyai_api_key",
     "kokoro_api_key",
     "tts_vi_api_key",
@@ -149,6 +151,15 @@ class Settings(BaseSettings):
     stt_vi_base_url: str = "http://localhost:9000/v1"
     stt_vi_api_key: str = Field("", repr=False)
     stt_vi_model: str = "whisper-1"
+
+    # Interview worker — STT failover: when the STT above fails a segment (down, error, slower than 8 s), the same audio
+    # goes here (e.g. the GPU Whisper first, Groq as failover). Empty base URL: no failover. Keys are env-only.
+    stt_fallback_base_url: str = ""
+    stt_fallback_api_key: str = Field("", repr=False)
+    stt_fallback_model: str = ""
+    stt_vi_fallback_base_url: str = ""
+    stt_vi_fallback_api_key: str = Field("", repr=False)
+    stt_vi_fallback_model: str = ""
 
     # Post-session report transcript: each candidate turn's audio is re-transcribed in the background with AssemblyAI
     # (batch). ASSEMBLYAI_API_KEY is env-only. Off by default; the live transcript is used when off or on failure.
