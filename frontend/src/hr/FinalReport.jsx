@@ -422,7 +422,9 @@ export default function FinalReport() {
   const load = useCallback(() => hr.get(`/cases/${id}/report`).then((d) => { shown.current = true; setData(d); setError(null) })
     .catch((e) => { if (shown.current) toast(errText(e, t), true); else setError(errText(e, t)) }), [id, t]) // eslint-disable-line
   useEffect(() => { load() }, [load])
-  useHrEvents(() => load(), id) // any live event reloads: report_ready, and integrity_updated after the server video check
+  // any live event reloads, quietly: report_ready, integrity_updated after the server video check, and
+  // code_review_ready when the AI code review lands after the OA report (#78; only report_ready toasts, in CaseSetup)
+  useHrEvents(() => load(), id)
   useEffect(() => { // Export PDF: the "For information" groups print open, then go back to how HR left them
     let restore = null
     const before = () => { restore = openForPrint(document.querySelectorAll('details[data-print-open]')) }

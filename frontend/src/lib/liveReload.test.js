@@ -8,6 +8,10 @@ test('the noisy integrity event does not reload the list', () => {
   assert.equal(LIST_EVENTS.has('integrity_updated'), true)
 })
 
+test('the AI code review landing after the report does not reload the case list (it shows no review)', () => {
+  assert.equal(LIST_EVENTS.has('code_review_ready'), false)
+})
+
 test('five events inside one second make one call', async () => {
   let n = 0
   const run = debounced(() => { n += 1 }, 50)
