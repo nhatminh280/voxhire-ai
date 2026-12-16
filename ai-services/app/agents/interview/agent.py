@@ -114,14 +114,26 @@ def _start_health_server() -> None:
     the worker's lifetime.
     """
     import http.server
+    import json
     import threading
 
+    from app.infra.stt import describe_stt
+    from app.infra.tts import describe_tts
+
     port = int(os.environ.get("PORT", 8080))
+    # issue #81: which STT / TTS engines and voices this worker uses, and the LiveKit agent name it takes jobs for
+    health = json.dumps({
+        "status": "ok",
+        "service": "interview-agent",
+        "agent_name": settings.agent_name,
+        "stt": describe_stt(settings),
+        "tts": describe_tts(settings),
+    }, ensure_ascii=False).encode()
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             if self.path == "/health":
-                body = b'{"status":"ok","service":"interview-agent"}'
+                body = health
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

@@ -2,6 +2,7 @@ import dataclasses
 import logging
 import re
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 import httpx
 import openai as _openai_sdk
@@ -585,6 +586,7 @@ def build_tts(settings: Settings, language: str | None = None) -> _lk_tts.TTS:
     lang = (language or settings.language or "en").lower()
     tts_cls = openai.TTS
     extra = {}
+    _log_tts_choice(settings, lang)
     if lang == "vi":
         base_url = settings.tts_vi_base_url
         api_key = settings.tts_vi_api_key or "local"
@@ -636,4 +638,39 @@ def _build_vi_with_fallback(settings: Settings, api_key: str) -> _lk_tts.Fallbac
         response_format=settings.tts_response_format,
         en_voice=settings.tts_vi_en_voice,
     )
-    return _lk_tts.FallbackAdapter([primary, fallback], max_retry_per_tts=0)
+    adapter = _lk_tts.FallbackAdapter([primary, fallback], max_retry_per_tts=0)
+    names = {id(primary): _engine_label(settings.tts_vi_base_url, settings.tts_vi_model),
+             id(fallback): _engine_label(settings.tts_vi_fallback_base_url, settings.tts_vi_fallback_model)}
+
+    def _on_availability(event) -> None:
+        # issue #81: say which engine speaks from now on, so a different voice can be traced in the logs
+        name = names.get(id(event.tts), "?")
+        if event.available:
+            logger.info("Vietnamese TTS: %s is available again (primary voice back)", name)
+        else:
+            logger.warning("Vietnamese TTS: %s failed, the session now speaks with the fallback voice", name)
+
+    adapter.on("tts_availability_changed", _on_availability)
+    return adapter
+
+
+def _engine_label(base_url: str, model: str) -> str:
+    """``host/model`` of a TTS engine for logs and /health (never a key)."""
+    return f"{urlsplit(base_url).netloc or base_url}/{model}"
+
+
+def describe_tts(settings: Settings) -> dict[str, dict[str, str | None]]:
+    """The configured TTS engines and voices per language (worker /health, issue #81)."""
+    vi_fallback = settings.tts_vi_fallback_base_url
+    return {
+        "en": {"primary": _engine_label(settings.tts_base_url, settings.tts_model), "voice": settings.tts_voice,
+               "fallback": None},
+        "vi": {"primary": _engine_label(settings.tts_vi_base_url, settings.tts_vi_model), "voice": settings.tts_vi_voice,
+               "fallback": _engine_label(vi_fallback, settings.tts_vi_fallback_model) if vi_fallback else None},
+    }
+
+
+def _log_tts_choice(settings: Settings, lang: str) -> None:
+    """One line per built session TTS (issue #81): engine, voice and fallback of the session language."""
+    d = describe_tts(settings)["vi" if lang == "vi" else "en"]
+    logger.info("TTS (%s session): %s voice=%s, fallback %s", lang, d["primary"], d["voice"], d["fallback"] or "none")
