@@ -12,7 +12,8 @@ verdict for each browser gaze_away / multiple_faces event, what was and was not 
   The OA phase also never counts sustained looking down (typing looks down). The screening phase (a spoken
   conversation) lists every gaze kind but counts none; otherwise it is checked like the interview.
 - Browser events: `gaze_away` is "seen" when at least `check_gaze_frac` of the measurable frames in
-  [start - check_pad_s, end + check_pad_s] are off the baseline pose, `multiple_faces` when any frame there has two
+  [start - check_pad_s, end + check_pad_s] are off the baseline pose (judged with the browser's own thresholds
+  `check_gaze_yaw_deg` / `check_eye_thresh`, not the server detector's), `multiple_faces` when any frame there has two
   valid faces that are not in a static (poster) track of the rules; when the only extra faces there are static, the
   verdict is "seen" with `details.static = True` and confidence at most 0.5 (HR reads "seen, likely a picture"). The padded window only adds context: the event's own [start, end] must hold frames worth at least
   `check_min_cover` of its duration, else the verdict is "unknown" (also with no models, no frames, too few measurable
@@ -35,6 +36,7 @@ import os
 import time
 from bisect import bisect_left, bisect_right
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -217,7 +219,10 @@ def browser_checks(events: list[BrowserEventIn], out: _VideoOut | None, rules: V
     checks = []
     feats = out.features if out is not None and out.ok else []
     ts = [f.ts for f in feats]
-    flags = gaze_off_flags(feats, rules) if feats and any(e.kind == "gaze_away" for e in events) else None
+    # the browser's own thresholds decide what "off" means when re-checking its mark; the server's gaze detector keeps its own
+    check_rules = replace(rules, gaze_yaw_deg=rules.check_gaze_yaw_deg,
+                          eye_h_thresh=rules.check_eye_thresh, eye_v_thresh=rules.check_eye_thresh)
+    flags = gaze_off_flags(feats, check_rules) if feats and any(e.kind == "gaze_away" for e in events) else None
     real = out.real_faces if out is not None and out.ok else None
     for be in events:
         if be.kind in CHECKED_KINDS:
