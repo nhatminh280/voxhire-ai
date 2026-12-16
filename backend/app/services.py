@@ -752,6 +752,7 @@ def _post_session(sid: str, wait_s: float) -> bool:
                     s.status = "done"
                 touch(s.case)
             case_id = s.case_id
+            review = rep is not None and s.type == "oa" and ai_assist(s)  # the Inspector's code review (#78) follows
         if not (superseded or rep is None):  # the report is written: the failures before it no longer count
             with _JOBS_LOCK:
                 _PS_FAILS.pop(sid, None)
@@ -763,6 +764,8 @@ def _post_session(sid: str, wait_s: float) -> bool:
         events.publish("report_ready", case_id=case_id, session_id=sid)
         if checking:  # a separate job, after the report is out: it never delays it
             start_server_proctor(sid)
+        if review:  # also a separate job after the report: it never delays it, and adds no score
+            start_code_review(sid)
         schedule_rollup(case_id)
         return again
     except Exception:  # noqa: BLE001
@@ -770,6 +773,75 @@ def _post_session(sid: str, wait_s: float) -> bool:
         with _JOBS_LOCK:  # counted for the sweeper's resume only: a start from a route always runs
             _PS_FAILS[sid] = _PS_FAILS.get(sid, 0) + 1
         return False
+
+
+# ─── OA code review (#78; ai-services /bridge/code-review, after the report) ─────────────────────────────────────────
+#   post-session wrote the OA report ─▶ start_code_review(sid) thread
+#     read (no lock): code_review_request(s) ─▶ evaluator.code_reviews (bridge; no lock held)
+#       ─ reviews ─▶ lock the session row alone ─▶ the request again: same? ─ yes ─▶ report.oa.coding[i].ai_review
+#                                                                         ─ no (re-graded / changed) ─▶ nothing written
+#       ─ none (off / 204 / error / timeout) ─▶ nothing written
+#   The review is descriptive: the score, verdict hint, items and competencies are never touched (the runner's score
+#   stays the number of record), and the roll-up does not read it.
+
+CODE_REVIEW_MAX_CODE = 100_000      # the bridge refuses longer code (422); a draft this long is cut, not dropped
+CODE_REVIEW_MAX_STATEMENT = 20_000
+
+
+def code_review_request(s: PhaseSession | None) -> dict | None:
+    """What the bridge reviews for a graded OA with AI assistance: each coding task whose code is not blank and not the
+    untouched starter, with its runner result and statement. None when there is nothing to review (not an OA, AI off, no
+    report with an oa part, a runner result still pending, no task with code)."""
+    if s is None or s.type != "oa" or not ai_assist(s) or not isinstance((s.report or {}).get("oa"), dict):
+        return None  # the fallback report (the evaluator failed) has no oa part to hold a review
+    st = s.oa_state or {}
+    result = st.get("result") or {}
+    if result.get("incomplete"):
+        return None  # oa_regrade grades the rest, then the post-session job writes a new report and comes back here
+    tasks = {t.get("ref"): t for t in (st.get("snapshot") or {}).get("coding", [])}
+    problems = []
+    for c in result.get("coding") or []:
+        code = c.get("code") or ""
+        task = tasks.get(c.get("task_id")) or {}
+        if not code.strip() or code == (task.get("starter_code") or {}).get(c.get("language")):
+            continue
+        problems.append({"task_id": str(c.get("task_id")), "title": c.get("title") or "", "language": c.get("language"),
+                         "statement": (task.get("statement") or "")[:CODE_REVIEW_MAX_STATEMENT],
+                         "code": code[:CODE_REVIEW_MAX_CODE], "passed": c.get("passed"), "total": c.get("total"),
+                         "ratio": c.get("ratio"), "compiled": c.get("compiled"), "compile_error": c.get("compile_error"),
+                         "pending": bool(c.get("pending")), "error": c.get("error")})
+    if not problems:
+        return None
+    return {"session_id": s.id, "language": s.case.language, "problems": problems}
+
+
+def start_code_review(sid: str):
+    threading.Thread(target=run_code_review, args=(sid,), daemon=True).start()
+
+
+def run_code_review(sid: str) -> None:
+    """Ask the Inspector to review the OA's code and store each review next to its task in the report (see above)."""
+    try:
+        with db_session() as db:
+            req = code_review_request(db.get(PhaseSession, sid))
+        if req is None:
+            return
+        reviews = evaluator.code_reviews(req)
+        if not reviews:
+            return
+        case_id = None
+        with db_session() as db:
+            s = lock_session(db, sid, case=False)  # writes the report only: the session row alone (SESSION_LOCK)
+            if s is not None and code_review_request(s) == req:
+                s.report = evaluator.with_code_reviews(s.report, reviews)
+                case_id = s.case_id
+        if case_id is None:
+            logger.info("code review: session %s changed meanwhile; nothing written", sid)
+            return
+        logger.info("code review: session %s reviewed=%d", sid, len(reviews))
+        events.publish("report_ready", case_id=case_id, session_id=sid)
+    except Exception as e:  # noqa: BLE001 — the report stays without a review
+        logger.warning("code review failed for %s: %s", sid, type(e).__name__)
 
 
 def voice_report_integrity(db, s: PhaseSession) -> bool:

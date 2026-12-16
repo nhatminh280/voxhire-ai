@@ -404,6 +404,52 @@ def manual(ctx: dict) -> dict:
     return rep
 
 
+# ─── OA code review (ai-services POST /api/v1/bridge/code-review, #78) ───────────────────────────────────────────────
+#   report written (our score) ─▶ services.run_code_review (background, no lock) ─▶ code_reviews() ─▶ bridge
+#     ─ reviews ─▶ with_code_reviews(report) ─▶ report.oa.coding[i].ai_review   (no score, column or verdict changes)
+#     ─ off / 204 / error / timeout ─▶ nothing written: the report stays as it was
+CODE_REVIEW_BRIDGE_TIMEOUT = 120  # seconds: a background job; the route answers 503 after 110 s
+_REVIEW_TEXT_KEYS = ("approach", "quality", "failure_cause")
+_REVIEW_MAX_CHARS = 2000
+
+
+def _review_text(value) -> str:
+    return value[:_REVIEW_MAX_CHARS] if isinstance(value, str) else ""
+
+
+def code_reviews(payload: dict) -> dict[str, dict] | None:
+    """The Inspector's review per OA task id: {task_id: {approach, quality, failure_cause, snippets[{code, note}]}}, or
+    None (bridge off, nothing to review, any failure). Only these keys are kept from the reply, as strings: nothing in
+    it can carry a score."""
+    data, _ = _bridge("/code-review", payload, CODE_REVIEW_BRIDGE_TIMEOUT)
+    rows = data.get("reviews") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        if data is not None:
+            log.warning("bridge /code-review failed: unusable reply")
+        return None
+    out: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("task_id"), str) or row["task_id"] in out:
+            continue
+        snippets = [{"code": _review_text(s.get("code")), "note": _review_text(s.get("note"))}
+                    for s in row.get("snippets") or [] if isinstance(s, dict) and _review_text(s.get("code")).strip()]
+        review = {**{k: _review_text(row.get(k)) for k in _REVIEW_TEXT_KEYS}, "snippets": snippets[:3]}
+        if any(review[k] for k in _REVIEW_TEXT_KEYS) or snippets:
+            out[row["task_id"]] = review
+    return out or None
+
+
+def with_code_reviews(report: dict, reviews: dict[str, dict]) -> dict:
+    """A copy of ``report`` whose ``oa.coding`` rows carry their task's ``ai_review``; every other key (the score, the
+    verdict hint, the items, the competencies) is left as it is. A report with no ``oa.coding`` is returned unchanged."""
+    oa = report.get("oa")
+    if not isinstance(oa, dict) or not isinstance(oa.get("coding"), list):
+        return report
+    coding = [{**c, "ai_review": reviews[c["task_id"]]} if isinstance(c, dict) and c.get("task_id") in reviews else c
+              for c in oa["coding"]]
+    return {**report, "oa": {**oa, "coding": coding}}
+
+
 def rollup(phases: list[dict], language: str) -> dict:
     risks, confirmed, unreviewed = [], 0, 0
     fails = [p for p in phases if p.get("hr_decision") == "fail"]
