@@ -9,7 +9,7 @@ export default {
   nav: {
     overview: 'Overview', home: 'VoxHire — go to the overview', main: 'Main',
     accountSettings: 'Account settings',
-    candidates: 'Candidates', new: 'New', bank: 'Question bank', account: 'Account', signOut: 'Sign out', mailInbox: 'mail inbox ↗',
+    candidates: 'Candidates', new: 'New', bank: 'Question bank', account: 'Account', signOut: 'Sign out', mailInbox: 'Mail inbox ↗',
   },
   dash: {
     title: 'Hiring overview', allPositions: 'All positions', noPosition: 'No position', positionFilter: 'Position',
@@ -22,7 +22,7 @@ export default {
     kpi: {
       new: 'New candidates', inProgress: 'In the pipeline', hired: 'Hired', days: 'Time to decision',
       vsPrev: '{d} vs the previous {n} days', drafts: '+{n} drafts not sent yet', hireRate: '{pct} hire rate · {r} rejected',
-      daysValue: '{d} days', daysSub: 'median, from the day the candidate was added', daysFew: 'shown once 3 cases are decided',
+      daysValue: '{d} days', daysSub: 'median, since the candidate was added', daysFew: 'shown once 3 cases are decided',
     },
     funnel: {
       title: 'Pipeline by round', sub: '{n} candidates added in the last {days} days', subAll: 'All {n} candidates',
@@ -31,7 +31,7 @@ export default {
       end: 'Result', hired: 'Hired', hiredSub: 'hired', lPass: 'Passed', lFail: 'Failed', lWait: 'Waiting',
     },
     top: {
-      title: 'Top candidates', empty: 'No candidate of this position has a score yet.', reached: 'reached {phase}',
+      title: 'Top candidates', empty: 'No candidate of this position has a score yet.', reached: 'score from {phase}',
       byScores: 'Ranked by the score of the furthest round each candidate reached.', byAi: 'AI recommendation.',
     },
     upcoming: { title: 'Next 7 days', empty: 'Nothing scheduled in the next 7 days.' },

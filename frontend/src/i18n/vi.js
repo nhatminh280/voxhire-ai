@@ -9,7 +9,7 @@ export default {
   nav: {
     overview: 'Tổng quan', home: 'VoxHire — về trang tổng quan', main: 'Điều hướng chính',
     accountSettings: 'Cài đặt tài khoản',
-    candidates: 'Ứng viên', new: 'Tạo mới', bank: 'Ngân hàng câu hỏi', account: 'Tài khoản', signOut: 'Đăng xuất', mailInbox: 'hộp thư ↗',
+    candidates: 'Ứng viên', new: 'Tạo mới', bank: 'Ngân hàng câu hỏi', account: 'Tài khoản', signOut: 'Đăng xuất', mailInbox: 'Hộp thư ↗',
   },
   dash: {
     title: 'Tổng quan tuyển dụng', allPositions: 'Tất cả vị trí', noPosition: 'Chưa ghi vị trí', positionFilter: 'Lọc theo vị trí',
@@ -31,13 +31,13 @@ export default {
       end: 'Kết quả', hired: 'Được tuyển', hiredSub: 'người', lPass: 'Đạt', lFail: 'Trượt', lWait: 'Đang chờ',
     },
     top: {
-      title: 'Ứng viên nổi bật', empty: 'Vị trí này chưa có ứng viên nào có điểm.', reached: 'đã tới vòng {phase}',
+      title: 'Ứng viên nổi bật', empty: 'Vị trí này chưa có ứng viên nào có điểm.', reached: 'điểm vòng {phase}',
       byScores: 'Xếp theo điểm ở vòng xa nhất mà ứng viên đã tới.', byAi: 'Gợi ý từ AI.',
     },
     upcoming: { title: 'Lịch 7 ngày tới', empty: 'Chưa có lịch nào trong 7 ngày tới.' },
     pos: {
       title: 'Theo vị trí', empty: 'Chưa có ứng viên nào trong khoảng thời gian này.', position: 'Vị trí', candidates: 'Ứng viên',
-      inProgress: 'Đang xử lý', hired: 'Đã tuyển', rejected: 'Từ chối', hireRate: 'Tỉ lệ tuyển', avgScore: 'Điểm TB',
+      inProgress: 'Trong quy trình', hired: 'Đã tuyển', rejected: 'Từ chối', hireRate: 'Tỉ lệ tuyển', avgScore: 'Điểm TB',
     },
     integrity: { title: 'Nghi vấn gian lận', confirmed: 'lần đã xác nhận', unreviewed: 'lần chưa xem lại', review: 'Xem trong danh sách ứng viên →' },
     period: { 7: '7 ngày', 30: '30 ngày', 90: '90 ngày', all: 'Toàn bộ' },
