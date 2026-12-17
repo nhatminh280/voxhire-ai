@@ -9,10 +9,11 @@ from app.proctor.video.rules import ServerEvent, VideoRules
 from app.proctor.video.rules import detect as _detect
 
 # The mechanism tests below were written for the rules before the 27/11 OEP change (gaze entry 3 s, eye 0.35, phone 2 of
-# 3, face_absent and video_frozen counted) and test the state machines, not the defaults. They run on these rules
-# explicitly; the shipped defaults are tested on their own (test_shipped_defaults_*).
-PRE_OEP = VideoRules(phone_k=2, gaze_enter_s=3.0, eye_h_thresh=0.35, eye_v_thresh=0.35, count_face_absent=True,
-                     count_video_frozen=True)
+# 3, face_absent and video_frozen counted) and before the 30/11 phone model change (EfficientDet, score 0.5), and test
+# the state machines, not the defaults. They run on these rules explicitly; the shipped defaults are tested on their
+# own (test_shipped_defaults_*).
+PRE_OEP = VideoRules(phone_min_score=0.5, phone_k=2, gaze_enter_s=3.0, eye_h_thresh=0.35, eye_v_thresh=0.35,
+                     count_face_absent=True, count_video_frozen=True)
 
 
 def detect(features, rules=PRE_OEP, *args, **kw):
@@ -381,7 +382,7 @@ def test_rules_are_tunable_and_frozen():
     assert (r.face_min_h, r.face_min_score, r.multi_face_min_s, r.static_face_s, r.static_face_move_rel) == (
         0.08, 0.6, 5.0, 30.0, 0.05)
     assert (r.track_link_rel, r.track_link_gap_rel, r.track_gap_s) == (0.5, 1.0, 2.0)
-    assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.5, 3, 3)  # phone_k 2 -> 3 (OEP 27/11)
+    assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.6, 3, 3)  # phone_k 2 -> 3 (OEP 27/11); 0.6: D-FINE-S (30/11)
     assert (r.gaze_baseline_s, r.gaze_yaw_deg, r.gaze_pitch_deg, r.eye_h_thresh, r.eye_v_thresh) == (
         60.0, 28.0, 22.0, 0.4, 0.4)  # eyes 0.35 -> 0.4 (OEP 27/11)
     assert (r.gaze_enter_s, r.gaze_exit_s, r.face_absent_s, r.low_light_mean) == (5.0, 1.0, 5.0, 40.0)  # entry 3 -> 5
@@ -418,6 +419,15 @@ def test_shipped_defaults_phone_needs_3_of_3():
     for sc in (0.7, 0.7, 0.7):
         s.add(DT, phone_score=sc).add(0.75)
     assert only(_detect(s.add(2.0).frames), "phone_detected").counted is True
+
+
+def test_shipped_defaults_phone_score_060():
+    # D-FINE-S (30/11): 0.6 chosen on OEP and our own clips (README, "Đổi model điện thoại")
+    for sc, want in ((0.58, []), (0.6, ["phone_detected"])):
+        s = Stream().warm(4.0)
+        for _ in range(3):
+            s.add(DT, phone_score=sc).add(0.75)
+        assert kinds(_detect(s.add(2.0).frames)) == want
 
 
 def test_shipped_defaults_face_absent_and_frozen_listed_not_counted():

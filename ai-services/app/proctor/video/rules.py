@@ -65,7 +65,7 @@ class VideoRules:
     #                               again only by a face back at its last place (a poster the candidate leaned in front of)
     track_relink_rel: float = 0.1  # (Claude chọn) "its last place": within this x the track's median face height
     # phone
-    phone_min_score: float = 0.5  # (Claude chọn)
+    phone_min_score: float = 0.6  # D-FINE-S (30/11): OEP 1.24 false events/10 min, 11/15 phone intervals (README)
     phone_k: int = 3  # (chỉnh theo OEP 27/11, in-sample) at least k of the last n detector results above phone_min_score. Was 2: false phone
     #                  events on OEP 10 -> 3, but 7 intervals that only the phone caught were lost (README, vòng 1b)
     phone_n: int = 3  # (Claude chọn)

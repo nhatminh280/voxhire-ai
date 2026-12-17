@@ -93,7 +93,7 @@ def _opts(name: str) -> list[Opt]:
                            (m, sc, h, st), default=(m, sc, h, st) == (5.0, 0.6, 0.08, 30.0)))
     elif name == "sp":
         for (k, n), sc in itertools.product(((1, 1), (2, 2), (2, 3), (3, 3), (3, 4)), (0.4, 0.5, 0.6, 0.7, 0.8)):
-            out.append(Opt(f"{k}/{n} kết quả ≥ {sc:g}", (k, n, sc), default=(k, n, sc) == (3, 3, 0.5)))
+            out.append(Opt(f"{k}/{n} kết quả ≥ {sc:g}", (k, n, sc), default=(k, n, sc) == (3, 3, 0.6)))
     else:
         raise ValueError(name)
     out.append(Opt("tắt", off=True))

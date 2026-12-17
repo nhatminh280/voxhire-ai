@@ -24,6 +24,14 @@ COPY ai-services/requirements.txt .
 # Slow or flaky networks (the home server's Wi-Fi): pip keeps what it downloaded in a BuildKit cache mount, so a
 # retried build resumes instead of starting over (the cache is not part of the image); 120 s timeout, 10 retries.
 RUN --mount=type=cache,target=/root/.cache/pip env -u PIP_NO_CACHE_DIR pip install --timeout 120 --retries 10 -r requirements.txt
+# ORT_GPU=1 (docker-compose.gpu.yml): the same onnxruntime version with CUDA, plus the CUDA / cuDNN wheels it loads, so
+# the proctor phone model can run on an NVIDIA GPU (PROCTOR_PHONE_DEVICE=cuda). It still runs every model on the CPU when
+# no GPU is passed in. About 3 GB larger.
+ARG ORT_GPU=0
+RUN --mount=type=cache,target=/root/.cache/pip if [ "$ORT_GPU" = "1" ]; then \
+      ORT="$(pip show onnxruntime | sed -n 's/^Version: //p')" && pip uninstall -y onnxruntime \
+      && env -u PIP_NO_CACHE_DIR pip install --timeout 120 --retries 10 "onnxruntime-gpu[cuda,cudnn]==$ORT"; \
+    fi
 
 # Pre-download model assets (incl. the multilingual turn detector) so the
 # interview-agent starts without network access. The generic download-files
@@ -50,9 +58,9 @@ RUN for i in 1 2 3; do python scripts/fetch_voice_model.py --out /app/voice_mode
 ENV PROCTOR_VOICE_MODEL=/app/voice_model/voice_embed.onnx
 
 # Vision models for the server-side video review of proctored phases (MediaPipe FaceLandmarker, BlazeFace short range,
-# EfficientDet-Lite2; all Apache 2.0, LICENSE-vision_models.txt is written next to them; never committed). Pinned sha256 in
-# the script. A failed fetch never fails the build: the server video check is then off ("not checked"). Docker caches a
-# failed step too: if the build log shows "vision models: not fetched", rebuild this stage with --no-cache.
+# D-FINE-S ONNX for the phone; all Apache 2.0, LICENSE-vision_models.txt is written next to them; never committed).
+# Pinned sha256 in the script. A failed fetch never fails the build: the server video check is then off ("not checked").
+# Docker caches a failed step too: if the build log shows "vision models: not fetched", rebuild this stage with --no-cache.
 COPY ai-services/scripts/fetch_vision_models.py ./scripts/fetch_vision_models.py
 RUN for i in 1 2 3; do python scripts/fetch_vision_models.py --dest /app/vision_model && exit 0; sleep 10; done; \
     echo "vision models: not fetched, server video check off"
@@ -61,8 +69,8 @@ ENV PROCTOR_VISION_MODEL_DIR=/app/vision_model
 COPY ai-services/app ./app
 COPY ai-services/mock ./mock
 
-# Smoke check: when the vision models were fetched, load them once (MediaPipe + its system libraries). A failure prints
-# one line and never fails the build: the server video check is then off ("not checked").
+# Smoke check: when the vision models were fetched, load them once (MediaPipe + its system libraries, onnxruntime).
+# A failure prints one line and never fails the build: the server video check is then off ("not checked").
 RUN if [ -d /app/vision_model ]; then \
       python -c "from app.proctor.video.features import VisionModels as V; import sys; sys.exit(0 if V.load('/app/vision_model') is not None else 1)" \
         && echo "vision models: load check ok" \

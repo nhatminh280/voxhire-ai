@@ -1,4 +1,4 @@
-"""Tải 3 mô hình MediaPipe cho bước xem lại video ở server lúc build image; không commit kết quả.
+"""Tải 3 mô hình cho bước xem lại video ở server lúc build image (2 của MediaPipe, 1 D-FINE-S); không commit kết quả.
 
 Chỉ thư viện chuẩn, không import `app` (chạy được trước khi app/ được chép vào image). Mỗi file có sha256 đã ghim; lệch
 thì thoát mã 1 và không ghi gì (không để lại file cụt, ghi file tạm rồi os.replace). Thiếu một file thì dịch vụ coi như
@@ -10,9 +10,12 @@ Mô hình (Claude chọn) và giấy phép: tất cả Apache License 2.0, dùng
                                         V2" ghi "LICENSED UNDER Apache License, Version 2.0"; HF litert-community ghi apache-2.0.
   blaze_face_short_range.tflite 0.23 MB BlazeFace tầm gần (mặt trong ảnh gần như chính diện, webcam); thẻ "MediaPipe
                                         BlazeFace Model Card (Short Range)" ghi Apache License, Version 2.0.
-  efficientdet_lite2.tflite   12.1 MB   EfficientDet-Lite2 float16 trên COCO (có lớp "cell phone"); trang HF
-                                        litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite2 ghi apache-2.0 (cùng
-                                        sha256 với bản trên storage.googleapis.com).
+  dfine_s_coco.onnx           41.5 MB   D-FINE-S trên COCO (có lớp "cell phone"), bản ONNX của
+                                        onnx-community/dfine_s_coco-ONNX (base_model ustc-community/dfine_s_coco, nay
+                                        là ustc-community/dfine-small-coco: HF ghi apache-2.0; mã gốc Peterande/D-FINE:
+                                        Apache 2.0). Ghim theo commit của repo ONNX.
+                                        Thay EfficientDet-Lite2 từ 30/11: bắt điện thoại lộ góc và trên OEP tốt hơn hẳn
+                                        (__document__/proctor-video/README.md, "Đổi model điện thoại").
 
 Dùng: python scripts/fetch_vision_models.py --dest <thư mục>  ->  3 file mô hình + LICENSE-vision_models.txt
 """
@@ -28,22 +31,25 @@ _BASE = "https://storage.googleapis.com/mediapipe-models"
 MODEL_FILES = {
     "face_landmarker.task": f"{_BASE}/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
     "blaze_face_short_range.tflite": f"{_BASE}/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
-    "efficientdet_lite2.tflite": f"{_BASE}/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite",
+    "dfine_s_coco.onnx": "https://huggingface.co/onnx-community/dfine_s_coco-ONNX/resolve/"
+                         "a3cf03147a9b86c78475139115c8ac142577352d/onnx/model.onnx",
 }
 MODEL_SHA256 = {
     "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
     "blaze_face_short_range.tflite": "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f",
-    "efficientdet_lite2.tflite": "5d4ebec1029bc9907aeadb9e7b4ac9cb1da6a19d01ad375210a9ae18ba173302",
+    "dfine_s_coco.onnx": "cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238",
 }
-MODEL_MAX_BYTES = 20_000_000  # the biggest pinned file is ~12.1 MB; refuse anything much bigger before reading it all
+MODEL_MAX_BYTES = 50_000_000  # the biggest pinned file is ~41.5 MB; refuse anything much bigger before reading it all
 LICENSE_FILE = "LICENSE-vision_models.txt"
 LICENSE_TEXT = (
-    "Models: face_landmarker.task, blaze_face_short_range.tflite, efficientdet_lite2.tflite (MediaPipe, Google)\n"
+    "Models: face_landmarker.task, blaze_face_short_range.tflite (MediaPipe, Google); dfine_s_coco.onnx (D-FINE-S, "
+    "COCO weights by ustc-community, ONNX export by onnx-community)\n"
     "License: Apache License, Version 2.0, https://www.apache.org/licenses/LICENSE-2.0\n"
     "Basis: the model cards 'MediaPipe BlazeFace Model Card (Short Range)', 'Model Card MediaPipe Face Mesh V2' and "
     "'Model Card Blendshape V2' (storage.googleapis.com/mediapipe-assets) state 'LICENSED UNDER Apache License, Version "
-    "2.0'; huggingface.co/litert-community/MediaPipe-FaceLandmarker and "
-    "litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite2 list apache-2.0.\n"
+    "2.0'; huggingface.co/litert-community/MediaPipe-FaceLandmarker lists apache-2.0. "
+    "D-FINE: github.com/Peterande/D-FINE (Apache-2.0); huggingface.co/ustc-community/dfine-small-coco lists apache-2.0; "
+    "huggingface.co/onnx-community/dfine_s_coco-ONNX is its ONNX export (base_model ustc-community/dfine_s_coco).\n"
     "Changes: none, files are used as downloaded.\n"
 )
 TIMEOUT = 120

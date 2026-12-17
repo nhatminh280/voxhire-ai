@@ -42,10 +42,13 @@ psycopg-pool==3.3.3
 kaldi-native-fbank==1.23.3
 
 # Proctoring: server-side video review. PyAV decodes the browser's webm recordings (already pulled in by livekit-agents,
-# pinned here to the tested version); MediaPipe Tasks runs the face / landmark / phone models on CPU (models are fetched
-# at image build by scripts/fetch_vision_models.py, never committed).
+# pinned here to the tested version); MediaPipe Tasks runs the face / landmark models and onnxruntime (from
+# livekit-agents, see above) the D-FINE-S phone model, on CPU (models are fetched at image build by
+# scripts/fetch_vision_models.py, never committed). onnxruntime is pinned to the version the phone scores and the CPU
+# cost were measured with (30/11).
 av==19.0.2
 mediapipe==1.2.3
+onnxruntime==1.32.0
 # mediapipe's own dependencies, pinned to the tested versions. opencv-contrib-python stays (mediapipe requires it; it is
 # the non-headless build, hence libgl1 + libglib in the Dockerfile). numpy, matplotlib and certifi are already pinned or
 # pulled in above.

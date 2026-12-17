@@ -41,7 +41,7 @@ from typing import Callable, Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.proctor.video.features import FaceBox, FrameFeatures, VisionModels, extract  # noqa: E402
+from app.proctor.video.features import OBJECT_FILE, FaceBox, FrameFeatures, VisionModels, extract  # noqa: E402
 from app.proctor.video.frames import iter_frames  # noqa: E402
 from app.proctor.video.rules import VideoRules, detect  # noqa: E402
 from evaluation.proctor_video import diagnostics, oep  # noqa: E402
@@ -298,7 +298,7 @@ def run_clip(clip: Path, labels: Path, models: VisionModels, rules: VideoRules =
              profile: str = "standard", tol_s: float = 2.0, cache: Path | None = None) -> VideoResult:
     """One own clip with hand-written labels."""
     meta = {"video": Path(clip).name, "size": Path(clip).stat().st_size, "face_floor": DETECTOR_FLOOR, "fps": rules.fps,
-            "phone_every": rules.phone_every}
+            "phone_every": rules.phone_every, "phone_model": OBJECT_FILE}
     cached = load_features(cache / f"{Path(clip).stem}.json.gz", meta) if cache else None
     feats, perf = cached or extract_features(Path(clip), models, rules)
     if cache and not cached:
@@ -320,7 +320,7 @@ def run_oep(root: Path, subjects: set[int] | None, models: VisionModels | None, 
             continue
         gt = oep.load_gt(d)
         meta = {"video": w.path.name, "size": w.path.stat().st_size, "face_floor": DETECTOR_FLOOR, "fps": rules.fps,
-                "phone_every": rules.phone_every}
+                "phone_every": rules.phone_every, "phone_model": OBJECT_FILE}
         cached = load_features(cache / f"{d.name}.json.gz", meta) if cache else None
         if cached:
             feats, perf = cached
