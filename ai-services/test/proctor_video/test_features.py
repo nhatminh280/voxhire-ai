@@ -361,3 +361,35 @@ def test_real_phone_model_io_matches_the_code():
     logits = s.run(["logits"], {"pixel_values": phone_input(np.full((480, 640, 3), 128, dtype=np.uint8))})[0][0]
     assert logits.shape == (300, 80)
     assert phone_score_from_logits(logits) < 0.5  # a flat grey frame is not a phone
+
+
+@pytest.mark.parametrize("device", ["", "cpu", "CPU", "nonsense"])
+def test_phone_model_stays_on_the_cpu_unless_cuda_is_asked(device):
+    from app.proctor.video.features import phone_providers
+
+    assert phone_providers(device, available=["CUDAExecutionProvider", "CPUExecutionProvider"]) == ["CPUExecutionProvider"]
+
+
+@pytest.mark.parametrize("device", ["cuda", "GPU", " cuda "])
+def test_phone_model_uses_the_gpu_when_cuda_is_asked_and_available(device):
+    from app.proctor.video.features import phone_providers
+
+    assert phone_providers(device, available=["CUDAExecutionProvider", "CPUExecutionProvider"]) == [
+        "CUDAExecutionProvider", "CPUExecutionProvider"]
+
+
+def test_phone_model_falls_back_to_the_cpu_without_a_cuda_provider(caplog):
+    from app.proctor.video.features import phone_providers
+
+    with caplog.at_level("WARNING"):
+        assert phone_providers("cuda", available=["CPUExecutionProvider"]) == ["CPUExecutionProvider"]
+    assert "no CUDA provider" in caplog.text
+
+
+def test_phone_device_comes_from_the_environment(monkeypatch):
+    from app.proctor.video.features import PHONE_DEVICE_ENV, phone_providers
+
+    monkeypatch.setenv(PHONE_DEVICE_ENV, "cuda")
+    assert phone_providers(available=["CUDAExecutionProvider", "CPUExecutionProvider"])[0] == "CUDAExecutionProvider"
+    monkeypatch.delenv(PHONE_DEVICE_ENV)
+    assert phone_providers(available=["CUDAExecutionProvider", "CPUExecutionProvider"]) == ["CPUExecutionProvider"]

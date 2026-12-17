@@ -1,4 +1,7 @@
-"""Per-frame features for the server-side proctor check (MediaPipe Tasks in IMAGE mode + onnxruntime, CPU).
+"""Per-frame features for the server-side proctor check (MediaPipe Tasks in IMAGE mode + onnxruntime).
+
+MediaPipe runs on the CPU. The phone model runs on the GPU when PROCTOR_PHONE_DEVICE=cuda and the image has
+onnxruntime-gpu (docker-compose.gpu.yml), otherwise on the CPU.
 
 Three models, fetched at image build by scripts/fetch_vision_models.py (Apache 2.0, never committed):
   - FaceLandmarker (num_faces=1, blendshapes and transformation matrix on): head pose and eye direction;
@@ -33,6 +36,7 @@ OBJECT_FILE = "dfine_s_coco.onnx"
 PHONE_CLASS = 67  # "cell phone" in the 80-class COCO order of D-FINE's logits (config id2label)
 PHONE_INPUT = 640  # the model's square input; smaller inputs were faster but missed more corners (README)
 PHONE_THREADS = 2  # = pool.MAX_CPUS: the analysis child is pinned to that many CPUs
+PHONE_DEVICE_ENV = "PROCTOR_PHONE_DEVICE"  # cuda | cpu (default)
 PHONE_SCORE_FLOOR = 0.2  # (Claude chọn) the detector reports from here so the rules can pick the threshold (phone_min_score)
 FACE_MIN_SCORE = 0.6  # = VideoRules.face_min_score: the face detector's own cut-off, set explicitly (its default is 0.5)
 MIN_LID_OPEN = 0.15  # (Claude chọn) lid gap / eye width below this: eye closed, no vertical iris offset
@@ -305,6 +309,30 @@ def phone_score_from_logits(logits: np.ndarray) -> float:
     return score if score >= PHONE_SCORE_FLOOR else 0.0
 
 
+def phone_providers(device: str | None = None, available: Sequence[str] | None = None) -> list[str]:
+    """onnxruntime providers for the phone model. `cuda` (or `gpu`): the GPU first, the CPU for any op it lacks; when
+    this onnxruntime has no CUDA provider (CPU package, no GPU passed to the container) a warning and the CPU. Anything
+    else: the CPU. `device` defaults to PROCTOR_PHONE_DEVICE."""
+    if device is None:
+        device = os.environ.get(PHONE_DEVICE_ENV, "")
+    if device.strip().lower() not in ("cuda", "gpu"):
+        return ["CPUExecutionProvider"]
+    if available is None:
+        import onnxruntime
+
+        preload = getattr(onnxruntime, "preload_dlls", None)  # CUDA / cuDNN from the nvidia-* wheels (onnxruntime-gpu)
+        if preload is not None:
+            try:
+                preload()
+            except Exception as exc:  # missing libraries: the provider check below then fails over to the CPU
+                logger.warning("phone model: CUDA libraries not loaded (%s)", type(exc).__name__)
+        available = onnxruntime.get_available_providers()
+    if "CUDAExecutionProvider" in available:
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    logger.warning("phone model: %s=%s but this onnxruntime has no CUDA provider, using the CPU", PHONE_DEVICE_ENV, device)
+    return ["CPUExecutionProvider"]
+
+
 def _load_models(model_dir: str, face_min_score: float = FACE_MIN_SCORE) -> VisionModels:
     import mediapipe as mp
     import onnxruntime
@@ -334,7 +362,8 @@ def _load_models(model_dir: str, face_min_score: float = FACE_MIN_SCORE) -> Visi
     # no busy-waiting between calls: the idle phone threads would otherwise spin on the CPUs MediaPipe needs
     opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
     phone = onnxruntime.InferenceSession(os.path.join(model_dir, OBJECT_FILE), sess_options=opts,
-                                         providers=["CPUExecutionProvider"])
+                                         providers=phone_providers())
+    logger.info("phone model: D-FINE-S on %s", "GPU" if phone.get_providers()[0] == "CUDAExecutionProvider" else "CPU")
 
     def image(rgb: np.ndarray):
         return mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
