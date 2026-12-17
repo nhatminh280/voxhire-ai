@@ -96,7 +96,7 @@ def test_oa_never_takes_llm_numbers_and_still_gets_a_comment():
         SheetColumn(name=ScoreColumn.collaboration, score=5, assessed=True, rationale="x"),
     ])
     llm = FakeLlm(liar)
-    contract = LiveInspector(llm=llm).evaluate_session(oa())
+    contract = LiveInspector(llm=llm, code_review=False).evaluate_session(oa())  # the code review: its own tests
     cols = {c.name: c for c in contract.scorecard.competencies}
     assert cols["technical_depth"].score == pytest.approx(2.5)
     assert cols["problem_solving"].score == pytest.approx(4.4)

@@ -1,4 +1,5 @@
-"""Bridge for the team backend: follow-up questions, the screening evaluation and question suggestions on the AI services.
+"""Bridge for the team backend: follow-up questions, the screening evaluation, the OA code review and question
+suggestions on the AI services.
 
 Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
 A decision that cannot be made is still a 200 with ``kind="none"``; ``reason`` says why: ``decided`` (a real
@@ -18,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
+from app.agents.bridge.code_review import CodeReviewIn, review_team_oa
 from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
 from app.agents.bridge.suggest import MAX_ID_CHARS, suggest_for_session
@@ -36,6 +38,11 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
+# The OA code review (#78) runs after the OA report is written (a background job); the backend waits 120 s, every
+# review call ends 100 s after submit (agents/bridge/code_review.py), so a 503 comes before the backend gives up.
+CODE_REVIEW_TIMEOUT_S = 110.0
+# Its own pool: a review must never queue behind a screening grade, nor hold the follow-ups' default executor
+_CODE_REVIEW_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-code-review")
 # HR waits for the suggestion. Every model call is bounded by SUGGEST_DEADLINE_S counted from the request's arrival
 # (queue time included, see agents/bridge/suggest.py): a request that queued runs shorter, never past it, and a thread
 # left after a 503 ends by itself within seconds. SUGGEST_TIMEOUT_S (the route's own cap) sits 5 s above for the parse
@@ -153,6 +160,28 @@ async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
     if report is None:
         return Response(status_code=204)
     return report
+
+
+@router.post("/code-review", response_model=None)
+async def code_review(body: CodeReviewIn) -> Any:
+    """The Inspector's review of each OA coding task with code (#78); it never changes a score.
+
+    200 ``{"prompt_version", "reviews": [...]}`` (a task whose review failed is left out); 204 when there is nothing to
+    review (no task with code, ``ORCH_CODE_REVIEW`` off, or the mock LLM provider); 503 on any failure or timeout (the
+    report stays without a review). Logs carry the error type only, never code."""
+    try:
+        job = functools.partial(review_team_oa, body, submitted_at=time.monotonic())  # the wait for a worker counts
+        result = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(_CODE_REVIEW_POOL, job),
+                                        CODE_REVIEW_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("bridge code review: timeout")
+        raise HTTPException(status_code=503, detail="code_review_unavailable") from None
+    except Exception as exc:  # noqa: BLE001 - the report stays without a review
+        logger.warning("bridge code review: failed error=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="code_review_unavailable") from None
+    if result is None:
+        return Response(status_code=204)
+    return result
 
 
 class SuggestQuestionsIn(SuggestRequest):

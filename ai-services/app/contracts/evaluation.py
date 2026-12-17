@@ -106,6 +106,41 @@ class QuestionScore(BaseModel):
     evidence: str | None = Field(None, description="Quote; must appear in transcript.")
 
 
+class CodeSnippet(BaseModel):
+    """A piece of the candidate's own code the review points at, with a short note."""
+
+    code: str = Field(..., min_length=1, description="Copied from the problem's final code; checked by the Inspector.")
+    note: str = ""
+
+
+class ProblemCodeReview(BaseModel):
+    """The Inspector's grounded review of one OA coding problem (#78). Descriptive only: it carries no score and never
+    changes one (the test runner's score is the number of record)."""
+
+    problem_id: str
+    approach: str = ""
+    quality: str = ""
+    failure_cause: str = ""  # the likely cause of failing tests; empty when every test passed or nothing ran
+    snippets: list[CodeSnippet] = Field(default_factory=list)
+
+
+def _valid_rows(model: type[BaseModel], value: Any, what: str) -> list[Any]:
+    """Rows of ``value`` that validate as ``model``; a bad row is dropped alone and only the count is logged."""
+    if not isinstance(value, (list, tuple)):
+        if value is not None:
+            logger.info("%s is not a list: dropped=all", what)
+        return []
+    rows: list[Any] = []
+    for row in value:
+        try:
+            rows.append(model.model_validate(row))
+        except ValidationError:
+            pass
+    if len(rows) != len(value):
+        logger.info("%s rows dropped: dropped=%d kept=%d", what, len(value) - len(rows), len(rows))
+    return rows
+
+
 class EvaluationContract(BaseModel):
     """Output of the Inspector: a content-only scorecard.
 
@@ -123,6 +158,15 @@ class EvaluationContract(BaseModel):
     report_markdown: dict[str, str] = Field(default_factory=dict)  # {"vi": ..., "en": ...}
     # v2 screening + ai: a score per asked HR question (does not enter the overall score). Empty for an older result.
     question_scores: list[QuestionScore] = Field(default_factory=list)
+    # v2 oa: the Inspector's code review, one per problem that had code (#78). Never enters a score. Empty when the
+    # review is off, failed, or for an older result.
+    code_reviews: list[ProblemCodeReview] = Field(default_factory=list)
+
+    @field_validator("code_reviews", mode="before")
+    @classmethod
+    def _drop_bad_code_reviews(cls, value: Any) -> list[ProblemCodeReview]:
+        """A review is auxiliary: one that does not validate is dropped alone, never the whole result."""
+        return _valid_rows(ProblemCodeReview, value, "code_reviews")
 
     @field_validator("question_scores", mode="before")
     @classmethod

@@ -157,6 +157,48 @@ def cv_analysis_enabled(env: Mapping[str, str]) -> bool:
     raise ValueError(f"ORCH_CV_ANALYSIS must be 1, true, on, 0, false or off, got {raw!r}")
 
 
+def code_review_enabled(env: Mapping[str, str]) -> bool:
+    """``ORCH_CODE_REVIEW`` (#78): whether the Inspector writes a per-problem review of an online assessment's code
+    (the review never changes a score). ON BY DEFAULT, and it costs one extra LLM call (the ``inspector`` model) per OA
+    problem that has code, on both paths: the Orchestrator's grade and the backend's ``/bridge/code-review``. Empty,
+    ``1``, ``true`` or ``on`` is on; ``0``, ``false`` or ``off`` is off, any case. Any other value is a ``ValueError``
+    that names the variable (the Orchestrator and the AI services refuse to start)."""
+    raw = env.get("ORCH_CODE_REVIEW", "").strip()
+    value = raw.lower()
+    if value in ("", "1", "true", "on"):
+        return True
+    if value in ("0", "false", "off"):
+        return False
+    raise ValueError(f"ORCH_CODE_REVIEW must be 1, true, on, 0, false or off, got {raw!r}")
+
+
+CODE_REVIEW_BUDGET_S = 45.0  # ORCH_CODE_REVIEW_BUDGET_S default
+
+
+def code_review_budget_s(env: Mapping[str, str]) -> float:
+    """``ORCH_CODE_REVIEW_BUDGET_S`` (#78): how long the Orchestrator's grade may wait for the code reviews of one OA,
+    all problems together (they run at once); the review is skipped when less time is left. ``CODE_REVIEW_BUDGET_S``
+    (45) when empty or blank; a bad value (not seconds > 0) is a ``ValueError`` that names the variable."""
+    raw = env.get("ORCH_CODE_REVIEW_BUDGET_S", "").strip()
+    if not raw:
+        return CODE_REVIEW_BUDGET_S
+    try:
+        value = float(raw)
+        if not 0 < value < float("inf"):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_CODE_REVIEW_BUDGET_S must be seconds > 0, got {raw!r}") from None
+    return value
+
+
+def check_code_review_env(env: Mapping[str, str]) -> None:
+    """Both code-review settings are valid (``code_review_enabled``, ``code_review_budget_s``): a ``ValueError`` that
+    names the variable otherwise. Called at start, so a typo stops the server instead of silently turning the review
+    off at every OA."""
+    code_review_enabled(env)
+    code_review_budget_s(env)
+
+
 class GraderSettings(BaseModel):
     """v2 grading queue (plan đợt 3, Task 6): how many sessions are graded at once and how each attempt is bounded."""
 

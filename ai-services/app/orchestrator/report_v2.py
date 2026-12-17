@@ -19,6 +19,9 @@ What comes from where:
   grader's ``score`` (0 to 5, ``None`` when it sent none), ``rationale`` and ``citations`` (checked like the criteria's);
   a row with an unknown or repeated id or for a question not asked is dropped. They do not enter ``overall`` or
   ``verdict``. Any other session ignores ``question_scores``.
+* ``sections["coding"]`` of an ``oa`` session gives a problem with code the Inspector's ``ai_review`` (approach, quality,
+  likely failure cause, snippets checked against that code) when the grader sent one. It never enters ``overall`` or
+  ``verdict``: the judge's score stays the number of record.
 * ``integrity`` is built from the proctoring marks and HR's calls (``build_integrity``), never from the grader, and it has
   no say in any score (``affects_score`` is false).
 * ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria. The
@@ -180,6 +183,19 @@ def _question_fields(row: QuestionScore | None, evidence: SessionEvidence) -> di
             "citations": [c.model_dump(mode="json") for c in _citations(row.evidence, evidence)]}
 
 
+def _code_reviews(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, dict[str, Any]]:
+    """The Inspector's code review (#78) per problem id of an oa session: the first review of a problem that is in the
+    evidence and has code. Descriptive only (``ai_review`` next to the judge result): no score reads it."""
+    if evidence.session_type != "oa":
+        return {}
+    with_code = {item.problem_id for item in evidence.coding if (item.final_code or "").strip()}
+    out: dict[str, dict[str, Any]] = {}
+    for review in evaluation.code_reviews:
+        if review.problem_id in with_code and review.problem_id not in out:
+            out[review.problem_id] = review.model_dump(mode="json", exclude={"problem_id"})
+    return out
+
+
 def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, Any]:
     """The part that differs by ``report_type`` (8.2). Descriptive: it carries what the session recorded and the
     grader's remarks. In a screening where the AI asks (``mode`` ai) each asked question also has the grader's score,
@@ -188,12 +204,14 @@ def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict
     card = evaluation.scorecard
     out: dict[str, Any] = {}
     if evidence.session_type in ("oa", "human") and evidence.coding:
+        reviews = _code_reviews(evaluation, evidence)
         out["coding"] = [{
             "problem_id": item.problem_id, "version": item.version, "title": item.title, "language": item.language,
             "closed_reason": item.closed_reason,
             "judge": None if item.judge is None else {
                 "status": item.judge.status, "score": item.judge.score, "judge_version": item.judge.judge_version,
                 "groups": {name: {"passed": g.passed, "total": g.total} for name, g in item.judge.groups.items()}},
+            **({"ai_review": reviews[item.problem_id]} if item.problem_id in reviews else {}),
         } for item in evidence.coding]
         if card.coding_eval is not None:
             out["code_review"] = card.coding_eval.model_dump(mode="json")
