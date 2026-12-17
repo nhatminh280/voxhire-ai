@@ -1,6 +1,6 @@
 // Candidate list as a table: the latest score of a case, sorting, and the filters the overview links to
 // (/interviews?need=<code>&position=<key>). Pure; the page keeps sort and filters in the URL.
-import { caseNeeds, normPosition } from './metrics.js'
+import { caseNeeds, positionKey } from './metrics.js'
 
 export function latestScore(c) {
   const ss = (c.sessions || []).filter((s) => typeof s.score === 'number')
@@ -27,5 +27,5 @@ export function sortCases(cases, key, dir) {
 }
 
 export function filterCases(cases, { need, position } = {}) {
-  return cases.filter((c) => (!need || caseNeeds(c).includes(need)) && (!position || normPosition(c.position) === position))
+  return cases.filter((c) => (!need || caseNeeds(c).includes(need)) && (!position || positionKey(c.position) === position))
 }

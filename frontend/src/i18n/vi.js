@@ -12,22 +12,23 @@ export default {
     candidates: 'Ứng viên', new: 'Tạo mới', bank: 'Ngân hàng câu hỏi', account: 'Tài khoản', signOut: 'Đăng xuất', mailInbox: 'Hộp thư ↗',
   },
   dash: {
+    cohort: 'Tính trên ứng viên được thêm trong {days} ngày qua', cohortAll: 'Tính trên toàn bộ ứng viên',
     title: 'Tổng quan tuyển dụng', allPositions: 'Tất cả vị trí', noPosition: 'Chưa ghi vị trí', positionFilter: 'Lọc theo vị trí',
     needs: {
       title: 'Việc đang chờ bạn', none: 'Hiện không có việc nào chờ bạn.',
-      evaluation_pending: 'vòng chờ chấm', reschedule_requested: 'yêu cầu đổi lịch', expired: 'lời mời hết hạn',
-      ai_needs_hr: 'phiên AI cần bạn quyết', decision_missing: 'hồ sơ chờ chốt kết quả', awaiting_close: 'hồ sơ trượt chờ đóng',
-      outcome_mail_failed: 'email kết quả gửi lỗi',
+      evaluation_pending: 'vòng chờ chấm', reschedule_requested: { one: 'yêu cầu đổi lịch', other: 'yêu cầu đổi lịch' }, expired: { one: 'lời mời hết hạn', other: 'lời mời hết hạn' },
+      ai_needs_hr: { one: 'phiên AI cần bạn quyết', other: 'phiên AI cần bạn quyết' }, decision_missing: { one: 'hồ sơ chờ chốt kết quả', other: 'hồ sơ chờ chốt kết quả' }, awaiting_close: 'hồ sơ trượt chờ đóng',
+      outcome_mail_failed: { one: 'email kết quả gửi lỗi', other: 'email kết quả gửi lỗi' },
     },
     kpi: {
       new: 'Ứng viên mới', inProgress: 'Đang trong quy trình', hired: 'Đã tuyển', days: 'Thời gian ra quyết định',
-      vsPrev: '{d} so với {n} ngày trước đó', drafts: 'kèm {n} hồ sơ nháp chưa gửi', hireRate: 'Tỉ lệ tuyển {pct} · {r} từ chối',
+      vsPrev: '{d} so với {n} ngày trước đó', drafts: { one: 'kèm 1 hồ sơ nháp chưa gửi', other: 'kèm {n} hồ sơ nháp chưa gửi' }, hireRate: 'Tỉ lệ tuyển {pct} · {r} từ chối',
       daysValue: '{d} ngày', daysSub: 'trung vị, tính từ ngày thêm ứng viên', daysFew: 'hiện khi đã chốt đủ 3 hồ sơ',
     },
     funnel: {
-      title: 'Phễu tuyển dụng theo vòng', sub: '{n} ứng viên được thêm trong {days} ngày qua', subAll: 'Toàn bộ {n} ứng viên',
+      title: 'Phễu tuyển dụng theo vòng', sub: { one: '1 ứng viên được thêm trong {days} ngày qua', other: '{n} ứng viên được thêm trong {days} ngày qua' }, subAll: { one: 'Toàn bộ 1 ứng viên', other: 'Toàn bộ {n} ứng viên' },
       round: 'Vòng {n}', counts: '{entered} tham gia · {passed} đạt · {failed} trượt · {waiting} đang chờ',
-      skipped: '{n} bỏ qua vòng này', canceled: '{n} lời mời đã huỷ', rate: 'tỉ lệ đạt', rateDays: 'tỉ lệ đạt · trung vị {d} ngày',
+      skipped: '{n} bỏ qua vòng này', canceled: { one: '1 lời mời đã huỷ', other: '{n} lời mời đã huỷ' }, rate: 'tỉ lệ đạt', rateDays: 'tỉ lệ đạt · trung vị {d} ngày',
       end: 'Kết quả', hired: 'Được tuyển', hiredSub: 'người', lPass: 'Đạt', lFail: 'Trượt', lWait: 'Đang chờ',
     },
     top: {
@@ -39,7 +40,7 @@ export default {
       title: 'Theo vị trí', empty: 'Chưa có ứng viên nào trong khoảng thời gian này.', position: 'Vị trí', candidates: 'Ứng viên',
       inProgress: 'Trong quy trình', hired: 'Đã tuyển', rejected: 'Từ chối', hireRate: 'Tỉ lệ tuyển', avgScore: 'Điểm TB',
     },
-    integrity: { title: 'Nghi vấn gian lận', confirmed: 'lần đã xác nhận', unreviewed: 'lần chưa xem lại', review: 'Xem trong danh sách ứng viên →' },
+    integrity: { title: 'Nghi vấn gian lận', confirmed: { one: 'lần đã xác nhận', other: 'lần đã xác nhận' }, unreviewed: 'lần chưa xem lại', review: 'Xem trong danh sách ứng viên →' },
     period: { 7: '7 ngày', 30: '30 ngày', 90: '90 ngày', all: 'Toàn bộ' },
   },
   errors: {
@@ -278,12 +279,12 @@ export default {
       caps: 'Đóng hồ sơ', title: 'Hoàn tất…', replaceMail: 'Bạn đã sửa nội dung mail. Thay bằng mẫu của quyết định mới?',
       done: 'Đã đóng hồ sơ · mail: {status}', sendBtn: 'Hoàn tất và gửi', noMailBtn: 'Hoàn tất, không gửi mail', decision: 'Quyết định',
       holdNote: 'Giữ lại chưa phải kết quả cuối — không có bước Hoàn tất.', note: 'Ghi chú nội bộ (không gửi đi)', noteRequired: 'Ghi chú nội bộ (bắt buộc, không gửi đi)',
-      alreadySent: 'Mail kết quả đã được gửi vào {when}.', template: 'mẫu', to: 'Đến:', noEmail: '— hồ sơ chưa có email',
+      alreadySent: 'Mail kết quả đã được gửi vào {when}.', template: 'Mẫu', to: 'Đến:', noEmail: '— hồ sơ chưa có email',
       subject: 'Tiêu đề', body: 'Nội dung (đúng như sẽ gửi — không kèm điểm, nội dung AI hay dữ liệu trung thực)', sendMail: 'Gửi mail cho ứng viên',
       sendMailHint: '(bỏ chọn nếu đã báo qua điện thoại — có ghi nhật ký)',
     },
     preview: {
-      capsQuiz: 'Trắc nghiệm · như ứng viên thấy', capsCoding: 'Lập trình · như ứng viên thấy', answer: 'đáp án', why: 'giải thích',
+      capsQuiz: 'Trắc nghiệm · như ứng viên thấy', capsCoding: 'Lập trình · như ứng viên thấy', answer: 'đáp án', why: 'Giải thích',
       tests: '{tests} test · {hidden} ẩn · ~{min} phút',
     },
     picker: {
@@ -390,7 +391,7 @@ export default {
       emptyNone: 'Chưa có ứng viên nào.', showAll: 'Hiện tất cả', emptySearch: 'Không có kết quả cho “{q}”.',
       empty_action: 'Hiện không có việc cần bạn xử lý.', empty_open: 'Không có ứng viên đang mở.', empty_done: 'Chưa có ứng viên hoàn tất.', empty_all: 'Chưa có ứng viên nào.',
       col: { candidate: 'Ứng viên', progress: 'Tiến độ', next: 'Bước tiếp theo', flags: 'Cảnh báo', score: 'Điểm', created: 'Ngày thêm' },
-      needChip: 'Đang xem: {label}', positionChip: 'Vị trí: {label}', clearFilter: 'Bỏ bộ lọc này',
+      needChip: 'Đang xem: {label}', emptyFilter: 'Không còn ứng viên nào khớp bộ lọc này.', positionChip: 'Vị trí: {label}', clearFilter: 'Bỏ bộ lọc này',
       phases: 'Các giai đoạn', report: 'Báo cáo', flaggedBefore: 'từng bị xác nhận gian lận', interviewedBefore: 'đã phỏng vấn trước đây',
       editDetails: 'Sửa thông tin', closeDetails: 'Đóng thông tin', openPhaseReport: 'Mở báo cáo Giai đoạn {n}', proctored: 'có giám sát',
       aiOff: 'tắt AI', content: 'Nội dung', observersLinks: 'Người quan sát & liên kết', interviewersLinks: 'Người phỏng vấn & liên kết',

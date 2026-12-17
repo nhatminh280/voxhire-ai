@@ -10,7 +10,7 @@ import { useT } from '../i18n/I18nProvider.jsx'
 import DeleteDraft from './case/DeleteDraft.jsx'
 import { nextStep, stepText } from './nextStep.js'
 import { filterCases, latestScore, sortCases } from './caseTable.js'
-import { positionsOf } from './metrics.js'
+import { NO_POSITION, positionsOf } from './metrics.js'
 
 // The live HR alert of the phase running now (phase 1 or 3), with its latest sentence; null otherwise.
 const alertOf = (c) => c.sessions.find((s) => s.risk_alert)?.risk_alert || null
@@ -58,10 +58,12 @@ export default function CaseList() {
     if (f === 'done') return !!c.completed_at
     return true
   }), sort, dir), [cases, f, need, position, sort, dir])
-  const posLabel = useMemo(() => positionsOf(cases || []).find((p) => p.key === position)?.label.trim() || position, [cases, position])
+  const posLabel = useMemo(() => (position === NO_POSITION ? t('dash.noPosition') : positionsOf(cases || []).find((p) => p.key === position)?.label.trim() || position), [cases, position, t])
   const sortBy = (key) => setParam({ sort: key === 'created' ? '' : key, dir: sort === key ? (dir === 'asc' ? '' : 'asc') : (key === 'name' ? 'asc' : '') })
-  const Th = ({ k, col, className = '' }) => (
-    <th className={className} aria-sort={sort === k ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+  // A plain function, not a component: a component defined here would be a new type each render and remount the
+  // header button, dropping keyboard focus after a sort or a live reload.
+  const th = (k, col, className = '') => (
+    <th key={k} className={className} aria-sort={sort === k ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button type="button" className="th-sort" onClick={() => sortBy(k)}>
         {t(`hr.ux.col.${col}`)}<span className="sort-mark" aria-hidden="true">{sort === k ? (dir === 'asc' ? '↑' : '↓') : ''}</span>
       </button>
@@ -85,18 +87,18 @@ export default function CaseList() {
         : shown.length === 0 ? (
           cases.length === 0 && !q
             ? <Empty action={<Button variant="primary" size="sm" onClick={() => nav('/interviews/new')}><Icon name="plus" size={14} />{t('hr.ux.addFirst')}</Button>}>{t('hr.ux.emptyNone')}</Empty>
-            : <Empty action={<Button size="sm" onClick={() => { setFilter('all'); setQ(''); setParam({ need: '', position: '' }) }}>{t('hr.ux.showAll')}</Button>}>{q ? t('hr.ux.emptySearch', { q }) : t(`hr.ux.empty_${f}`)}</Empty>
+            : <Empty action={<Button size="sm" onClick={() => { setFilter('all'); setQ(''); setParam({ need: '', position: '' }) }}>{t('hr.ux.showAll')}</Button>}>{q ? t('hr.ux.emptySearch', { q }) : need || position ? t('hr.ux.emptyFilter') : t(`hr.ux.empty_${f}`)}</Empty>
         ) : (
           <div className="card flush table-wrap">
             <table className="table case-table">
               <thead>
                 <tr>
-                  <Th k="name" col="candidate" />
+                  {th('name', 'candidate')}
                   <th>{t('hr.ux.col.progress')}</th>
-                  <Th k="score" col="score" className="r" />
+                  {th('score', 'score', 'r')}
                   <th>{t('hr.ux.col.next')}</th>
                   <th>{t('hr.ux.col.flags')}</th>
-                  <Th k="created" col="created" className="r hide-sm" />
+                  {th('created', 'created', 'r hide-sm')}
                 </tr>
               </thead>
               <tbody>{shown.map((c) => <CaseRow key={c.id} c={c} onDeleted={load} />)}</tbody>

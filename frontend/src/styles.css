@@ -534,3 +534,5 @@ a.phase-step:hover { text-decoration: none; }
 .chip button { width: 20px; height: 20px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
 .chip button:hover { background: var(--hover); color: var(--text); }
 @media (max-width: 767px) { .hide-sm { display: none; } }
+.sidebar { --focus: 0 0 0 1px var(--sidebar-active), 0 0 0 4px #00E59940; }
+.cohort-note { margin: -10px 0 12px; }

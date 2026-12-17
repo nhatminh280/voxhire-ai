@@ -12,22 +12,23 @@ export default {
     candidates: 'Candidates', new: 'New', bank: 'Question bank', account: 'Account', signOut: 'Sign out', mailInbox: 'Mail inbox ↗',
   },
   dash: {
+    cohort: 'Candidates added in the last {days} days', cohortAll: 'All candidates',
     title: 'Hiring overview', allPositions: 'All positions', noPosition: 'No position', positionFilter: 'Position',
     needs: {
       title: 'Waiting for you', none: 'Nothing is waiting for you.',
-      evaluation_pending: 'to grade', reschedule_requested: 'reschedule requests', expired: 'expired invites',
-      ai_needs_hr: 'AI sessions need your call', decision_missing: 'final decisions', awaiting_close: 'failed, to close',
-      outcome_mail_failed: 'result emails failed',
+      evaluation_pending: 'to grade', reschedule_requested: { one: 'reschedule request', other: 'reschedule requests' }, expired: { one: 'expired invite', other: 'expired invites' },
+      ai_needs_hr: { one: 'AI session needs your call', other: 'AI sessions need your call' }, decision_missing: { one: 'final decision', other: 'final decisions' }, awaiting_close: 'failed, to close',
+      outcome_mail_failed: { one: 'result email failed', other: 'result emails failed' },
     },
     kpi: {
       new: 'New candidates', inProgress: 'In the pipeline', hired: 'Hired', days: 'Time to decision',
-      vsPrev: '{d} vs the previous {n} days', drafts: '+{n} drafts not sent yet', hireRate: '{pct} hire rate · {r} rejected',
+      vsPrev: '{d} vs the previous {n} days', drafts: { one: '+1 draft not sent yet', other: '+{n} drafts not sent yet' }, hireRate: '{pct} hire rate · {r} rejected',
       daysValue: '{d} days', daysSub: 'median, since the candidate was added', daysFew: 'shown once 3 cases are decided',
     },
     funnel: {
-      title: 'Pipeline by round', sub: '{n} candidates added in the last {days} days', subAll: 'All {n} candidates',
+      title: 'Pipeline by round', sub: { one: '1 candidate added in the last {days} days', other: '{n} candidates added in the last {days} days' }, subAll: { one: '1 candidate in total', other: 'All {n} candidates' },
       round: 'Round {n}', counts: '{entered} in · {passed} passed · {failed} failed · {waiting} waiting',
-      skipped: '{n} skipped', canceled: '{n} invites canceled', rate: 'pass rate', rateDays: 'pass rate · {d} days median',
+      skipped: '{n} skipped', canceled: { one: '1 invite canceled', other: '{n} invites canceled' }, rate: 'pass rate', rateDays: 'pass rate · {d} days median',
       end: 'Result', hired: 'Hired', hiredSub: 'hired', lPass: 'Passed', lFail: 'Failed', lWait: 'Waiting',
     },
     top: {
@@ -39,7 +40,7 @@ export default {
       title: 'By position', empty: 'No candidates in this period.', position: 'Position', candidates: 'Candidates',
       inProgress: 'In pipeline', hired: 'Hired', rejected: 'Rejected', hireRate: 'Hire rate', avgScore: 'Avg score',
     },
-    integrity: { title: 'Integrity', confirmed: 'confirmed episodes', unreviewed: 'not reviewed yet', review: 'Review on the candidate list →' },
+    integrity: { title: 'Integrity', confirmed: { one: 'confirmed episode', other: 'confirmed episodes' }, unreviewed: 'not reviewed yet', review: 'Review on the candidate list →' },
     period: { 7: '7 days', 30: '30 days', 90: '90 days', all: 'All time' },
   },
   errors: {
@@ -278,12 +279,12 @@ export default {
       caps: 'Close the case', title: 'Complete…', replaceMail: 'You edited the mail. Replace it with the template for the new decision?',
       done: 'Case completed · mail {status}', sendBtn: 'Complete & send', noMailBtn: 'Complete without mail', decision: 'Decision',
       holdNote: 'Hold is not an outcome — it has no Complete.', note: 'Internal note (never mailed)', noteRequired: 'Internal note (required, never mailed)',
-      alreadySent: 'An outcome mail was already sent on {when}.', template: 'template', to: 'To:', noEmail: '— no email on the case',
+      alreadySent: 'An outcome mail was already sent on {when}.', template: 'Template', to: 'To:', noEmail: '— no email on the case',
       subject: 'Subject', body: 'Body (exactly what will be sent — no scores, AI text or integrity data)', sendMail: 'Send the mail to the candidate',
       sendMailHint: '(untick if already told by phone — logged)',
     },
     preview: {
-      capsQuiz: 'Quiz · as the candidate sees it', capsCoding: 'Coding · as the candidate sees it', answer: 'answer', why: 'why',
+      capsQuiz: 'Quiz · as the candidate sees it', capsCoding: 'Coding · as the candidate sees it', answer: 'answer', why: 'Why',
       tests: '{tests} tests · {hidden} hidden · ~{min} min',
     },
     picker: {
@@ -389,7 +390,7 @@ export default {
       emptyNone: 'No candidates yet.', showAll: 'Show all', emptySearch: 'Nothing matches “{q}”.',
       empty_action: 'Nothing needs you right now.', empty_open: 'No open candidates.', empty_done: 'No completed candidates yet.', empty_all: 'No candidates yet.',
       col: { candidate: 'Candidate', progress: 'Progress', next: 'Next step', flags: 'Flags', score: 'Score', created: 'Added' },
-      needChip: 'Showing: {label}', positionChip: 'Position: {label}', clearFilter: 'Remove this filter',
+      needChip: 'Showing: {label}', emptyFilter: 'No candidate matches this filter now.', positionChip: 'Position: {label}', clearFilter: 'Remove this filter',
       phases: 'Phases', report: 'Report', flaggedBefore: 'confirmed flag before', interviewedBefore: 'interviewed before',
       editDetails: 'Edit details', closeDetails: 'Close details', openPhaseReport: 'Open the Phase {n} report', proctored: 'proctored',
       aiOff: 'AI off', content: 'Content', observersLinks: 'Observers & links', interviewersLinks: 'Interviewers & links',

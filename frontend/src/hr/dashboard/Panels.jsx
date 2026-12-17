@@ -6,7 +6,7 @@ import { hr } from '../../lib/api.js'
 import { fmtTime } from '../../lib/format.js'
 import { Card } from '../../components/ui.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
-import { isInProgress, NEED_CODES, positionsOf } from '../metrics.js'
+import { isInProgress, NEED_CODES, NO_POSITION, positionsOf } from '../metrics.js'
 import { topCandidates } from '../recommend.js'
 import { fmtDays, fmtDelta, fmtNum, fmtPct } from './fmt.js'
 
@@ -21,7 +21,7 @@ export function NeedsYou({ counts }) {
       {items.length
         ? items.map((k) => (
           <Link key={k} to={`/interviews?need=${k}`} className="needs-item">
-            <b className="num">{counts[k]}</b>{t(`dash.needs.${k}`)}
+            <b className="num">{counts[k]}</b>{t(`dash.needs.${k}`, { n: counts[k] })}
           </Link>
         ))
         : <span className="muted">{t('dash.needs.none')}</span>}
@@ -100,8 +100,8 @@ export function Funnel({ f, period }) {
 
 export function TopCandidates({ cases, pagePosition }) {
   const { t } = useT()
-  const positions = useMemo(() => positionsOf(cases).filter((p) => p.key), [cases])
-  const fallback = useMemo(() => positionsOf(cases.filter(isInProgress)).find((p) => p.key)?.key || positions[0]?.key || '', [cases, positions])
+  const positions = useMemo(() => positionsOf(cases).filter((p) => p.key !== NO_POSITION), [cases])
+  const fallback = useMemo(() => positionsOf(cases.filter(isInProgress)).find((p) => p.key !== NO_POSITION)?.key || positions[0]?.key || '', [cases, positions])
   const [picked, setPicked] = useState(null)
   const position = pagePosition || picked || fallback
   const [res, setRes] = useState(null)
@@ -160,19 +160,26 @@ export function Upcoming({ items }) {
   )
 }
 
-export function PositionTable({ rows, onPick }) {
+// The cohort these figures follow, said on the card: they differ from the KPI row (activity by date) on purpose.
+function CohortNote({ period }) {
+  const { t } = useT()
+  return <p className="small muted cohort-note">{period === 'all' ? t('dash.cohortAll') : t('dash.cohort', { days: period })}</p>
+}
+
+export function PositionTable({ rows, onPick, period }) {
   const { t, lang } = useT()
   const cols = ['candidates', 'inProgress', 'hired', 'rejected', 'hireRate', 'avgScore']
   return (
     <Card title={t('dash.pos.title')}>
+      <CohortNote period={period} />
       {rows.length === 0 ? <p className="muted small">{t('dash.pos.empty')}</p> : (
         <div className="table-wrap">
           <table className="table pos-table">
             <thead><tr><th>{t('dash.pos.position')}</th>{cols.map((c) => <th key={c} className="r">{t(`dash.pos.${c}`)}</th>)}</tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.key || '_'}>
-                  <td><button type="button" className="link-btn" onClick={() => onPick(r.key)}>{r.key ? r.label.trim() : t('dash.noPosition')}</button></td>
+                <tr key={r.key}>
+                  <td><button type="button" className="link-btn" onClick={() => onPick(r.key)}>{r.key === NO_POSITION ? t('dash.noPosition') : r.label.trim()}</button></td>
                   <td className="r num">{r.candidates}</td><td className="r num">{r.inProgress}</td><td className="r num">{r.hired}</td>
                   <td className="r num">{r.rejected}</td><td className="r num">{fmtPct(r.offerRate)}</td><td className="r num">{fmtNum(r.avgScore, lang)}</td>
                 </tr>
@@ -185,12 +192,13 @@ export function PositionTable({ rows, onPick }) {
   )
 }
 
-export function IntegrityCard({ totals }) {
+export function IntegrityCard({ totals, period }) {
   const { t } = useT()
   return (
     <Card title={t('dash.integrity.title')}>
+      <CohortNote period={period} />
       <div className="int-row">
-        <div><div className="stat-value num">{totals.confirmed}</div><div className="small muted">{t('dash.integrity.confirmed')}</div></div>
+        <div><div className="stat-value num">{totals.confirmed}</div><div className="small muted">{t('dash.integrity.confirmed', { n: totals.confirmed })}</div></div>
         <div><div className={`stat-value num ${totals.unreviewed ? 'warn-text' : ''}`}>{totals.unreviewed}</div><div className="small muted">{t('dash.integrity.unreviewed')}</div></div>
       </div>
       {totals.unreviewed > 0 && <Link to="/interviews" className="small mt-8" style={{ display: 'inline-block' }}>{t('dash.integrity.review')}</Link>}

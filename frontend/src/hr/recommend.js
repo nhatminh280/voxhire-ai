@@ -8,7 +8,7 @@
 //
 // Each answer item is joined with its case from the list (unknown ids are dropped) and keeps the API's order
 // (source 'ai'). Any error falls back to the score ranking, so the panel never breaks on the API.
-import { hasFailedRound, normPosition } from './metrics.js'
+import { hasFailedRound, positionKey } from './metrics.js'
 
 export const RECOMMEND_API = null
 
@@ -28,7 +28,7 @@ function itemOf(c, extra = {}) {
 // Furthest scored round first, then that round's score, then the earlier candidate.
 export function rankByScores(cases, position, k = 5) {
   return cases
-    .filter((c) => normPosition(c.position) === position && eligible(c) && scored(c).length)
+    .filter((c) => positionKey(c.position) === position && eligible(c) && scored(c).length)
     .map((c) => ({ c, it: itemOf(c) }))
     .sort((a, b) => b.it.stage_order - a.it.stage_order || b.it.score - a.it.score
       || new Date(a.c.created_at).getTime() - new Date(b.c.created_at).getTime())

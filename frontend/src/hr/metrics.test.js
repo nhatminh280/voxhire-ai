@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   byPosition, caseNeeds, funnel, hasFailedRound, integrityTotals, isDraft, isInProgress, kpis, NEED_CODES, needsYou,
-  normPosition, positionsOf, upcoming, windowOf,
+  NO_POSITION, normPosition, positionsOf, upcoming, windowOf,
 } from './metrics.js'
 
 const NOW = new Date('2026-12-17T12:00:00Z')
@@ -25,7 +25,7 @@ test('positions are normalised', () => {
   const ps = positionsOf([mk({ position: 'Backend Dev ' }), mk({ position: 'backend  dev' }), mk({ position: '' })])
   assert.equal(ps.length, 2)
   assert.deepEqual(ps[0], { key: 'backend dev', label: 'Backend Dev ', count: 2 })
-  assert.equal(ps[1].key, '')
+  assert.equal(ps[1].key, NO_POSITION)
   assert.equal(normPosition(null), '')
   assert.equal(normPosition('  QA   Lead '), 'qa lead')
 })
@@ -190,4 +190,11 @@ test('empty and partial cases', () => {
   }
   assert.equal(isDraft(bare), true)
   assert.deepEqual(caseNeeds({ ...bare, needs_action: undefined }), [])
+})
+
+test('the "no position" filter keeps only cases without a position', () => {
+  const cs = [mk({ position: 'QA' }), mk({ position: 'QA' }), mk({ position: '' }), mk({ position: '  ' })]
+  assert.equal(kpis(cs, { ...F30, position: NO_POSITION }).newCount, 2)
+  assert.equal(kpis(cs, { ...F30, position: '' }).newCount, 4)
+  assert.deepEqual(byPosition(cs, { period: '30', now: NOW }).map((r) => [r.key, r.candidates]), [['qa', 2], [NO_POSITION, 2]])
 })

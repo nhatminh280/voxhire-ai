@@ -7,7 +7,7 @@ import { useHrEvents } from '../lib/events.js'
 import { LIST_EVENTS, debounced } from '../lib/liveReload.js'
 import { Button, Empty, Icon, LoadError, Segmented, useToast } from '../components/ui.jsx'
 import { useT } from '../i18n/I18nProvider.jsx'
-import { byPosition, funnel, integrityTotals, kpis, needsYou, positionsOf, upcoming } from './metrics.js'
+import { byPosition, funnel, integrityTotals, kpis, needsYou, NO_POSITION, positionsOf, upcoming } from './metrics.js'
 import { Funnel, IntegrityCard, KpiRow, NeedsYou, PositionTable, TopCandidates, Upcoming } from './dashboard/Panels.jsx'
 
 export const PERIODS = ['7', '30', '90', 'all']
@@ -57,7 +57,7 @@ export default function Dashboard() {
         <Segmented value={period} onChange={(v) => set('period', v, '30')} options={PERIODS.map((p) => [p, t(`dash.period.${p}`)])} />
         <select className="select dash-pos" aria-label={t('dash.positionFilter')} value={position} onChange={(e) => set('position', e.target.value, '')}>
           <option value="">{t('dash.allPositions')}</option>
-          {positions.map((p) => <option key={p.key || '_'} value={p.key}>{p.key ? p.label.trim() : t('dash.noPosition')}</option>)}
+          {positions.map((p) => <option key={p.key} value={p.key}>{p.key === NO_POSITION ? t('dash.noPosition') : p.label.trim()}</option>)}
         </select>
       </div>
       {!cases && error ? <LoadError message={error} onRetry={retry} />
@@ -74,8 +74,8 @@ export default function Dashboard() {
               <Upcoming items={figs.up} />
             </div>
             <div className="dash-split">
-              <PositionTable rows={figs.pos} onPick={(k) => set('position', k, '')} />
-              <IntegrityCard totals={figs.integrity} />
+              <PositionTable rows={figs.pos} period={period} onPick={(k) => set('position', k, '')} />
+              <IntegrityCard totals={figs.integrity} period={period} />
             </div>
           </div>
         )}

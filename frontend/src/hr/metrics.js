@@ -29,16 +29,21 @@ function median(values) {
 }
 
 export const normPosition = (text) => String(text ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+// The key a position is grouped and filtered by. A case without a position gets NO_POSITION, so that filter is not
+// mistaken for "all positions" (the empty filter value).
+export const NO_POSITION = '-'
+export const positionKey = (text) => normPosition(text) || NO_POSITION
 
 export function positionsOf(cases) {
   const map = new Map()
   for (const c of cases) {
-    const key = normPosition(c.position)
+    const key = positionKey(c.position)
     const e = map.get(key)
     if (e) e.count++
     else map.set(key, { key, label: c.position ?? '', count: 1 })
   }
-  return [...map.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+  const last = (p) => (p.key === NO_POSITION ? 1 : 0) // "no position" after the named ones on a tie
+  return [...map.values()].sort((a, b) => b.count - a.count || last(a) - last(b) || a.label.localeCompare(b.label))
 }
 
 export function windowOf(period, now) {
@@ -63,7 +68,7 @@ export function caseNeeds(c) {
 // [from, to] inclusive; from = null means "since the beginning".
 const within = (t, from, to) => !Number.isNaN(t) && (from === null || t >= from.getTime()) && t <= to.getTime()
 const before = (t, from, prevFrom) => !Number.isNaN(t) && t >= prevFrom.getTime() && t < from.getTime()
-const ofPosition = (cases, position) => (position ? cases.filter((c) => normPosition(c.position) === position) : cases)
+const ofPosition = (cases, position) => (position ? cases.filter((c) => positionKey(c.position) === position) : cases)
 
 function cohortOf(cases, { period, position, now }) {
   const { from, to } = windowOf(period, now)
@@ -114,7 +119,7 @@ export function funnel(cases, filters) {
 export function byPosition(cases, { period, now }) {
   const cohort = cohortOf(cases, { period, position: '', now })
   return positionsOf(cohort).map(({ key, label }) => {
-    const cs = cohort.filter((c) => normPosition(c.position) === key)
+    const cs = cohort.filter((c) => positionKey(c.position) === key)
     const hired = cs.filter(isHired).length
     const rejected = cs.filter(isRejected).length
     const scores = cs.flatMap((c) => sessionsOf(c).map((s) => s.score)).filter((s) => typeof s === 'number')

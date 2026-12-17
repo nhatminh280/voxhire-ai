@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { filterCases, latestScore, sortCases } from './caseTable.js'
+import { NO_POSITION } from './metrics.js'
 
 const ses = (order, score, extra = {}) => ({ order, score, state: 'done', hr_decision: 'pass', ...extra })
 const mk = (id, extra = {}) => ({ id, candidate_name: id, position: 'Backend Dev', created_at: '2026-12-01T00:00:00Z', completed_at: null, needs_action: [], sessions: [], ...extra })
@@ -34,4 +35,8 @@ test('filterCases by need and position', () => {
   assert.deepEqual(filterCases([failed, ok], { need: 'evaluation_pending' }).map((c) => c.id), ['ok'])
   assert.deepEqual(filterCases([mk('x', { position: 'Backend Dev ' }), ok], { position: 'backend dev' }).map((c) => c.id), ['x'])
   assert.equal(filterCases([failed, ok], {}).length, 2)
+})
+
+test('filterCases by "no position"', () => {
+  assert.deepEqual(filterCases([mk('a', { position: '' }), mk('b'), mk('c', { position: null })], { position: NO_POSITION }).map((c) => c.id), ['a', 'c'])
 })

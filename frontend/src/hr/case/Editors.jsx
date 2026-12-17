@@ -52,7 +52,7 @@ function Picker({ kind, selected, onToggle, disabled }) {
         {shown.map((p) => {
           const on = selected.includes(p.ref) || selected.some((r) => r.split('@')[0] === p.id)
           return (
-            <div key={p.ref} className="row" style={{ padding: '6px 8px', borderRadius: 8, background: on ? 'rgba(0,229,153,.06)' : 'transparent' }}>
+            <div key={p.ref} className="row" style={{ padding: '6px 8px', borderRadius: 8, background: on ? 'var(--primary-soft)' : 'transparent' }}>
               <label className="check grow" style={{ minWidth: 0 }}>
                 <input type="checkbox" checked={on} disabled={disabled} onChange={() => onToggle(p.ref, on)} />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</span>
