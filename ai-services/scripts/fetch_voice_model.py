@@ -9,7 +9,9 @@ Mô hình (Claude chọn, sau khi so các ứng viên trong bản phát hành sh
              fbank 80 chiều, ~25,3 MiB, chạy CPU). Lấy bản thường, không phải bản "_LM" (large-margin cho đoạn dài).
   URL      : https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/
              wespeaker_en_voxceleb_resnet34.onnx
-  sha256   : 5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94 (khớp digest GitHub của asset)
+  sha256   : 6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8 (khớp digest GitHub của asset). Asset được
+             upload lại ngày 07/12/2026 (26.534.404 byte, trước là 26.534.365 byte, sha256 5ef208a9…57fe94): đã so trên cùng
+             3 đoạn tiếng, vector của bản mới và bản cũ trùng nhau (cosine 1,0), nên chỉ đổi hash ghim.
   Giấy phép: CC BY 4.0 (Creative Commons Attribution 4.0 International). Tài liệu docs/pretrained.md của WeSpeaker nói mô
              hình huấn luyện trên VoxCeleb theo giấy phép của bộ dữ liệu, tức CC BY 4.0; cho phép dùng thương mại với điều
              kiện ghi công, dẫn giấy phép và nêu chỗ đã sửa. Apache-2.0 chỉ là giấy phép MÃ NGUỒN của WeSpeaker (thẻ mô hình
@@ -31,7 +33,7 @@ from pathlib import Path
 
 MODEL_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
              "wespeaker_en_voxceleb_resnet34.onnx")
-MODEL_SHA256 = "5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94"
+MODEL_SHA256 = "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8"
 MODEL_MAX_BYTES = 30_000_000  # the pinned file is ~26.5 MB; refuse anything much bigger before reading it all
 WESPEAKER_COMMIT = "9fecd6cb4f47475d01761d87c826298dff4ef18c"  # wenet-e2e/wespeaker master on 2026-11-26 (ghim, không dùng master)
 LICENSE_URL = f"https://raw.githubusercontent.com/wenet-e2e/wespeaker/{WESPEAKER_COMMIT}/docs/pretrained.md"
