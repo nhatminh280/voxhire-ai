@@ -13,6 +13,33 @@ export default {
   },
   dash: {
     title: 'Tổng quan tuyển dụng', allPositions: 'Tất cả vị trí', noPosition: 'Chưa ghi vị trí', positionFilter: 'Lọc theo vị trí',
+    needs: {
+      title: 'Việc đang chờ bạn', none: 'Hiện không có việc nào chờ bạn.',
+      evaluation_pending: 'vòng chờ chấm', reschedule_requested: 'yêu cầu đổi lịch', expired: 'lời mời hết hạn',
+      ai_needs_hr: 'phiên AI cần bạn quyết', decision_missing: 'hồ sơ chờ chốt kết quả', awaiting_close: 'hồ sơ trượt chờ đóng',
+      outcome_mail_failed: 'email kết quả gửi lỗi',
+    },
+    kpi: {
+      new: 'Ứng viên mới', inProgress: 'Đang trong quy trình', hired: 'Đã tuyển', days: 'Thời gian ra quyết định',
+      vsPrev: '{d} so với {n} ngày trước đó', drafts: 'kèm {n} hồ sơ nháp chưa gửi', hireRate: 'Tỉ lệ tuyển {pct} · {r} từ chối',
+      daysValue: '{d} ngày', daysSub: 'trung vị, tính từ ngày thêm ứng viên', daysFew: 'hiện khi đã chốt đủ 3 hồ sơ',
+    },
+    funnel: {
+      title: 'Phễu tuyển dụng theo vòng', sub: '{n} ứng viên được thêm trong {days} ngày qua', subAll: 'Toàn bộ {n} ứng viên',
+      round: 'Vòng {n}', counts: '{entered} tham gia · {passed} đạt · {failed} trượt · {waiting} đang chờ',
+      skipped: '{n} bỏ qua vòng này', canceled: '{n} lời mời đã huỷ', rate: 'tỉ lệ đạt', rateDays: 'tỉ lệ đạt · trung vị {d} ngày',
+      end: 'Kết quả', hired: 'Được tuyển', hiredSub: 'người', lPass: 'Đạt', lFail: 'Trượt', lWait: 'Đang chờ',
+    },
+    top: {
+      title: 'Ứng viên nổi bật', empty: 'Vị trí này chưa có ứng viên nào có điểm.', reached: 'đã tới vòng {phase}',
+      byScores: 'Xếp theo điểm ở vòng xa nhất mà ứng viên đã tới.', byAi: 'Gợi ý từ AI.',
+    },
+    upcoming: { title: 'Lịch 7 ngày tới', empty: 'Chưa có lịch nào trong 7 ngày tới.' },
+    pos: {
+      title: 'Theo vị trí', empty: 'Chưa có ứng viên nào trong khoảng thời gian này.', position: 'Vị trí', candidates: 'Ứng viên',
+      inProgress: 'Đang xử lý', hired: 'Đã tuyển', rejected: 'Từ chối', hireRate: 'Tỉ lệ tuyển', avgScore: 'Điểm TB',
+    },
+    integrity: { title: 'Nghi vấn gian lận', confirmed: 'lần đã xác nhận', unreviewed: 'lần chưa xem lại', review: 'Xem trong danh sách ứng viên →' },
     period: { 7: '7 ngày', 30: '30 ngày', 90: '90 ngày', all: 'Toàn bộ' },
   },
   errors: {

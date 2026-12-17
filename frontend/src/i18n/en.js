@@ -13,6 +13,33 @@ export default {
   },
   dash: {
     title: 'Hiring overview', allPositions: 'All positions', noPosition: 'No position', positionFilter: 'Position',
+    needs: {
+      title: 'Waiting for you', none: 'Nothing is waiting for you.',
+      evaluation_pending: 'to grade', reschedule_requested: 'reschedule requests', expired: 'expired invites',
+      ai_needs_hr: 'AI sessions need your call', decision_missing: 'final decisions', awaiting_close: 'failed, to close',
+      outcome_mail_failed: 'result emails failed',
+    },
+    kpi: {
+      new: 'New candidates', inProgress: 'In the pipeline', hired: 'Hired', days: 'Time to decision',
+      vsPrev: '{d} vs the previous {n} days', drafts: '+{n} drafts not sent yet', hireRate: '{pct} hire rate · {r} rejected',
+      daysValue: '{d} days', daysSub: 'median, from the day the candidate was added', daysFew: 'shown once 3 cases are decided',
+    },
+    funnel: {
+      title: 'Pipeline by round', sub: '{n} candidates added in the last {days} days', subAll: 'All {n} candidates',
+      round: 'Round {n}', counts: '{entered} in · {passed} passed · {failed} failed · {waiting} waiting',
+      skipped: '{n} skipped', canceled: '{n} invites canceled', rate: 'pass rate', rateDays: 'pass rate · {d} days median',
+      end: 'Result', hired: 'Hired', hiredSub: 'hired', lPass: 'Passed', lFail: 'Failed', lWait: 'Waiting',
+    },
+    top: {
+      title: 'Top candidates', empty: 'No candidate of this position has a score yet.', reached: 'reached {phase}',
+      byScores: 'Ranked by the score of the furthest round each candidate reached.', byAi: 'AI recommendation.',
+    },
+    upcoming: { title: 'Next 7 days', empty: 'Nothing scheduled in the next 7 days.' },
+    pos: {
+      title: 'By position', empty: 'No candidates in this period.', position: 'Position', candidates: 'Candidates',
+      inProgress: 'In pipeline', hired: 'Hired', rejected: 'Rejected', hireRate: 'Hire rate', avgScore: 'Avg score',
+    },
+    integrity: { title: 'Integrity', confirmed: 'confirmed episodes', unreviewed: 'not reviewed yet', review: 'Review on the candidate list →' },
     period: { 7: '7 days', 30: '30 days', 90: '90 days', all: 'All time' },
   },
   errors: {
