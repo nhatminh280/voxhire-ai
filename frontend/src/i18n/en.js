@@ -7,8 +7,13 @@ export default {
     retry: 'Retry', reload: 'Reload', tryAgain: 'Try again', copy: 'copy', copied: 'copied',
   },
   nav: {
+    overview: 'Overview', home: 'VoxHire — go to the overview', main: 'Main',
     accountSettings: 'Account settings',
-    candidates: 'Candidates', new: 'New', bank: 'Bank', account: 'Account', signOut: 'Sign out', mailInbox: 'mail inbox ↗',
+    candidates: 'Candidates', new: 'New', bank: 'Question bank', account: 'Account', signOut: 'Sign out', mailInbox: 'mail inbox ↗',
+  },
+  dash: {
+    title: 'Hiring overview', allPositions: 'All positions', noPosition: 'No position', positionFilter: 'Position',
+    period: { 7: '7 days', 30: '30 days', 90: '90 days', all: 'All time' },
   },
   errors: {
     ai_400: 'The AI interviewer refused this request.',

@@ -15,7 +15,7 @@ export default function Login() {
     e.preventDefault(); setBusy(true); setErr('')
     try {
       const r = await request('POST', '/api/auth/login', { body: { email, password } })
-      hrToken.set(r.token); nav('/interviews')
+      hrToken.set(r.token); nav('/dashboard')
     } catch (x) { setErr(errText(x, t)) } finally { setBusy(false) }
   }
   return (

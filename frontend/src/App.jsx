@@ -6,6 +6,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx'
 import { LangToggle, useT } from './i18n/I18nProvider.jsx'
 import Login from './hr/Login.jsx'
 
+const Dashboard = lazy(() => import('./hr/Dashboard.jsx'))
 const CaseList = lazy(() => import('./hr/CaseList.jsx'))
 const CaseSetup = lazy(() => import('./hr/CaseSetup.jsx'))
 const FinalReport = lazy(() => import('./hr/FinalReport.jsx'))
@@ -48,21 +49,27 @@ function HrShell() {
   const { t } = useT()
   if (!hrToken.get()) return <Navigate to="/login" replace />
   return (
-    <div className="app">
-      <header className="topbar">
-        <Logo />
-        <nav className="nav">
-          <NavLink to="/interviews">{t('nav.candidates')}</NavLink>
-          <NavLink to="/bank">{t('nav.bank')}</NavLink>
+    <div className="app hr">
+      <aside className="sidebar">
+        <Logo to="/dashboard" label={t('nav.home')} />
+        <nav className="side-nav" aria-label={t('nav.main')}>
+          <NavLink to="/dashboard"><Icon name="grid" size={16} />{t('nav.overview')}</NavLink>
+          <NavLink to="/interviews"><Icon name="users" size={16} />{t('nav.candidates')}</NavLink>
+          <NavLink to="/bank"><Icon name="book" size={16} />{t('nav.bank')}</NavLink>
         </nav>
-        <div className="spacer" />
-        {MAIL_INBOX_URL && (
-          <a className="label-mono-sm muted" href={MAIL_INBOX_URL} target="_blank" rel="noreferrer">{t('nav.mailInbox')}</a>
-        )}
-        <LangToggle />
-        <AccountMenu onSignOut={() => { hrToken.set(null); nav('/login') }} />
-      </header>
-      <ErrorBoundary><Suspense fallback={<div className="page center"><Spinner /></div>}><Outlet /></Suspense></ErrorBoundary>
+        <div className="side-foot">
+          {MAIL_INBOX_URL && (
+            <a className="side-link" href={MAIL_INBOX_URL} target="_blank" rel="noreferrer"><Icon name="mail" size={14} />{t('nav.mailInbox')}</a>
+          )}
+          <div className="row gap-4">
+            <AccountMenu onSignOut={() => { hrToken.set(null); nav('/login') }} />
+            <LangToggle />
+          </div>
+        </div>
+      </aside>
+      <main className="main">
+        <ErrorBoundary><Suspense fallback={<div className="page center"><Spinner /></div>}><Outlet /></Suspense></ErrorBoundary>
+      </main>
     </div>
   )
 }
@@ -83,6 +90,7 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route element={<HrShell />}>
+          <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/interviews" element={<CaseList />} />
           <Route path="/interviews/new" element={<CaseSetup />} />
           <Route path="/interviews/:id" element={<CaseSetup />} />
@@ -95,7 +103,7 @@ export default function App() {
           <Route path="/interview/:sid/reschedule" element={<RescheduleRequest />} />
           <Route path="/join/:sid" element={<InterviewerJoin />} />
         </Route>
-        <Route path="*" element={<Navigate to="/interviews" replace />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </Suspense>
     </ErrorBoundary>

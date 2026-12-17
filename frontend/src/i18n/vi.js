@@ -7,8 +7,13 @@ export default {
     retry: 'Thử lại', reload: 'Tải lại', tryAgain: 'Thử lại', copy: 'sao chép', copied: 'đã chép',
   },
   nav: {
+    overview: 'Tổng quan', home: 'VoxHire — về trang tổng quan', main: 'Điều hướng chính',
     accountSettings: 'Cài đặt tài khoản',
-    candidates: 'Ứng viên', new: 'Tạo mới', bank: 'Ngân hàng', account: 'Tài khoản', signOut: 'Đăng xuất', mailInbox: 'hộp thư ↗',
+    candidates: 'Ứng viên', new: 'Tạo mới', bank: 'Ngân hàng câu hỏi', account: 'Tài khoản', signOut: 'Đăng xuất', mailInbox: 'hộp thư ↗',
+  },
+  dash: {
+    title: 'Tổng quan tuyển dụng', allPositions: 'Tất cả vị trí', noPosition: 'Chưa ghi vị trí', positionFilter: 'Lọc theo vị trí',
+    period: { 7: '7 ngày', 30: '30 ngày', 90: '90 ngày', all: 'Toàn bộ' },
   },
   errors: {
     ai_400: 'Người phỏng vấn AI từ chối yêu cầu này.',

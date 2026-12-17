@@ -422,3 +422,48 @@ a.phase-step:hover { text-decoration: none; }
 .stretch:has(.row-link:focus-visible) { box-shadow: var(--focus); border-color: var(--primary-ink); }
 .stretch .above { position: relative; z-index: 1; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ── HR shell: brand sidebar (dark) + light content ───────────────────── */
+.app.hr { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.sidebar {
+  /* the sidebar is the one dark brand surface of the HR side: local tokens so menus and buttons inside follow it */
+  --text: var(--sidebar-text); --text-2: var(--sidebar-text); --muted: var(--sidebar-muted); --muted-2: var(--sidebar-muted);
+  --hover: #16211C; --raised: #111815; --line: #1F3D2F; --line-2: #2A4839; --primary-ink: var(--sidebar-active); --primary-soft: #00E59917;
+  color-scheme: dark;
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 24px; padding: 20px 14px;
+  background: var(--sidebar); color: var(--sidebar-text); border-right: 1px solid #111815;
+}
+.sidebar .brand { color: var(--sidebar-text); padding: 0 8px; }
+.side-nav { display: flex; flex-direction: column; gap: 2px; }
+.side-nav a, .side-link {
+  display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: var(--r);
+  color: var(--sidebar-muted); font: 500 14px var(--sans); position: relative;
+}
+.side-nav a:hover, .side-link:hover { color: var(--sidebar-text); background: var(--hover); text-decoration: none; }
+.side-nav a.active { color: var(--sidebar-text); background: var(--hover); }
+.side-nav a.active::before { content: ''; position: absolute; left: -14px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--sidebar-active); }
+.side-nav a.active .icon { color: var(--sidebar-active); }
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.side-link { height: 32px; font-size: 13px; }
+.sidebar .menu-pop { top: auto; bottom: calc(100% + 6px); left: 0; right: auto; }
+.app.hr .main { min-width: 0; }
+.app.hr .sticky { top: 24px; }
+@media (max-width: 900px) {
+  .app.hr { grid-template-columns: 1fr; }
+  .sidebar { position: sticky; top: 0; z-index: 20; height: 56px; flex-direction: row; align-items: center; gap: 12px; padding: 0 12px; }
+  .sidebar .brand { font-size: 0; gap: 0; padding: 0; }
+  .side-nav { flex-direction: row; }
+  .side-nav a { height: 34px; padding: 0 8px; font-size: 13px; }
+  .side-nav a.active::before { left: 8px; right: 8px; top: auto; bottom: -11px; width: auto; height: 3px; border-radius: 3px 3px 0 0; }
+  .side-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
+  .side-link { display: none; }
+  .sidebar .menu-pop { top: calc(100% + 6px); bottom: auto; right: 0; left: auto; }
+}
+@media (max-width: 600px) { .side-nav a { font-size: 0; gap: 0; } }
+@media print { .sidebar { display: none !important; } .app.hr { display: block; } }
+
+/* ── HR overview ─────────────────────────────────────────────────────── */
+.dash .page-head { align-items: center; }
+.dash-pos { width: auto; min-width: 200px; max-width: 280px; }
+.dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-pos { max-width: none; flex: 1; } }
