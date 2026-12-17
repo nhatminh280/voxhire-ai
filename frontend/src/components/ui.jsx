@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { initials } from '../lib/format.js'
 import { useT } from '../i18n/I18nProvider.jsx'
 
@@ -144,9 +145,13 @@ export function ToastProvider({ children }) {
 }
 export const useToast = () => useContext(ToastCtx)
 
-export const Logo = () => (
-  <span className="brand"><span className="brand-mark"><svg width="16" height="16" viewBox="0 0 32 32"><path d="M6 8l10 17 10-17" stroke="#00E599" strokeWidth="4" fill="none" strokeLinecap="round" /></svg></span>VoxHire</span>
+const LogoMark = () => (
+  <span className="brand-mark"><svg width="16" height="16" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 8l10 17 10-17" stroke="currentColor" strokeWidth="4" fill="none" strokeLinecap="round" /></svg></span>
 )
+// With `to` (the HR shell) the logo is the link home; on login, candidate and interviewer pages it is only a mark.
+export const Logo = ({ to, label }) => (to
+  ? <Link to={to} className="brand" aria-label={label}><LogoMark />VoxHire</Link>
+  : <span className="brand"><LogoMark />VoxHire</span>)
 
 // Line icons (24px grid, stroke = currentColor). Decorative unless a label is given.
 const ICONS = {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { hrToken } from './lib/api.js'
 import { Icon, Logo, Spinner } from './components/ui.jsx'
@@ -67,6 +67,15 @@ function HrShell() {
   )
 }
 
+// Candidate and interviewer pages keep the dark palette (video rooms): html.theme-dark while one of them is open.
+function DarkTheme() {
+  useLayoutEffect(() => {
+    document.documentElement.classList.add('theme-dark')
+    return () => document.documentElement.classList.remove('theme-dark')
+  }, [])
+  return <Outlet />
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -81,9 +90,11 @@ export default function App() {
           <Route path="/bank" element={<Bank />} />
           <Route path="/account" element={<Account />} />
         </Route>
-        <Route path="/interview/:sid" element={<CandidateEntry />} />
-        <Route path="/interview/:sid/reschedule" element={<RescheduleRequest />} />
-        <Route path="/join/:sid" element={<InterviewerJoin />} />
+        <Route element={<DarkTheme />}>
+          <Route path="/interview/:sid" element={<CandidateEntry />} />
+          <Route path="/interview/:sid/reschedule" element={<RescheduleRequest />} />
+          <Route path="/join/:sid" element={<InterviewerJoin />} />
+        </Route>
         <Route path="*" element={<Navigate to="/interviews" replace />} />
       </Routes>
     </Suspense>
