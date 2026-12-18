@@ -207,3 +207,42 @@ def delete(sid: str, rid: str) -> None:
         with _lock:
             _uploads.pop(rid, None)
     _call(_s3().delete_object, Bucket=config.MEDIA_S3_BUCKET, Key=key(sid, rid))
+
+
+# ─── JD / CV files of a case (case_files.py): plain objects, put and read whole ───
+
+def put_object(key: str, data: bytes, ctype: str) -> None:
+    _call(_s3().put_object, Bucket=config.MEDIA_S3_BUCKET, Key=key, Body=data, ContentType=ctype)
+
+
+def list_prefix(prefix: str) -> list[dict]:
+    """Every object under prefix: {"key", "size", "modified"} (modified: an aware datetime)."""
+    out, token = [], None
+    while True:
+        kw = {"Bucket": config.MEDIA_S3_BUCKET, "Prefix": prefix}
+        if token:
+            kw["ContinuationToken"] = token
+        r = _call(_s3().list_objects_v2, **kw)
+        out += [{"key": o["Key"], "size": o["Size"], "modified": o["LastModified"]} for o in r.get("Contents", [])]
+        if not r.get("IsTruncated"):
+            return out
+        token = r["NextContinuationToken"]
+
+
+def delete_keys(keys: list[str]) -> None:
+    for k in keys:  # a handful at most (one file per kind): one call each keeps R2 / B2 / MinIO alike
+        _call(_s3().delete_object, Bucket=config.MEDIA_S3_BUCKET, Key=k)
+
+
+def content_disposition(filename: str, inline: bool) -> str:
+    """inline (opens in the tab) or attachment, with an ASCII fallback name and the real one in filename* (RFC 6266)."""
+    from urllib.parse import quote
+    ascii_name = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in filename) or "file"
+    return f"{'inline' if inline else 'attachment'}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
+def object_url(key: str, filename: str, ctype: str, inline: bool) -> str:
+    """A presigned GET that names the file as HR uploaded it."""
+    return _call(_s3().generate_presigned_url, "get_object", ExpiresIn=VIEW_URL_TTL_S,
+                 Params={"Bucket": config.MEDIA_S3_BUCKET, "Key": key, "ResponseContentType": ctype,
+                         "ResponseContentDisposition": content_disposition(filename, inline)})
