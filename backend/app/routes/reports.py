@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from .. import config, mail, media_store, security
+from .. import case_files, config, mail, media_store, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
@@ -271,3 +271,21 @@ def frame_file(eid: str, i: int, token: str, db=Depends(get_db)):
     if not os.path.exists(path):
         raise HTTPException(404, "not_found")
     return FileResponse(path, media_type="image/jpeg")
+
+
+@media.get("/case-files/{cid}/{kind}")
+def case_file(cid: str, kind: str, token: str):
+    """A JD / CV file HR attached (link from GET /cases/{cid}/files): the bucket's presigned GET, or the copy on disk."""
+    _media_claim(token, "doc", f"{cid}/{kind}")
+    try:
+        t = case_files.open_target(cid, kind) if kind in case_files.KINDS else None
+    except media_store.StoreError:
+        logger.warning("media: bucket unreachable for the %s file of case %s", kind, cid, exc_info=True)
+        raise HTTPException(503, "files_unavailable") from None
+    if t is None:
+        raise HTTPException(404, "not_found")
+    if "url" in t:
+        return RedirectResponse(t["url"], status_code=307)
+    inline = t["ctype"].startswith(("application/pdf", "text/plain"))
+    return FileResponse(t["path"], media_type=t["ctype"],
+                        headers={"Content-Disposition": media_store.content_disposition(t["name"], inline)})

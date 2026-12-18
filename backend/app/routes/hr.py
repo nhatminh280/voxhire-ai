@@ -11,14 +11,14 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
-from .. import bank, config, evaluator, events, normalize, security
+from .. import bank, case_files, config, evaluator, events, media_store, normalize, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
@@ -204,6 +204,10 @@ def delete_case(cid: str, db=Depends(get_db)):
     sv.delete_case(db, c)
     log(db, "case_deleted", cid, candidate=name, position=position)
     db.commit()
+    try:  # after the commit: a file left behind is only storage, a case left behind would not be deleted
+        case_files.remove(cid)
+    except media_store.StoreError:
+        logger.warning("delete case %s: its JD / CV files stay in the bucket", cid, exc_info=True)
     events.publish("phase_changed", case_id=cid)
     return {"deleted": cid}
 
@@ -247,6 +251,64 @@ def update_case(cid: str, body: CaseUpdate, db=Depends(get_db)):
             cand.email_norm, cand.phone_norm = c.candidate_email or cand.email_norm, c.candidate_phone or cand.phone_norm
     db.commit()
     return get_case_route(cid, db)
+
+
+# ─── JD / CV files (case_files.py): kept as HR attached them; the AI reads jd_text / cv_text ───
+
+def _file_item(cid: str, kind: str, f: dict | None) -> dict | None:
+    if f is None:
+        return None
+    return {**f, "url": f"/api/media/case-files/{cid}/{kind}?token={security.media_token('doc', f'{cid}/{kind}')}"}
+
+
+def _kind(kind: str) -> str:
+    if kind not in case_files.KINDS:
+        raise HTTPException(404, "not_found")
+    return kind
+
+
+@router.get("/cases/{cid}/files")
+def list_case_files(cid: str, db=Depends(get_db)):
+    get_case(db, cid)
+    try:
+        found = case_files.listing(cid)
+    except media_store.StoreError:
+        logger.warning("case %s: the bucket did not list its files", cid, exc_info=True)
+        raise HTTPException(503, "files_unavailable") from None
+    return {k: _file_item(cid, k, found[k]) for k in case_files.KINDS}
+
+
+@router.put("/cases/{cid}/files/{kind}")
+def put_case_file(cid: str, kind: str, file: UploadFile = File(...), db=Depends(get_db)):
+    _kind(kind)
+    get_case(db, cid)
+    data = file.file.read(case_files.MAX_BYTES + 1)
+    try:
+        saved = case_files.save(cid, kind, file.filename or "", data)
+    except case_files.FileRejected as e:
+        raise HTTPException(413 if e.code == "file_too_large" else 415, e.code) from None
+    except media_store.StoreError:
+        logger.warning("case %s: the bucket refused its %s file", cid, kind, exc_info=True)
+        raise HTTPException(503, "files_unavailable") from None
+    log(db, "case_file_added", cid, kind=kind, name=saved["name"], size=saved["size"])
+    db.commit()
+    return _file_item(cid, kind, saved)
+
+
+@router.delete("/cases/{cid}/files/{kind}")
+def delete_case_file(cid: str, kind: str, db=Depends(get_db)):
+    _kind(kind)
+    get_case(db, cid)
+    try:
+        old = case_files.listing(cid)[kind]
+        case_files.remove(cid, kind)
+    except media_store.StoreError:
+        logger.warning("case %s: the bucket did not remove its %s file", cid, kind, exc_info=True)
+        raise HTTPException(503, "files_unavailable") from None
+    if old:
+        log(db, "case_file_removed", cid, kind=kind, name=old["name"])
+        db.commit()
+    return {"removed": kind}
 
 
 # ─── phase content ───────────────────────────────────────────────────────────
