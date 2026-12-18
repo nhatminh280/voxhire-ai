@@ -25,6 +25,7 @@ TYPES = {
 }
 INLINE = (".pdf", ".txt")  # open in the browser tab; a docx downloads
 NAME_MAX = 120
+NAME_MAX_BYTES = 200  # filesystems allow 255 bytes per name; an accented letter takes 2-3
 
 
 class FileRejected(Exception):
@@ -42,10 +43,14 @@ def clean_name(name: str) -> str:
     stem, ext = os.path.splitext(name)
     if not ext and stem.startswith(".") and stem.strip("."):  # ".pdf": all extension
         stem, ext = "", stem
-    if not stem.strip(". "):
+    stem = stem.lstrip(". ")  # a dot-name is hidden on disk (and the upload's temp files start with ".up-")
+    if not stem:
         stem = "file"
     ext = ext[:10]
-    return stem[: NAME_MAX - len(ext)].rstrip() + ext
+    stem = stem[: NAME_MAX - len(ext)]
+    room = NAME_MAX_BYTES - len(ext.encode())
+    stem = stem.encode()[:room].decode("utf-8", "ignore")  # cut on a character boundary
+    return (stem.rstrip() or "file") + ext
 
 
 def check(name: str, data: bytes) -> str:
@@ -129,9 +134,13 @@ def save(cid: str, kind: str, name: str, data: bytes) -> dict:
         d = _dir(cid, kind)
         os.makedirs(d, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".up-")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, os.path.join(d, name))
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, os.path.join(d, name))
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
         for n in os.listdir(d):
             if n != name and not n.startswith(".up-"):
                 os.remove(os.path.join(d, n))

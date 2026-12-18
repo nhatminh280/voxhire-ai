@@ -5,7 +5,7 @@ import { errText, hr } from '../../lib/api.js'
 import { initialForm } from '../../lib/forms.js'
 import { normEmail, normPhone } from '../../lib/normalize.js'
 import { DOC_ACCEPT, DOC_MAX_BYTES, DOC_MAX_CHARS, docErrorText, docKind } from '../../lib/docText.js'
-import { applyStaged, docView, fmtSize, KINDS, uploadName } from '../../lib/caseFiles.js'
+import { afterSend, applyStaged, docView, fmtSize, KINDS, uploadName } from '../../lib/caseFiles.js'
 import { fmtDate } from '../../lib/format.js'
 import { Button, Field, Icon, Modal, Pill, Segmented, useConfirm, useToast } from '../../components/ui.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
@@ -176,11 +176,14 @@ export default function CandidateBlock({ data, onCreated, onSaved }) {
   const loadFiles = (id) => hr.get(`/cases/${id}/files`).then((x) => { setFiles(x); setFilesError(false) }).catch(() => setFilesError(true))
   useEffect(() => { if (data?.id) loadFiles(data.id) }, [data?.id]) // eslint-disable-line
 
-  // Uploads / removals after the case is saved. → the kinds that failed (kept staged, so Save retries them)
+  // Uploads / removals after the case is saved. → the kinds that failed (kept staged, so Save retries them); a file
+  // the server refuses is dropped with the server's reason
   const sendFiles = async (id) => {
     if (!staging) return []
-    const { failed } = await applyStaged(id, staged, hr)
-    setStaged((s) => Object.fromEntries(KINDS.map((k) => [k, failed.includes(k) ? s[k] : null])))
+    const sent = staged
+    const { failed, refused } = await applyStaged(id, sent, hr)
+    setStaged((s) => afterSend(s, sent, failed))
+    refused.forEach(({ kind, error }) => toast(`${kind === 'jd' ? t('hr.cand.whatJd') : t('hr.cand.whatCv')}: ${errText(error, t)}`, true))
     return failed
   }
   const kindsText = (kinds) => kinds.map((k) => (k === 'jd' ? t('hr.cand.whatJd') : t('hr.cand.whatCv'))).join(', ')
