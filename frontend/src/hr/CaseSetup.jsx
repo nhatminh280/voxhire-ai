@@ -52,10 +52,16 @@ function CandidateSummary({ data, onEdit }) {
   const { t } = useT()
   const lookup = useLookup(data.candidate_email, data.candidate_phone, data.id)
   const before = lookup?.candidates?.some((c) => c.id !== data.candidate_id)
+  const [files, setFiles] = useState(null) // the attached JD / CV files: links when there are some
+  useEffect(() => { hr.get(`/cases/${data.id}/files`).then(setFiles).catch(() => setFiles(null)) }, [data.id])
   return (
     <div className="case-summary">
       <span className="label-mono-sm muted">{[data.candidate_email, data.candidate_phone].filter(Boolean).join(' · ')}</span>
-      <span className="label-mono-sm muted-2">{data.language === 'vi' ? 'Tiếng Việt' : 'English'}{data.jd_text ? ' · JD' : ''}{data.cv_text ? ' · CV' : ''}</span>
+      <span className="label-mono-sm muted-2">{data.language === 'vi' ? 'Tiếng Việt' : 'English'}
+        {['jd', 'cv'].map((k) => (files?.[k]
+          ? <span key={k}> · <a href={files[k].url} target="_blank" rel="noopener noreferrer" title={files[k].name}>{k.toUpperCase()}</a></span>
+          : data[`${k}_text`] ? <span key={k}> · {k.toUpperCase()}</span> : null))}
+      </span>
       {lookup?.flagged && <Pill tone="danger" dot>{t('hr.ux.flaggedBefore')}</Pill>}
       {!lookup?.flagged && before && <Pill tone="human" dot>{t('hr.ux.interviewedBefore')}</Pill>}
       <Button size="sm" variant="ghost" onClick={onEdit}>{t('hr.ux.editDetails')}</Button>
@@ -122,7 +128,7 @@ export default function CaseSetup() {
       <div className="col gap-16">
         {(!data || editing) && (
           <div className="col gap-8">
-            <CandidateBlock key={data?.id || 'new'} data={data} onCreated={(c) => nav(`/interviews/${c.id}`, { replace: true })} onSaved={(c) => { setData(c); setEditing(false) }} />
+            <CandidateBlock key={data?.id || 'new'} data={data} onCreated={(c) => nav(`/interviews/${c.id}`, { replace: true })} onSaved={(c, o) => { setData(c); if (!o?.keepOpen) setEditing(false) }} />
             {data && <div className="row"><span className="spacer" /><Button size="sm" variant="ghost" onClick={() => setEditing(false)}>{t('hr.ux.closeDetails')}</Button></div>}
           </div>
         )}

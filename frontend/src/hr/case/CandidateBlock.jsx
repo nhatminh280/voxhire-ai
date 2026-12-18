@@ -4,7 +4,9 @@ import { Link } from 'react-router-dom'
 import { errText, hr } from '../../lib/api.js'
 import { initialForm } from '../../lib/forms.js'
 import { normEmail, normPhone } from '../../lib/normalize.js'
-import { DOC_ACCEPT, DOC_MAX_CHARS, docErrorText } from '../../lib/docText.js'
+import { DOC_ACCEPT, DOC_MAX_BYTES, DOC_MAX_CHARS, docErrorText, docKind } from '../../lib/docText.js'
+import { applyStaged, docView, fmtSize, KINDS, uploadName } from '../../lib/caseFiles.js'
+import { fmtDate } from '../../lib/format.js'
 import { Button, Field, Icon, Modal, Pill, Segmented, useConfirm, useToast } from '../../components/ui.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
 
@@ -64,65 +66,145 @@ export function DuplicateModal({ lookup, onSame, onDifferent, onCancel }) {
   )
 }
 
-// "Load from file" under the JD / CV box (#45): the text of a PDF, DOCX or TXT file is read in the browser and put in the
-// box for HR to check and edit before saving. The file itself is never uploaded nor stored.
-function LoadFromFile({ what, current, onText }) {
+// One JD / CV card (#45, kept files): drop or pick a PDF, DOCX or TXT. Its text is read in the browser into the form
+// (the AI reads that) and the file is staged; Save uploads it and the case keeps it for HR to open again. A file whose
+// text cannot be read (a scanned PDF) is still attached, and HR pastes the text. With no file HR can paste text too.
+const KEEP_UNREAD = ['scanned', 'empty', 'encrypted'] // still a real CV / JD: kept, its text typed by hand
+
+function DocCard({ label, what, text, onText, saved, staged, onStage, filesError }) {
   const toast = useToast()
   const { t, lang } = useT()
   const ask = useConfirm()
   const input = useRef(null)
   const [busy, setBusy] = useState(false)
-  const pick = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = '' // the same file can be picked again
-    if (!file) return
-    if (current.trim() && !await ask({ title: t('hr.file.replace', { what, name: file.name }), confirmLabel: t('hr.ask.replace') })) return
+  const [over, setOver] = useState(false)
+  const [open, setOpen] = useState(false)
+  const view = docView(saved, staged, text)
+  const n = (x) => x.toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-GB')
+
+  const take = async (picked) => {
+    if (!picked) return
+    const kind = docKind(picked) // refused before asking to replace anything
+    const bad = !kind ? 'unsupported' : kind === 'doc' ? 'old_word' : picked.size > DOC_MAX_BYTES ? 'too_large' : null
+    if (bad) { toast(docErrorText(bad, t), true); return }
+    const name = uploadName(picked.name, kind)
+    const file = name === picked.name ? picked : new File([picked], name, { type: picked.type })
+    if (text.trim() && !await ask({ title: t('hr.file.replace', { what, name: file.name }), confirmLabel: t('hr.ask.replace') })) return
     setBusy(true)
     try {
       const { readDocText } = await import('../../lib/readDoc.js')
-      const { text, cut } = await readDocText(file)
-      onText(text)
-      toast(t(cut ? 'hr.file.readCut' : 'hr.file.read', { what, name: file.name, chars: text.length.toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-GB'), max: DOC_MAX_CHARS.toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-GB') }))
+      const { text: read, cut } = await readDocText(file)
+      onText(read)
+      onStage({ file })
+      toast(t(cut ? 'hr.file.readCut' : 'hr.file.read', { what, name: file.name, chars: n(read.length), max: n(DOC_MAX_CHARS) }))
     } catch (err) {
       if (!err?.code) console.warn('reading the file failed', err) // a library error: the console keeps it for a bug report
+      if (KEEP_UNREAD.includes(err?.code)) { onText(''); onStage({ file }); setOpen(true) }
       toast(docErrorText(err?.code, t), true)
     } finally {
       setBusy(false)
     }
   }
+  const pick = (e) => { const file = e.target.files?.[0]; e.target.value = ''; take(file) } // the same file can be picked again
+  const drop = (e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files?.[0]) }
+  const remove = async () => {
+    const title = view.mode === 'typed' ? t('hr.files.removeTextAsk', { what }) : t('hr.files.removeAsk', { what, name: view.name })
+    if (!await ask({ title, confirmLabel: t('hr.files.remove'), tone: 'danger' })) return
+    onText('')
+    onStage(saved ? 'remove' : null)
+    setOpen(false)
+  }
+  const chars = text.trim() ? t('hr.files.chars', { chars: n(text.length) }) : null
+
   return (
-    <div className="row gap-8 mt-8 wrap">
+    <div className={`doc-card${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={drop}>
       <input ref={input} type="file" accept={DOC_ACCEPT} hidden onChange={pick} />
-      <Button size="sm" variant="ghost" loading={busy} onClick={() => input.current?.click()}>{t('hr.file.load')}</Button>
-      <span className="small muted-2">{t('hr.file.hint')}</span>
+      <div className="row gap-8 mb-8"><span className="label">{label}</span>{busy && <span className="small muted">{t('common.loading')}</span>}</div>
+      {view.mode === 'empty' && (
+        <button type="button" className="doc-drop" disabled={busy} onClick={() => input.current?.click()}>
+          <Icon name="report" size={18} />
+          <span>{t('hr.files.drop', { what })}</span>
+          <span className="small muted-2">{t('hr.files.hint')}</span>
+        </button>
+      )}
+      {(view.mode === 'saved' || view.mode === 'staged') && (
+        <div className="doc-file">
+          <Icon name="report" size={18} />
+          <div className="grow" style={{ minWidth: 0 }}>
+            {view.mode === 'saved'
+              ? <a className="doc-name" href={view.url} target="_blank" rel="noopener noreferrer" title={view.name}>{view.name}</a>
+              : <span className="doc-name" title={view.name}>{view.name}</span>}
+            <div className="small muted">
+              {[fmtSize(view.size, lang), view.mode === 'saved' ? t('hr.files.uploaded', { date: fmtDate(view.uploaded_at, lang) }) : null, chars].filter(Boolean).join(' · ')}
+              {view.mode === 'staged' && <> <Pill>{t('hr.files.unsaved')}</Pill></>}
+            </div>
+          </div>
+        </div>
+      )}
+      {view.mode === 'typed' && <div className="doc-file"><Icon name="report" size={18} /><span className="small muted">{t('hr.files.typed', { chars: n(text.length) })}</span></div>}
+      {view.mode !== 'empty' && !text.trim() && <div className="small warn-text mt-8">{t('hr.files.noText')}</div>}
+      {filesError && <div className="small muted-2 mt-8">{t('hr.files.loadError')}</div>}
+      <div className="row gap-8 mt-8 wrap">
+        {view.mode === 'saved' && <a className="btn ghost sm" href={view.url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={12} />{t('hr.files.open')}</a>}
+        {view.mode !== 'empty' && <Button size="sm" variant="ghost" disabled={busy} onClick={() => input.current?.click()}>{view.mode === 'typed' ? t('hr.files.attach') : t('hr.files.replace')}</Button>}
+        {view.mode !== 'empty' && <Button size="sm" variant="ghost" disabled={busy} onClick={remove}><Icon name="trash" size={12} />{t('hr.files.remove')}</Button>}
+        <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}><Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />{view.mode === 'empty' ? t('hr.files.paste') : open ? t('hr.files.hideText') : t('hr.files.showText')}</Button>
+      </div>
+      {open && <textarea className="textarea mt-8" value={text} onChange={(e) => onText(e.target.value)} aria-label={label} />}
     </div>
   )
 }
+
+const NO_STAGED = { jd: null, cv: null }
 
 export default function CandidateBlock({ data, onCreated, onSaved }) {
   const toast = useToast()
   const { t, lang } = useT()
   const isNew = !data
   const [f, setF] = useState(() => initialForm(data, lang))
-  const [docs, setDocs] = useState(false)
+  const [files, setFiles] = useState(NO_STAGED) // the kept files (GET /cases/{id}/files)
+  const [filesError, setFilesError] = useState(false)
+  const [staged, setStaged] = useState(NO_STAGED) // picked or removed, sent at Save
   const [busy, setBusy] = useState(false)
   const [modal, setModal] = useState(null)
   const seen = useRef(new Set())
   const lookup = useLookup(f.email, f.phone, data?.id)
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }))
-  const dirty = data && ['name', 'email', 'phone', 'position', 'language', 'jd_text', 'cv_text'].some((k) => (f[k] || '') !== ((k === 'name' ? data.candidate_name : k === 'email' ? data.candidate_email : k === 'phone' ? data.candidate_phone : data[k]) || ''))
+  const staging = KINDS.some((k) => staged[k])
+  const dirty = data && (staging || ['name', 'email', 'phone', 'position', 'language', 'jd_text', 'cv_text'].some((k) => (f[k] || '') !== ((k === 'name' ? data.candidate_name : k === 'email' ? data.candidate_email : k === 'phone' ? data.candidate_phone : data[k]) || '')))
+
+  const loadFiles = (id) => hr.get(`/cases/${id}/files`).then((x) => { setFiles(x); setFilesError(false) }).catch(() => setFilesError(true))
+  useEffect(() => { if (data?.id) loadFiles(data.id) }, [data?.id]) // eslint-disable-line
+
+  // Uploads / removals after the case is saved. → the kinds that failed (kept staged, so Save retries them)
+  const sendFiles = async (id) => {
+    if (!staging) return []
+    const { failed } = await applyStaged(id, staged, hr)
+    setStaged((s) => Object.fromEntries(KINDS.map((k) => [k, failed.includes(k) ? s[k] : null])))
+    return failed
+  }
+  const kindsText = (kinds) => kinds.map((k) => (k === 'jd' ? t('hr.cand.whatJd') : t('hr.cand.whatCv'))).join(', ')
 
   const create = async (extra = {}) => {
     setBusy(true)
     try {
       const body = { position: f.position, language: f.language, jd_text: f.jd_text || null, cv_text: f.cv_text || null, candidate: { name: f.name, email: f.email || null, phone: f.phone || null }, ...extra }
       const c = await hr.post('/cases', body)
-      toast(t('hr.cand.created')); onCreated(c)
+      const failed = await sendFiles(c.id)
+      if (failed.length) toast(t('hr.files.uploadFailedNew', { what: kindsText(failed) }), true)
+      else toast(t('hr.cand.created'))
+      onCreated(c)
     } catch (e) { toast(errText(e, t), true) } finally { setBusy(false); setModal(null) }
   }
   const save = async (extra = {}) => {
     setBusy(true)
-    try { onSaved(await hr.put(`/cases/${data.id}`, { ...f, ...extra })); toast(t('hr.cand.saved')) } catch (e) { toast(errText(e, t), true) } finally { setBusy(false); setModal(null) }
+    try {
+      const c = await hr.put(`/cases/${data.id}`, { ...f, ...extra })
+      const failed = await sendFiles(data.id)
+      if (staging) loadFiles(data.id)
+      if (failed.length) { toast(t('hr.files.uploadFailed', { what: kindsText(failed) }), true); onSaved(c, { keepOpen: true }) }
+      else { onSaved(c); toast(t('hr.cand.saved')) }
+    } catch (e) { toast(errText(e, t), true) } finally { setBusy(false); setModal(null) }
   }
   const onSave = () => {
     const key = `${normEmail(f.email)}|${normPhone(f.phone)}`
@@ -132,6 +214,11 @@ export default function CandidateBlock({ data, onCreated, onSaved }) {
     }
     isNew ? create() : save()
   }
+  const card = (k) => (
+    <DocCard label={k === 'jd' ? t('hr.cand.jd') : t('hr.cand.cv')} what={k === 'jd' ? t('hr.cand.whatJd') : t('hr.cand.whatCv')}
+      text={f[`${k}_text`]} onText={(v) => setF((x) => ({ ...x, [`${k}_text`]: v }))}
+      saved={files?.[k] || null} staged={staged[k]} onStage={(v) => setStaged((s) => ({ ...s, [k]: v }))} filesError={filesError} />
+  )
 
   return (
     <section className="card raised">
@@ -145,26 +232,14 @@ export default function CandidateBlock({ data, onCreated, onSaved }) {
         <Field label={t('hr.cand.email')}><input className="input mono" value={f.email} onChange={set('email')} placeholder="a@example.com" /></Field>
         <Field label={t('hr.cand.phone')}><input className="input mono" value={f.phone} onChange={set('phone')} placeholder="0912 345 678" /></Field>
       </div>
-      <div className="grid-3 mt-16">
+      <div className="grid-2 mt-16">
         <Field label={t('hr.cand.position')}><input className="input" value={f.position} onChange={set('position')} placeholder={t('hr.cand.positionPh')} /></Field>
         <Field label={t('hr.cand.language')}><Segmented value={f.language} onChange={(v) => setF((x) => ({ ...x, language: v }))} options={[['en', t('hr.cand.langEn')], ['vi', t('hr.cand.langVi')]]} /></Field>
-        <div className="row" style={{ alignItems: 'flex-end', justifyContent: 'flex-end' }}>
-          <Button variant="ghost" size="sm" onClick={() => setDocs((d) => !d)}><Icon name={docs ? 'chevronDown' : 'chevronRight'} size={12} />{t('hr.cand.docs')}</Button>
-          <Button variant="primary" loading={busy} disabled={!f.name.trim() || !f.position.trim() || (!f.email.trim() && !f.phone.trim()) || (!isNew && !dirty)} onClick={onSave}>{isNew ? t('hr.cand.saveCreate') : t('common.save')}</Button>
-        </div>
       </div>
-      {docs && (
-        <div className="grid-2 mt-16">
-          <div>
-            <Field label={t('hr.cand.jd')}><textarea className="textarea" value={f.jd_text} onChange={set('jd_text')} /></Field>
-            <LoadFromFile what={t('hr.cand.whatJd')} current={f.jd_text} onText={(t) => setF((x) => ({ ...x, jd_text: t }))} />
-          </div>
-          <div>
-            <Field label={t('hr.cand.cv')}><textarea className="textarea" value={f.cv_text} onChange={set('cv_text')} /></Field>
-            <LoadFromFile what={t('hr.cand.whatCv')} current={f.cv_text} onText={(t) => setF((x) => ({ ...x, cv_text: t }))} />
-          </div>
-        </div>
-      )}
+      <div className="grid-2 mt-16" style={{ alignItems: 'start' }}>{card('jd')}{card('cv')}</div>
+      <div className="row mt-16" style={{ justifyContent: 'flex-end' }}>
+        <Button variant="primary" loading={busy} disabled={!f.name.trim() || !f.position.trim() || (!f.email.trim() && !f.phone.trim()) || (!isNew && !dirty)} onClick={onSave}>{isNew ? t('hr.cand.saveCreate') : t('common.save')}</Button>
+      </div>
       {modal && (
         <DuplicateModal lookup={modal} onCancel={() => setModal(null)}
           onSame={(cid) => (isNew ? create({ candidate_id: cid }) : save({ relink_candidate_id: cid }))}

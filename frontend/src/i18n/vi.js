@@ -252,8 +252,8 @@ export default {
     cand: {
       capsNew: 'Ứng viên mới', caps: 'Ứng viên', titleNew: 'Bạn sắp phỏng vấn ai?', title: 'Chi tiết', flagged: 'từng bị xác nhận gắn cờ',
       before: 'đã phỏng vấn trước đây ▸', name: 'Họ và tên', email: 'Email', phone: 'Số điện thoại', position: 'Vị trí',
-      positionPh: 'Kỹ sư Backend', language: 'Ngôn ngữ của hồ sơ', langEn: 'English', langVi: 'Tiếng Việt', docs: 'JD / CV (tùy chọn)',
-      saveCreate: 'Lưu và tạo các giai đoạn', jd: 'Mô tả công việc', cv: 'CV (dán văn bản hoặc tải tệp)', whatJd: 'JD',
+      positionPh: 'Kỹ sư Backend', language: 'Ngôn ngữ của hồ sơ', langEn: 'English', langVi: 'Tiếng Việt',
+      saveCreate: 'Lưu và tạo các giai đoạn', jd: 'Mô tả công việc', cv: 'CV', whatJd: 'JD',
       whatCv: 'CV', created: 'Đã lưu ứng viên — ba giai đoạn đã sẵn sàng', saved: 'Đã lưu',
     },
     dup: {
@@ -268,8 +268,11 @@ export default {
       reached: 'đến G{n}', open: 'mở ▸', whyDifferent: 'Vì sao đây là người khác? (bắt buộc, có ghi nhật ký)', whyPlaceholder: 'ví dụ: dùng chung số điện thoại gia đình',
       differentBtn: 'Người khác…', createDifferent: 'Tạo như một người khác', same: 'Cùng một người — tiếp tục', sameAs: 'Cùng người với {name}',
     },
+    files: {
+      drop: 'Kéo thả file {what} vào đây hoặc bấm để chọn', hint: 'PDF, DOCX hoặc TXT · tối đa 10 MB', paste: 'Hoặc dán nội dung', typed: 'Nhập tay · {chars} ký tự', attach: 'Đính kèm file', replace: 'Đổi file', remove: 'Xoá', open: 'Mở', unsaved: 'Chưa lưu', uploaded: 'Tải lên ngày {date}', chars: 'Đã đọc {chars} ký tự', noText: 'Không đọc được chữ trong file này. Hãy dán nội dung vào bên dưới để AI sử dụng.', showText: 'Xem/sửa nội dung', hideText: 'Ẩn nội dung', removeAsk: 'Xoá file {what} "{name}"? Nội dung đã đọc từ file cũng bị xoá theo.', removeTextAsk: 'Xoá nội dung {what}?', loadError: 'Không tải được các file đã đính kèm. Bạn vẫn có thể đính kèm file mới.', uploadFailed: 'Đã lưu hồ sơ nhưng file {what} chưa tải lên được. Bấm Lưu để thử lại.', uploadFailedNew: 'Đã lưu hồ sơ nhưng file {what} chưa tải lên được. Hãy đính kèm lại trong phần Sửa thông tin.',
+    },
     file: {
-      load: 'Tải từ tệp', hint: 'PDF, DOCX hoặc TXT, đọc ngay trong trình duyệt (tệp không được tải lên)', replace: 'Thay nội dung {what} bằng nội dung của "{name}"?',
+      replace: 'Thay nội dung {what} bằng nội dung của "{name}"?',
       read: 'Đã đọc {what} từ {name}: {chars} ký tự. Hãy kiểm tra trước khi lưu.', readCut: 'Đã đọc {what} từ {name}: {chars} ký tự (cắt còn {max} ký tự đầu). Hãy kiểm tra trước khi lưu.',
     },
     docError: {

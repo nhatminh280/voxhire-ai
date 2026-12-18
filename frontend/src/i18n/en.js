@@ -251,8 +251,8 @@ export default {
     cand: {
       capsNew: 'New candidate', caps: 'Candidate', titleNew: 'Who are we interviewing?', title: 'Details', flagged: 'confirmed flag before',
       before: 'interviewed before ▸', name: 'Full name', email: 'Email', phone: 'Phone', position: 'Position', positionPh: 'Backend Engineer',
-      language: 'Language of the case', langEn: 'English', langVi: 'Tiếng Việt', docs: 'JD / CV (optional)', saveCreate: 'Save & create phases',
-      jd: 'Job description', cv: 'CV (paste text or load a file)', whatJd: 'JD', whatCv: 'CV', created: 'Candidate saved — the three phases are ready',
+      language: 'Language of the case', langEn: 'English', langVi: 'Tiếng Việt', saveCreate: 'Save & create phases',
+      jd: 'Job description', cv: 'CV', whatJd: 'JD', whatCv: 'CV', created: 'Candidate saved — the three phases are ready',
       saved: 'Saved',
     },
     dup: {
@@ -268,8 +268,11 @@ export default {
       differentBtn: 'Different person…', createDifferent: 'Create as a different person', same: 'Same person — continue',
       sameAs: 'Same as {name}',
     },
+    files: {
+      drop: 'Drop the {what} file here or click to choose', hint: 'PDF, DOCX or TXT · up to 10 MB', paste: 'Or paste the text', typed: 'Typed in · {chars} characters', attach: 'Attach a file', replace: 'Replace file', remove: 'Remove', open: 'Open', unsaved: 'Not saved yet', uploaded: 'Uploaded {date}', chars: '{chars} characters read', noText: 'No text was read from this file. Paste it below so the AI can use it.', showText: 'View / edit text', hideText: 'Hide text', removeAsk: 'Remove the {what} file "{name}"? The text read from it is cleared too.', removeTextAsk: 'Clear the {what} text?', loadError: 'The attached files could not be loaded. You can still attach new ones.', uploadFailed: 'The case is saved, but the {what} file was not uploaded. Press Save to try again.', uploadFailedNew: 'The case is saved, but the {what} file was not uploaded. Attach it again from Edit details.',
+    },
     file: {
-      load: 'Load from file', hint: 'PDF, DOCX or TXT, read in your browser (the file is not uploaded)', replace: 'Replace the {what} text with the text of "{name}"?',
+      replace: 'Replace the {what} text with the text of "{name}"?',
       read: '{what} read from {name}: {chars} characters. Check it before saving.', readCut: '{what} read from {name}: {chars} characters (cut to the first {max}). Check it before saving.',
     },
     docError: {

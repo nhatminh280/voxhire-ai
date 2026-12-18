@@ -35,3 +35,6 @@ export async function applyStaged(cid, staged, api) {
   }
   return { failed }
 }
+
+// The backend keeps a file by its extension: a file picked by its type only ("cv", a PDF) gets one.
+export const uploadName = (name, kind) => (name.toLowerCase().endsWith(`.${kind}`) ? name : `${name}.${kind}`)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyStaged, docView, fmtSize } from './caseFiles.js'
+import { applyStaged, docView, fmtSize, uploadName } from './caseFiles.js'
 
 test('fmtSize in KB below a megabyte, one decimal in MB, per language', () => {
   assert.equal(fmtSize(300, 'en'), '1 KB')
@@ -44,4 +44,10 @@ test('applyStaged uploads files, removes on "remove", and reports the kinds that
   calls.length = 0
   assert.deepEqual(await applyStaged('c1', { jd: 'remove', cv: null }, api), { failed: [] })
   assert.deepEqual(calls, [['del', '/cases/c1/files/jd']])
+})
+
+test('uploadName adds the extension the backend checks when the name lacks it', () => {
+  assert.equal(uploadName('CV Lan.PDF', 'pdf'), 'CV Lan.PDF')
+  assert.equal(uploadName('cv', 'pdf'), 'cv.pdf')
+  assert.equal(uploadName('notes.md', 'txt'), 'notes.md.txt')
 })

@@ -536,3 +536,12 @@ a.phase-step:hover { text-decoration: none; }
 @media (max-width: 767px) { .hide-sm { display: none; } }
 .sidebar { --focus: 0 0 0 1px var(--sidebar-active), 0 0 0 4px #00E59940; }
 .cohort-note { margin: -10px 0 12px; }
+
+/* JD / CV attach cards (CandidateBlock DocCard) */
+.doc-card { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; background: var(--canvas-2); transition: border-color .15s, background .15s; }
+.doc-card.over { border-color: var(--primary-ink); background: var(--primary-soft); }
+.doc-drop { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px 12px; border: 1px dashed var(--line-2); border-radius: var(--r-md); background: transparent; color: var(--text); font: inherit; cursor: pointer; text-align: center; }
+.doc-drop:hover:not(:disabled), .doc-drop:focus-visible { border-color: var(--primary-ink); color: var(--primary-ink); }
+.doc-file { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.doc-name { display: block; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.doc-name:hover { color: var(--primary-ink); }
