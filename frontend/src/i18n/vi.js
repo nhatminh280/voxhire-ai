@@ -44,6 +44,9 @@ export default {
     period: { 7: '7 ngày', 30: '30 ngày', 90: '90 ngày', all: 'Toàn bộ' },
   },
   errors: {
+    file_too_large: 'File lớn hơn 10 MB.',
+    file_type: 'Chỉ đính kèm được file PDF, DOCX hoặc TXT, và nội dung phải đúng loại file đó.',
+    files_unavailable: 'Hiện chưa kết nối được kho lưu file. Hãy thử lại sau ít phút.',
     ai_400: 'Người phỏng vấn AI từ chối yêu cầu này.',
     ai_404: 'Không tìm thấy phiên phỏng vấn AI.',
     ai_409: 'Buổi phỏng vấn AI đang ở trạng thái không cho phép thao tác này.',

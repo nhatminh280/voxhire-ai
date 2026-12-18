@@ -44,6 +44,9 @@ export default {
     period: { 7: '7 days', 30: '30 days', 90: '90 days', all: 'All time' },
   },
   errors: {
+    file_too_large: 'The file is larger than 10 MB.',
+    file_type: 'Only PDF, DOCX and TXT files can be attached, and the file must really be one.',
+    files_unavailable: 'The file storage cannot be reached right now. Try again in a moment.',
     ai_400: 'The AI interviewer refused this request.',
     ai_404: 'The AI interview session was not found.',
     ai_409: 'The AI interview is not in a state that allows this.',
