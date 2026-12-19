@@ -261,7 +261,7 @@ def test_a_step_that_fails_once_is_tried_again_and_nothing_is_flagged():
     assert r.flags == [] and r.components.cv_fit == 0.7 and r.components.school_boost == 0.04
 
 
-def test_a_step_that_keeps_failing_is_flagged_after_two_attempts_only():
+def test_a_step_that_keeps_failing_is_tried_twice_and_counts_toward_the_failure_limit():
     fake = FakeClient(fail=[("f", "a")])
     fake = FakeClient(fits={"b": 70}, fail=[("f", "a")])
     with pytest.raises(RankingUnavailable):  # 1 of 2 lost = 50% > 30%

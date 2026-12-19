@@ -17,6 +17,7 @@ MAX_NAME_CHARS = 200
 MAX_LIST = 50
 MAX_BOOST = 0.2
 MAX_WEIGHT = 1000.0
+MAX_NOTE_CHARS = 2000
 
 Flag = Literal[
     "oa_missing", "interview_missing", "school_not_found", "cv_fit_missing", "evidence_missing", "not_final_stage"
@@ -33,7 +34,9 @@ class _In(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _nulls_are_defaults(cls, data):
-        return {k: v for k, v in data.items() if v is not None} if isinstance(data, dict) else data
+        if not isinstance(data, dict):
+            return data
+        return {k: ([x for x in v if x is not None] if isinstance(v, list) else v) for k, v in data.items() if v is not None}
 
 
 class Jd(_In):
@@ -98,13 +101,24 @@ class OaIn(_In):
 
 
 class Column(_In):
-    name: str = Field(default="", max_length=MAX_NAME_CHARS)
+    name: str = ""
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _cut_name(cls, v):
+        return str(v)[:MAX_NAME_CHARS]
+
     score: float | None = Field(default=None, ge=0, le=100)
 
 
 class Grader(_In):
-    model: str = Field(default="", max_length=MAX_NAME_CHARS)
-    prompt_version: str = Field(default="", max_length=MAX_NAME_CHARS)
+    model: str = ""
+    prompt_version: str = ""
+
+    @field_validator("model", "prompt_version", mode="before")
+    @classmethod
+    def _cut(cls, v):
+        return str(v)[:MAX_NAME_CHARS]
 
 
 class InterviewIn(_In):
@@ -132,11 +146,16 @@ class StoredReading(_In):
 
 
 class CandidateIn(_In):
+    @field_validator("hr_note", mode="before", check_fields=False)
+    @classmethod
+    def _cut_note(cls, v):
+        return str(v)[:MAX_NOTE_CHARS]
+
     candidate_id: str = Field(min_length=1, max_length=100)
     cv_text: str = Field(default="", max_length=MAX_CV_CHARS)
     oa: OaIn = Field(default_factory=OaIn)
     interview: InterviewIn = Field(default_factory=InterviewIn)
-    hr_note: str = Field(default="", max_length=2000)
+    hr_note: str = ""  # not used in the score; cut to MAX_NOTE_CHARS, never a reason to refuse a batch
     stored: StoredReading | None = None
 
 

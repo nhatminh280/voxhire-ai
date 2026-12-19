@@ -69,7 +69,8 @@ def assign_tiers(items: list[Scored], final: int | None = None) -> bool:
     highest stage among ``items``. Returns True when known stages differ.
     """
     anyone_interviewed = any(s.interview is not None for s in items)
-    top = final if final is not None else final_stage(items)
+    seen = final_stage(items)
+    top = seen if final is None else (final if seen is None else max(final, seen))  # a stage above `final` is still final
     mixed = len({s.stage for s in items if s.interview is not None and s.stage is not None}) > 1
     for s in items:
         s.tier = 0
@@ -80,6 +81,9 @@ def assign_tiers(items: list[Scored], final: int | None = None) -> bool:
                 s.tier = MISSING_TIER
         elif top is not None and s.stage is not None and s.stage < top:
             s.tier = top - s.stage
+            s.flags.append("not_final_stage")
+        elif top is not None and s.stage is None and seen is not None:
+            s.tier = 1  # its round is not stated while others state theirs: it cannot be shown to be final
             s.flags.append("not_final_stage")
     return mixed
 

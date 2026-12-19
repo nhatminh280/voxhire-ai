@@ -7,12 +7,13 @@ the school, whatever the school switch says (a bias guard, not a feature).
 
 from __future__ import annotations
 
+import bisect
 import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.agents.planning.cv_analysis import quote_in_cv
+from app.agents.planning.cv_analysis import _normalize, quote_in_cv
 from app.agents.ranking.models import CandidateIn, Criteria, Jd, SkillEvidence
 
 SCHOOL_AGENT = "rank_school"
@@ -29,12 +30,13 @@ _SCHOOL_WORDS = re.compile(
     r"|\bgpa\b|bachelor|\bb\.?sc\b|cử nhân|thạc sĩ|master of|\bm\.?sc\b",
     re.IGNORECASE,
 )
-_CV_TAG = re.compile(r"</?\s*cv\s*>", re.IGNORECASE)
+_CV_TAG = re.compile(r"<\s*/?\s*cv\b[^>]*>", re.IGNORECASE)
+_ZERO_WIDTH = re.compile("[\u200b-\u200f\u2060\ufeff]")
 
 
 def clean_cv(text: str) -> str:
     """The CV text without the tags that fence it in the prompts, so a CV cannot close the fence and add instructions."""
-    return _CV_TAG.sub("[cv]", text)
+    return _CV_TAG.sub("[cv]", _ZERO_WIDTH.sub("", text))
 
 
 class SchoolRead(BaseModel):
@@ -67,24 +69,27 @@ _LONG_LINE = 240  # a CV pasted as one paragraph: mask the school's words, not t
 _WINDOW = 6  # words kept around an institution keyword in a long line
 _TOKEN = re.compile(r"\S+")
 _ACRONYM_AFTER_MASK = re.compile(re.escape(MASK) + r"\s*[(\[][^)\]\n]{2,15}[)\]]")
-MIN_ALIAS = 3
+MIN_ALIAS = 2
 
 
 def _flexible(name: str) -> re.Pattern[str]:
     """The name as a case-insensitive pattern in which any whitespace run matches any whitespace run."""
-    return re.compile(r"\s+".join(re.escape(p) for p in name.split()), re.IGNORECASE)
+    return re.compile(r"(?<!\w)" + r"\s+".join(re.escape(p) for p in name.split()) + r"(?!\w)", re.IGNORECASE)
 
 
 def _mask_keywords(line: str) -> str:
-    """``MASK`` for each run of words within ``_WINDOW`` of an institution keyword. One pass over the words, so a long
-    token without spaces costs time in proportion to its length."""
+    """``MASK`` for each run of words within ``_WINDOW`` of an institution keyword. The keywords are matched on the whole
+    line (several of them are two words), then mapped to the words they touch; one pass, so a long token without spaces
+    costs time in proportion to its length."""
     tokens = list(_TOKEN.finditer(line))
-    hit = [i for i, t in enumerate(tokens) if _SCHOOL_WORDS.search(t.group())]
-    if not hit:
+    starts = [t.start() for t in tokens]
+    covered: set[int] = set()
+    for m in _SCHOOL_WORDS.finditer(line):
+        first = max(bisect.bisect_right(starts, m.start()) - 1, 0)
+        last = max(bisect.bisect_left(starts, m.end()) - 1, first)
+        covered.update(range(max(0, first - _WINDOW), min(len(tokens), last + _WINDOW + 1)))
+    if not covered:
         return line
-    covered = set()
-    for i in hit:
-        covered.update(range(max(0, i - _WINDOW), min(len(tokens), i + _WINDOW + 1)))
     out, pos, i = [], 0, 0
     while i < len(tokens):
         if i in covered:
@@ -115,23 +120,27 @@ def _mask_long_line(line: str, names: list[str], keyword_fallback: bool) -> str:
 
 
 def mask_school(cv: str, names: list[str], *, keyword_fallback: bool) -> tuple[str, int]:
-    """Replace by ``MASK`` every CV line that holds one of ``names`` (whole words, as ``quote_in_cv`` compares). With
-    ``keyword_fallback`` every line that names an institution or a degree goes too. The whole line goes, so an acronym
-    next to the name cannot leak; in a line longer than ``_LONG_LINE`` only the school's words go. Returns the masked
-    CV and the number of lines the names hit."""
+    """Replace by ``MASK`` every CV line that holds one of ``names`` (whole words, as ``quote_in_cv`` compares), also when
+    a name runs over two lines. With ``keyword_fallback`` every line that names an institution or a degree goes too. The
+    whole line goes, so an acronym next to the name cannot leak; in a line longer than ``_LONG_LINE`` only the school's
+    words go. Returns the masked CV and the number of lines the names hit."""
     wanted = [n for n in dict.fromkeys(n.strip() for n in names) if n]
+    lines = cv.split("\n")
+    named = [any(quote_in_cv(n, line) for n in wanted) for line in lines]
+    for i in range(len(lines) - 1):  # a name broken by a line end is found on the two lines together
+        for n in wanted:
+            if (not quote_in_cv(n, lines[i]) and not quote_in_cv(n, lines[i + 1])
+                    and quote_in_cv(n, lines[i] + " " + lines[i + 1])):
+                named[i] = named[i + 1] = True
     out: list[str] = []
-    hits = 0
-    for line in cv.split("\n"):
-        named = any(quote_in_cv(n, line) for n in wanted)
-        hits += named
-        if not (named or (keyword_fallback and _SCHOOL_WORDS.search(line))):
+    for line, hit in zip(lines, named):
+        if not (hit or (keyword_fallback and _SCHOOL_WORDS.search(line))):
             out.append(line)
         elif len(line) > _LONG_LINE:
-            out.append(_mask_long_line(line, wanted if named else [], keyword_fallback))
+            out.append(_mask_long_line(line, wanted if hit else [], keyword_fallback))
         else:
             out.append(MASK)
-    return "\n".join(out), hits
+    return "\n".join(out), sum(named)
 
 
 def _school_messages(cv: str, hr_list: list[str]) -> list[dict[str, str]]:
@@ -184,15 +193,18 @@ def wants_extract(jd: Jd, criteria: Criteria) -> bool:
     return bool(jd.must_have) or (criteria.custom.enabled and bool(criteria.custom.text.strip()))
 
 
-def match_hr_list(hr_list: list[str], school: str, quote: str, model_pick: str) -> str:
-    """The entry of HR's list for a verified school, or "". The code decides first: an entry whose words all appear, in
-    order, in the school's name or in its quote (the longest such entry wins). The model's own pick counts only when the
-    code finds nothing and the pick is an entry of the list (an abbreviation such as BK or HUST). The model alone left
-    ``matched`` empty on about half of the calls for candidates whose school was in the list (measured 19/12)."""
+def match_hr_list(hr_list: list[str], names: list[str], model_pick: str) -> str:
+    """The entry of HR's list for a verified school, or "". The code decides first: an entry that is the same name as the
+    school or as one of its aliases (compared as ``quote_in_cv`` does: case, punctuation and spacing ignored). Containment
+    is not enough: "Hanoi University" is not "Hanoi University of Science and Technology", and a quote may name another
+    school ("Exchange at Harvard"). The model's own pick counts only when the code finds nothing and the pick is an entry of
+    the list (an abbreviation such as BK or HUST). The model alone left ``matched`` empty on about half of the calls for
+    candidates whose school was in the list (measured 19/12)."""
     if not hr_list:
         return ""
-    for entry in sorted(hr_list, key=len, reverse=True):
-        if quote_in_cv(entry, school) or quote_in_cv(entry, quote):
+    wanted = {_normalize(n) for n in names if n.strip()}
+    for entry in hr_list:
+        if _normalize(entry) in wanted:
             return entry
     return {x.casefold(): x for x in hr_list}.get(model_pick.strip().casefold(), "")
 
@@ -230,8 +242,8 @@ def read_school(client: Any, cand: CandidateIn, criteria: Criteria, *, interview
                 continue  # an empty answer for a CV that names an institution: ask once more
             return None, None  # the CV states no school
         if quote_in_cv(quote, cand.cv_text) or quote_in_cv(name, cand.cv_text):
-            matched = match_hr_list(hr_list, name, quote, got.matched)
             aliases = [a.strip() for a in got.aliases if len(a.strip()) >= MIN_ALIAS and quote_in_cv(a.strip(), cand.cv_text)]
+            matched = match_hr_list(hr_list, [name, *aliases], got.matched)
             return SchoolRead(school=name, quote=quote, matched=matched, aliases=aliases[:8]), None
     return None, err
 
@@ -255,6 +267,15 @@ def read_extract(
         return None, type(exc).__name__
 
 
+_SENTINEL = "\x00"
+
+
+def for_quotes(masked_cv: str) -> str:
+    """The masked CV with the mask marker made of a character no quote can contain, so ``[SCHOOL]``, ``SCHOOL`` or
+    ``school`` quoted by the model never matches the marker (``quote_in_cv`` ignores case and punctuation)."""
+    return masked_cv.replace(MASK, _SENTINEL)
+
+
 def verified_skills(jd: Jd, ext: ExtractRead | None, masked_cv: str) -> list[SkillEvidence]:
     """One row per must-have the model answered for; an ``evidenced`` row needs a quote found in the CV, else it is
     dropped (never kept as evidenced)."""
@@ -268,7 +289,7 @@ def verified_skills(jd: Jd, ext: ExtractRead | None, masked_cv: str) -> list[Ski
             continue
         quote = r.quote.strip()[:_MAX_QUOTE]
         if r.status == "evidenced":
-            if MASK in quote or not quote_in_cv(quote, masked_cv):
+            if not quote_in_cv(quote, for_quotes(masked_cv)):
                 continue
             rows[name] = SkillEvidence(skill=name, status="evidenced", quote=quote)
         else:

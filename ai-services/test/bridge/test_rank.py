@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.agents.bridge import rank as bridge_rank
 from app.agents.ranking.models import RankResponse
+from app.agents.ranking.reading import ExtractRead, SkillRead
 from app.api import bridge_router
 from app.config import settings
 from app.llm.errors import LlmTimeout
@@ -204,3 +205,23 @@ def test_compare_with_stored_readings_works_under_the_mock_provider(http, monkey
     monkeypatch.setattr(bridge_rank, "get_agent_runner", lambda agent: object())
     body = {**COMPARE_BODY, "a": {**COMPARE_BODY["a"], "stored": {"cv_fit": 85}}, "b": {**COMPARE_BODY["b"], "stored": {"cv_fit": 60}}}
     assert http.post(COMPARE, json=body, headers=KEY).status_code == 200
+
+
+def _types(v):
+    """The shape of a JSON value: dict keys with the types of their values; a list by the shape of its first item."""
+    if isinstance(v, dict):
+        return {k: _types(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_types(v[0])] if v else []
+    return "number" if isinstance(v, (int, float)) and not isinstance(v, bool) else type(v).__name__
+
+
+def test_the_answer_has_the_types_of_the_issue_example(http, monkeypatch):
+    use(monkeypatch, FakeClient(fits={"c3f1…": 85}, extracts={"c3f1…": ExtractRead(must_have=[SkillRead(
+        skill="FastAPI", status="evidenced", quote="Built the booking API with FastAPI")])}))
+    got = http.post(RANK, json=ISSUE_REQUEST, headers=KEY).json()
+    RankResponse.model_validate(got)
+    want, have = _types(ISSUE_RESPONSE), _types(got)
+    for key in ("candidate_id", "rank", "score_100", "components", "cv_fit", "explanation"):
+        assert have["ranking"][0][key] == want["ranking"][0][key], key
+    assert have["meta"]["weights_used"] == want["meta"]["weights_used"] and have["meta"]["cost_usd"] == "number"

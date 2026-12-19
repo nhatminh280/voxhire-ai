@@ -21,7 +21,7 @@ _T = {
         "state_listed": "only lists it", "state_absent": "does not show it", "tie": "The gap is under {n} points: no clear winner.",
         "boost": "{who} gets the {kind} boost", "school_kind": "top-school", "custom_kind": "extra-criterion",
         "ahead": "{who} is ahead by {n} points overall.",
-        "tier_win": "{who} is compared on the final stage; the other candidate is not, so {who} comes first.",
+        "tier_win": "{who} went through a later round than the other candidate, so {who} comes first.",
         "evidence_missing": "the skills and the extra criterion could not be read",
     },
     "vi": {
@@ -38,7 +38,7 @@ _T = {
         "state_listed": "chỉ liệt kê", "state_absent": "không có", "tie": "Chênh lệch dưới {n} điểm: chưa có người rõ ràng hơn.",
         "boost": "{who} được cộng điểm {kind}", "school_kind": "trường top", "custom_kind": "tiêu chí thêm",
         "ahead": "{who} hơn {n} điểm tổng.",
-        "tier_win": "{who} được so ở vòng cuối còn người kia thì chưa, nên {who} đứng trước.",
+        "tier_win": "{who} đã qua vòng sau hơn người kia, nên {who} đứng trước.",
         "evidence_missing": "không đọc được kỹ năng và tiêu chí thêm",
     },
 }

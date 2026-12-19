@@ -88,6 +88,21 @@ class _Gate:
 
 _RANK_GATE = _Gate(4)  # 2 running + 2 queued
 _COMPARE_GATE = _Gate(4)
+
+
+async def _run_gated(pool: ThreadPoolExecutor, gate: _Gate, timeout_s: float, fn, *args):
+    """Run ``fn`` in ``pool`` and wait for it at most ``timeout_s``. The gate is entered here and left when the work really
+    ends (also when it was cancelled before it started), not when the route stops waiting: a thread that outlives its
+    request keeps its place. Raises ``HTTPException`` 503 `busy` when the gate is full."""
+    if not gate.enter():
+        raise HTTPException(status_code=503, detail="busy")
+    try:
+        job = pool.submit(fn, *args)
+    except BaseException:
+        gate.leave()
+        raise
+    job.add_done_callback(lambda _f: gate.leave())
+    return await asyncio.wait_for(asyncio.wrap_future(job), timeout_s)
 # One server check of a proctored phase. Its time budget (queue time included) scales with the video:
 # clamp(120 + 0.35 x video seconds, 300, 2700) s; ~0.15 s per video second was measured on 2 pinned CPUs (8.8 s per
 # minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. Since the D-FINE-S phone model (30/11) it is
@@ -276,21 +291,17 @@ async def rank_candidates_route(body: RankRequest) -> RankResponse:
     200 `{ranking, meta}`; 422 on a bad body (duplicate `candidate_id`, more than 200 candidates, negative weights...);
     503 (`ranking_unavailable`) on any failure, after `RANK_TIMEOUT_S`, when more than 30% of the CV reads failed, and
     always under `LLM_PROVIDER=mock` (no paid call from a mock stack); 503 (`busy`) at once when 4 batches are already in flight. Logs carry ids, counts and the error type only."""
-    if not _RANK_GATE.enter():
-        raise HTTPException(status_code=503, detail="busy")
     deadline = time.monotonic() + RANK_DEADLINE_S
     try:
-        result = await asyncio.wait_for(
-            asyncio.get_running_loop().run_in_executor(_RANK_POOL, rank_for_request, body, deadline, uuid4().hex[:8]),
-            RANK_TIMEOUT_S)
+        result = await _run_gated(_RANK_POOL, _RANK_GATE, RANK_TIMEOUT_S, rank_for_request, body, deadline, uuid4().hex[:8])
+    except HTTPException:
+        raise
     except asyncio.TimeoutError:
         logger.warning("bridge rank: timeout candidates=%d", len(body.candidates))
         raise HTTPException(status_code=503, detail="ranking_unavailable") from None
     except Exception as exc:  # noqa: BLE001 - the backend keeps its score-based list
         logger.warning("bridge rank: failed error=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="ranking_unavailable") from None
-    finally:
-        _RANK_GATE.leave()
     if result is None:
         raise HTTPException(status_code=503, detail="ranking_unavailable")
     return result
@@ -302,21 +313,18 @@ async def compare_candidates_route(body: CompareRequest) -> CompareResponse:
     when the gap is under 3 points), so a comparison never disagrees with the ranking. Body: `{jd, criteria?, a, b}` (the
     candidates shaped as in `/rank-candidates`). 200 `{winner, components, reasons, confidence, flags}`; 422 on a bad
     body (same ids); 503 (`ranking_unavailable`) on any failure or under `LLM_PROVIDER=mock`."""
-    if not _COMPARE_GATE.enter():
-        raise HTTPException(status_code=503, detail="busy")
     deadline = time.monotonic() + COMPARE_DEADLINE_S
     try:
-        result = await asyncio.wait_for(
-            asyncio.get_running_loop().run_in_executor(_COMPARE_POOL, compare_for_request, body, deadline, uuid4().hex[:8]),
-            COMPARE_TIMEOUT_S)
+        result = await _run_gated(_COMPARE_POOL, _COMPARE_GATE, COMPARE_TIMEOUT_S, compare_for_request, body, deadline,
+                                  uuid4().hex[:8])
+    except HTTPException:
+        raise
     except asyncio.TimeoutError:
         logger.warning("bridge compare: timeout")
         raise HTTPException(status_code=503, detail="ranking_unavailable") from None
     except Exception as exc:  # noqa: BLE001
         logger.warning("bridge compare: failed error=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="ranking_unavailable") from None
-    finally:
-        _COMPARE_GATE.leave()
     if result is None:
         raise HTTPException(status_code=503, detail="ranking_unavailable")
     return result

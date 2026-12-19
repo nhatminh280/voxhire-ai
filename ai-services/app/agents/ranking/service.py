@@ -81,7 +81,9 @@ def _read_all(
         if w.cand.stored is not None:  # read by an earlier ranking: no model call
             st = w.cand.stored
             w.scored.cv_fit = None if st.cv_fit is None else st.cv_fit / 100
-            w.scored.school_boost, w.scored.custom_boost = st.school_boost, st.custom_boost
+            # a stored boost counts only while its switch is on now (the criteria may have changed since the ranking)
+            w.scored.school_boost = st.school_boost if criteria.school.enabled else 0.0
+            w.scored.custom_boost = st.custom_boost if criteria.custom.enabled else 0.0
             w.skills = [SkillEvidence(skill=k.skill, status=k.status, quote=k.quote) for k in st.skills]
 
     def school(w: _Work) -> reading.SchoolRead | None:
@@ -96,10 +98,12 @@ def _read_all(
         if w.cand.stored is not None:
             continue
         if sch is not None:
-            names = [sch.school, sch.quote, *sch.aliases]
+            names = [sch.school, sch.quote]
             w.masked, hits = reading.mask_school(cv, names, keyword_fallback=False)
             if hits == 0:  # the school never matched a single line: do not trust the position
                 w.masked, _ = reading.mask_school(cv, names, keyword_fallback=True)
+            if sch.aliases:  # acronyms and other names of the school, on every line they appear
+                w.masked, _ = reading.mask_school(w.masked, sch.aliases, keyword_fallback=False)
             if wants_school and sch.matched:
                 w.scored.school_boost = criteria.school.boost
         else:
@@ -134,8 +138,8 @@ def _read_all(
             w.scored.flags.append("evidence_missing")  # the skill/criterion reading failed: no skill rows, no custom boost
         else:
             w.skills = reading.verified_skills(req_jd, got, w.masked)
-            if (criteria.custom.enabled and got.custom_evidenced and reading.MASK not in got.custom_quote
-                    and quote_in_cv(got.custom_quote, w.masked)):
+            if (criteria.custom.enabled and got.custom_evidenced
+                    and quote_in_cv(got.custom_quote, reading.for_quotes(w.masked))):
                 w.scored.custom_boost = criteria.custom.boost
     for w in works:
         if w.scored.cv_fit is None:
