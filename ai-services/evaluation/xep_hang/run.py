@@ -66,6 +66,7 @@ def one_row(client, batch, name: str, scenario: str, rep: int, budget=None) -> d
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--batches", default="b1,b2,b3")
+    ap.add_argument("--data-dir", default=None, help="folder of the batch files (default: this package's data/)")
     ap.add_argument("--scenarios", default=",".join(SCENARIOS))
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--out", required=True)
@@ -87,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.time()
     with out.open("w", encoding="utf-8") as f:
         for name in a.batches.split(","):
-            batch = adapter.load_batch(name)
+            batch = adapter.load_batch(name, a.data_dir)
             for scenario in a.scenarios.split(","):
                 for rep in range(a.repeats):
                     row = one_row(client, batch, name, scenario, rep, budget)

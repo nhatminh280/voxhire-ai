@@ -130,3 +130,22 @@ def test_a_failed_run_is_a_row_not_a_crash():
     row = run.one_row(FakeClient(fail=[("f", c["id"]) for c in batch["candidates"]]), batch, "b3", "default", 0)
     assert row["error"] == "RankingUnavailable" and "ranking" not in row
     assert "failed rows" in report.build([row]).lower()
+
+
+def test_a_batch_of_cvs_alone_runs_and_reports(tmp_path):
+    """A batch with no OA, no interview and only the default gold (real CVs ranked by a person) goes through the same path."""
+    import json
+
+    b = adapter.load_batch("b3")
+    for c in b["candidates"]:
+        c["oa"], c["interview"] = None, None
+    b["gold"] = {k: b["gold"][k] for k in ("ranking_default", "relevance", "clear_pairs")}
+    (tmp_path / "k9.json").write_text(json.dumps(b))
+    batch = adapter.load_batch("k9", tmp_path)
+    req = adapter.to_request(batch)
+    assert all(c.oa.score is None and c.interview.score is None for c in req.candidates)
+    rows = [run.one_row(_fake_for(adapter.load_batch("b3")), batch, "k9", s, r) for s in ("default", "custom") for r in range(2)]
+    assert all("ranking" in r for r in rows), [r for r in rows if "error" in r][:1]
+    assert all("interview_missing" in x["flags"] and "oa_missing" in x["flags"] for r in rows for x in r["ranking"])
+    text = report.build(rows, str(tmp_path))
+    assert "service, default" in text and "CV length" in text and "interview score only" not in text

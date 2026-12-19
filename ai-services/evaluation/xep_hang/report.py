@@ -64,18 +64,20 @@ def _baselines(batch: dict) -> dict[str, dict[str, float]]:
     rnd = [_quality(random_scores(ids, s), batch, "ranking_default") for s in range(20)]
     out["random (20 seeds)"] = {k: mean(q[k] for q in rnd) for k in rnd[0]}
     out["keyword overlap with the JD"] = _quality(keyword_scores(batch["must_have"], cvs), batch, "ranking_default")
-    iv = {c["id"]: c["interview"]["overall"] for c in batch["candidates"]}
-    out["interview score only"] = _quality(iv, batch, "ranking_default")
-    f = {c["id"]: 0.75 * c["interview"]["overall"] / 5 + 0.25 * c["oa"]["overall"] / 100 for c in batch["candidates"]}
-    out["interview + OA formula, no model"] = _quality(f, batch, "ranking_default")
+    if all(c.get("interview") for c in batch["candidates"]):  # a batch of CVs alone has no scores
+        iv = {c["id"]: c["interview"]["overall"] for c in batch["candidates"]}
+        out["interview score only"] = _quality(iv, batch, "ranking_default")
+        f = {c["id"]: 0.75 * c["interview"]["overall"] / 5 + 0.25 * c["oa"]["overall"] / 100 for c in batch["candidates"]}
+        out["interview + OA formula, no model"] = _quality(f, batch, "ranking_default")
+    out["CV length (words)"] = _quality({i: float(len(cv.split())) for i, cv in cvs.items()}, batch, "ranking_default")
     return out
 
 
-def build(rows: list[dict]) -> str:
+def build(rows: list[dict], data_dir: str | None = None) -> str:
     ok = [r for r in rows if "ranking" in r]
     bad = [r for r in rows if "ranking" not in r]
     batches = sorted({r["batch"] for r in rows})
-    data = {b: adapter.load_batch(b) for b in batches}
+    data = {b: adapter.load_batch(b, data_dir) for b in batches}
     by = defaultdict(list)
     for r in ok:
         by[(r["batch"], r["scenario"])].append(r)
@@ -91,7 +93,7 @@ def build(rows: list[dict]) -> str:
             lines.append(f"| {b} | {name} | {q['tau']:.2f} | {q['ndcg3']:.2f} | {q['pairs']:.2f} | {q['ties']:.0f} |")
         for scen, which in GOLD_KEY.items():
             rs = by.get((b, scen), [])
-            if not rs:
+            if not rs or which not in data[b]["gold"]:
                 continue
             qs = [{**_quality(_scores(r), data[b], which), "ties": _tied(r)} for r in rs]
             t = [q["tau"] for q in qs]
@@ -122,7 +124,7 @@ def build(rows: list[dict]) -> str:
         d = by.get((b, "default"), [])
         for scen in ("school", "custom"):
             s = by.get((b, scen), [])
-            if not d or not s:
+            if not d or not s or GOLD_KEY[scen] not in g:
                 continue
             want = flipped_pairs(g["ranking_default"], g[GOLD_KEY[scen]])
             right, other = [], []
@@ -192,8 +194,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("runs")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--data-dir", default=None)
     a = ap.parse_args(argv)
-    text = build(_load(a.runs))
+    text = build(_load(a.runs), a.data_dir)
     if a.out:
         Path(a.out).write_text(text + "\n", encoding="utf-8")
     print(text)
