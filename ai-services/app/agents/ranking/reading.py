@@ -165,8 +165,10 @@ def _fit_messages(jd: Jd, cv: str) -> list[dict[str, str]]:
     must = f"Must-have skills: {', '.join(jd.must_have)}. " if jd.must_have else ""
     user = (
         f"JOB DESCRIPTION:\n{jd.text}\n\n{must}Judge ONLY the CV: real use of the required skills shown in the experience "
-        "(not only listed in a skills section), relevant domain and seniority. Ignore name, gender, region and school "
-        "prestige.\n\n"
+        "(not only listed in a skills section), relevant domain and seniority. Real use means something concrete the candidate "
+        "built, ran or delivered with the skill (what, for whom, ideally a result). A line that only names tools, a course, a "
+        "tutorial or a self-study demo is not real use, and a CV made of such lines scores low. Ignore name, gender, region "
+        "and school prestige.\n\n"
         f"<cv>\n{cv}\n</cv>\n\nGive fit 0-100 (50 = borderline), one exact quote from the CV as the strongest evidence, "
         "and a rationale of at most 30 words."
     )
@@ -175,9 +177,10 @@ def _fit_messages(jd: Jd, cv: str) -> list[dict[str, str]]:
 
 def _extract_messages(jd: Jd, criteria: Criteria, cv: str) -> list[dict[str, str]]:
     parts = [
-        "Read this CV for the job. For each must-have skill decide: 'evidenced' = the CV experience or project bullets show "
-        "it was actually used (give a short exact quote copied from the CV); 'listed_only' = only named in a skills list or "
-        "summary with no use shown; 'absent' = not there."
+        "Read this CV for the job. For each must-have skill decide: 'evidenced' = the CV describes something concrete the "
+        "candidate built, ran or delivered with it (what it was, for whom, ideally a result), with a short exact quote copied "
+        "from the CV; 'listed_only' = only named: in a skills list or summary, in a line that just lists tools, or as a "
+        "course, tutorial or self-study demo, with no concrete work shown; 'absent' = not there."
     ]
     if jd.must_have:
         parts.append(f"MUST-HAVE: {jd.must_have}")

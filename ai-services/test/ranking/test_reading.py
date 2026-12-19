@@ -210,3 +210,10 @@ def test_a_quote_that_names_another_school_does_not_earn_the_boost():
 def test_the_schema_the_model_gets_caps_the_alias_list():
     """An open list can run to the token limit (measured); the cap goes into the JSON schema."""
     assert SchoolRead.model_json_schema()["properties"]["aliases"]["maxItems"] == 3
+
+
+def test_the_prompts_say_that_naming_tools_or_following_a_course_is_not_real_use():
+    from app.agents.ranking.reading import _extract_messages, _fit_messages
+    jd = Jd(text="x", must_have=["FastAPI"])
+    for text in (_extract_messages(jd, Criteria(), "cv")[-1]["content"], _fit_messages(jd, "cv")[-1]["content"]):
+        assert "concrete" in text and "tutorial" in text
