@@ -9,7 +9,7 @@ from app.agents.ranking.scoring import NEAR_TIE
 _T = {
     "en": {
         "interview": "interview", "oa": "online assessment", "cv_fit": "CV fit",
-        "none": "no score yet",
+        "none": "no score yet", "missing": "missing: {}",
         "evidenced": "shown in the experience: {}", "listed_only": "only listed, no use shown: {}", "absent": "not in the CV: {}",
         "school": "top-school boost applied (+{})", "custom": "extra criterion shown in the CV (+{})",
         "oa_missing": "no online assessment score; its weight went to the other parts",
@@ -27,7 +27,7 @@ _T = {
     },
     "vi": {
         "interview": "phỏng vấn", "oa": "bài đánh giá online", "cv_fit": "độ khớp CV",
-        "none": "chưa có điểm",
+        "none": "chưa có điểm", "missing": "thiếu: {}",
         "evidenced": "có dùng thật trong kinh nghiệm: {}", "listed_only": "chỉ liệt kê, chưa thấy dùng: {}", "absent": "không có trong CV: {}",
         "school": "đã cộng điểm trường top (+{})", "custom": "đã cộng tiêu chí thêm vì CV có bằng chứng (+{})",
         "oa_missing": "chưa có điểm bài đánh giá online; trọng số chia cho các phần còn lại",
@@ -63,7 +63,7 @@ def _skills_by_status(skills: list[SkillEvidence]) -> dict[str, list[str]]:
 
 def explain_candidate(
     comp: Components, skills: list[SkillEvidence], flags: list[str], *, lang: str, boost_school: float, boost_custom: float,
-    compared: tuple[float, int] | None = None,
+    compared: tuple[float, int] | None = None, missing: list[str] | None = None,
 ) -> Explanation:
     t = _t(lang)
     parts = []
@@ -74,6 +74,8 @@ def explain_candidate(
     one = ", ".join(parts)
     if by["evidenced"]:
         one += "; " + t["evidenced"].format(", ".join(by["evidenced"]))
+    if missing:
+        one += "; " + t["missing"].format(", ".join(missing))
     details: list[str] = []
     for status in ("evidenced", "listed_only", "absent"):
         if by[status]:

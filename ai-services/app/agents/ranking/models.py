@@ -22,7 +22,7 @@ MAX_NOTE_CHARS = 2000
 Flag = Literal[
     "oa_missing", "interview_missing", "school_not_found", "cv_fit_missing", "evidence_missing", "not_final_stage"
 ]
-Warning_ = Literal["mixed_grader_versions", "mixed_stages"]
+Warning_ = Literal["mixed_grader_versions", "mixed_stages", "must_have_unavailable"]
 
 
 class _In(BaseModel):
@@ -222,6 +222,9 @@ class RankedCandidate(BaseModel):
     explanation: Explanation
     flags: list[Flag] = Field(default_factory=list)
     near_tie_with: list[str] = Field(default_factory=list)
+    # must-haves of the job that the CV does not show in real use (a name in a skills list is not enough); the HR filter
+    missing_must_have: list[str] = Field(default_factory=list)
+    meets_must_have: bool | None = None  # None: no must-haves, or the CV or the skill reading is not available
 
 
 class RankMeta(BaseModel):
@@ -230,6 +233,8 @@ class RankMeta(BaseModel):
     grader_versions: list[str] = Field(default_factory=list)
     warnings: list[Warning_] = Field(default_factory=list)
     cost_usd: float = 0.0
+    must_have: list[str] = Field(default_factory=list)  # the skills the evidence was checked against
+    must_have_source: Literal["request", "jd", "none"] = "none"  # sent by the caller, read from the JD, or not available
 
 
 class RankResponse(BaseModel):
@@ -248,3 +253,4 @@ class CompareResponse(BaseModel):
     reasons: list[str]
     confidence: Literal["high", "medium", "low"]
     flags: dict[str, list[Flag]] = Field(default_factory=dict)
+    missing_must_have: dict[str, list[str]] = Field(default_factory=dict)

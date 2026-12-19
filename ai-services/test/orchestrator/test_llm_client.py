@@ -288,7 +288,7 @@ def test_shipped_interview_and_guard_send_no_provider_pin(tmp_path):
         # the two candidate-ranking agents also drop Inworld, Modal and ModelRun (ran on to the token limit / answered
         # empty, measured 19/12; docs/orchestrator/thiet-ke-xep-hang-ung-vien.md)
         rank_ignore = {"ignore": ["inworld", "modal", "modelrun", "nextbit", "coreweave"]}
-        expected = {"inspector": {"ignore": ["nextbit", "coreweave"]}, "rank_school": rank_ignore, "rank": rank_ignore, "rank_pair": rank_ignore}.get(name)
+        expected = {"inspector": {"ignore": ["nextbit", "coreweave"]}, "rank_school": rank_ignore, "rank": rank_ignore, "rank_pair": rank_ignore, "rank_jd": rank_ignore}.get(name)
         assert agent.extra_body.get("provider") == expected, name
     bodies = []
     settings = shipped.model_copy(

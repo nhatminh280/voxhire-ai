@@ -73,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--log", default="calls.log")
     ap.add_argument("--env-file", default=None)
     ap.add_argument("--budget", type=float, default=1.0)
+    ap.add_argument("--no-must-have", action="store_true", help="send no must-have skills: the service reads them from the JD")
     ap.add_argument("--refine", action="store_true", help="add the head-to-head step inside the top group (off by default)")
     ap.add_argument("--model", default=None, help="run the rank agents on this model (a comparison of models)")
     ap.add_argument("--price", default=None, help="input,output USD per 1M tokens of --model")
@@ -102,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     with out.open("w", encoding="utf-8") as f:
         for name in a.batches.split(","):
             batch = adapter.load_batch(name, a.data_dir)
+            if a.no_must_have:
+                batch = {**batch, "must_have": []}
             for scenario in a.scenarios.split(","):
                 for rep in range(a.repeats):
                     row = one_row(client, batch, name, scenario, rep, budget, do_refine=a.refine)

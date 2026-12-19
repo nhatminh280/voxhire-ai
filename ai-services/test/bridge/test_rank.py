@@ -80,9 +80,9 @@ def test_the_issue_request_is_accepted_and_the_answer_has_the_issue_shape(http, 
     assert r.status_code == 200, r.text
     got = r.json()
     assert set(got) == {"ranking", "meta"}
-    assert set(got["ranking"][0]) == set(ISSUE_RESPONSE["ranking"][0])
+    assert set(got["ranking"][0]) == set(ISSUE_RESPONSE["ranking"][0]) | {"missing_must_have", "meets_must_have"}  # additive
     assert set(got["ranking"][0]["components"]) == set(ISSUE_RESPONSE["ranking"][0]["components"])
-    assert set(got["meta"]) == set(ISSUE_RESPONSE["meta"])
+    assert set(got["meta"]) == set(ISSUE_RESPONSE["meta"]) | {"must_have", "must_have_source"}  # additive
     assert got["ranking"][0]["rank"] == 1 and got["ranking"][0]["score_100"] == 80  # .45*.78 + .15*.74 + .40*.85 = .802
     assert got["meta"]["grader_versions"] == ["inspector-session-v16"] and got["meta"]["cost_usd"] == 0.002
 
@@ -175,7 +175,7 @@ def test_compare_answers_with_the_agreed_shape(http, monkeypatch):
     r = http.post(COMPARE, json=COMPARE_BODY, headers=KEY)
     assert r.status_code == 200, r.text
     got = r.json()
-    assert set(got) == {"winner", "components", "reasons", "confidence", "flags"}
+    assert set(got) == {"winner", "components", "reasons", "confidence", "flags", "missing_must_have"}
     assert got["winner"] == "A" and set(got["components"]) == {"a", "b"}
 
 

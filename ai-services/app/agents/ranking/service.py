@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.agents.planning.cv_analysis import quote_in_cv
-from app.agents.ranking import reading, refine
+from app.agents.ranking import jd_skills, reading, refine
 from app.agents.ranking.explain import compare_reasons, explain_candidate
 from app.agents.ranking.models import (
     CandidateIn,
@@ -159,6 +159,26 @@ def _fill_inputs(works: list[_Work]) -> None:
             s.flags.append("interview_missing")
 
 
+def _resolve_jd(jd: Jd, client: Any, run_id: str) -> tuple[Jd, str, bool]:
+    """The JD with its must-haves: the caller's, else the ones read from the JD. Returns ``(jd, source, unavailable)``."""
+    if jd.must_have:
+        return jd, "request", False
+    found = jd_skills.extract_must_have(client, jd.text, run_id=run_id)
+    if found is None:
+        return jd, "none", True
+    return (jd.model_copy(update={"must_have": found}), "jd", False) if found else (jd, "none", False)
+
+
+def _missing(must_have: list[str], w: "_Work") -> tuple[list[str], bool | None]:
+    """The must-haves the CV does not show in real use, and whether it meets them all (``None`` when that cannot be said)."""
+    s = w.scored
+    if not must_have or s.cv_fit is None or "evidence_missing" in s.flags:
+        return [], None
+    shown = {k.skill.casefold() for k in w.skills if k.status == "evidenced"}
+    missing = [m for m in must_have if m.casefold() not in shown]
+    return missing, not missing
+
+
 def _components(s: Scored) -> Components:
     r = lambda v: None if v is None else round(v, 3)  # noqa: E731
     return Components(
@@ -172,14 +192,15 @@ def rank_candidates(
     do_refine: bool = False,
 ) -> RankResponse:
     weights = normalised_weights(req.criteria.weights)
-    works, failed = _read_all(req.jd, req.criteria, req.candidates, client, run_id=run_id, workers=workers)
+    jd, mh_source, mh_unavailable = _resolve_jd(req.jd, client, run_id)
+    works, failed = _read_all(jd, req.criteria, req.candidates, client, run_id=run_id, workers=workers)
     if failed / len(works) > MAX_FAILED_SHARE:
         logger.warning("rank: %d of %d CV reads failed", failed, len(works))
         raise RankingUnavailable
     if do_refine:  # head to head inside the top group, where a pointwise CV fit saturates
         top = refine.refine_top([(w.cand.candidate_id, w.scored.cv_fit, w.masked) for w in works
                                  if w.scored.cv_fit is not None and w.cand.stored is None],
-                                req.jd, client, run_id=run_id, workers=workers)
+                                jd, client, run_id=run_id, workers=workers)
         for w in works:
             if w.cand.candidate_id in top:
                 w.scored.cv_fit, won, made = top[w.cand.candidate_id]
@@ -192,22 +213,26 @@ def rank_candidates(
     ties = near_ties(ordered)
     by_id = {w.cand.candidate_id: w for w in works}
     graders = sorted({w.cand.interview.grader.prompt_version for w in works if w.cand.interview.grader and w.cand.interview.grader.prompt_version})
-    warnings = (["mixed_grader_versions"] if len(graders) > 1 else []) + (["mixed_stages"] if mixed else [])
+    warnings = ((["mixed_grader_versions"] if len(graders) > 1 else []) + (["mixed_stages"] if mixed else [])
+                + (["must_have_unavailable"] if mh_unavailable else []))
     out: list[RankedCandidate] = []
     for i, s in enumerate(ordered, start=1):
         w = by_id[s.candidate_id]
         comp = _components(s)
         flags = list(dict.fromkeys(s.flags))
+        missing, meets = _missing(jd.must_have, w)
         out.append(RankedCandidate(
             candidate_id=s.candidate_id, rank=i, score_100=to_100(s.raw), components=comp,
             cv_fit=CvFit(score=None if s.cv_fit is None else round(100 * s.cv_fit), skills=w.skills),
             explanation=explain_candidate(comp, w.skills, flags, lang=req.jd.language,
-                                          boost_school=s.school_boost, boost_custom=s.custom_boost, compared=w.compared),
-            flags=flags, near_tie_with=ties[s.candidate_id],
+                                          boost_school=s.school_boost, boost_custom=s.custom_boost, compared=w.compared,
+                                          missing=missing),
+            flags=flags, near_tie_with=ties[s.candidate_id], missing_must_have=missing, meets_must_have=meets,
         ))
     meta = RankMeta(
         weights_used={k: round(v, 4) for k, v in weights.items()}, school_applied=req.criteria.school.enabled,
         grader_versions=graders, warnings=warnings, cost_usd=round(cost() if cost else 0.0, 5),
+        must_have=jd.must_have, must_have_source=mh_source,
     )
     logger.info("rank: n=%d failed_fit=%d warnings=%s", len(works), failed, ",".join(warnings) or "-")
     return RankResponse(ranking=out, meta=meta)
@@ -219,7 +244,8 @@ def compare_candidates(
     """The same reading, tiers and score as the ranking, so a comparison never disagrees with it: a candidate compared on
     the final stage beats one who is not; within a tier the higher score wins (``tie`` under ``NEAR_TIE``)."""
     weights = normalised_weights(req.criteria.weights)
-    works, failed = _read_all(req.jd, req.criteria, [req.a, req.b], client, run_id=run_id, workers=workers)
+    jd, _source, _unavailable = _resolve_jd(req.jd, client, run_id)
+    works, failed = _read_all(jd, req.criteria, [req.a, req.b], client, run_id=run_id, workers=workers)
     if failed:
         raise RankingUnavailable
     _fill_inputs(works)
@@ -240,4 +266,5 @@ def compare_candidates(
     return CompareResponse(
         winner=winner, components=CompareComponents(a=ca, b=cb), reasons=reasons, confidence=conf,
         flags={"a": fa, "b": fb},
+        missing_must_have={"a": _missing(jd.must_have, works[0])[0], "b": _missing(jd.must_have, works[1])[0]},
     )

@@ -8,16 +8,18 @@ from typing import Any
 
 from app.agents.ranking.models import CandidateIn, Criteria, Jd, RankRequest
 from app.agents.ranking.reading import ExtractRead, FitRead, SchoolRead
+from app.agents.ranking.jd_skills import JdSkills
 from app.agents.ranking.refine import PairRead
 
-_ID = re.compile(r"-(s|f|x|p)-(.+)$")
+_ID = re.compile(r"-(s|f|x|p|j)-(.+)$")
 
 
 class FakeClient:
     """Answers by candidate id (taken from the call's ``interview_id``). ``fail`` holds ``(kind, id)`` pairs that raise."""
 
-    def __init__(self, schools=None, fits=None, extracts=None, fail=(), flaky=(), pairs=None):
+    def __init__(self, schools=None, fits=None, extracts=None, fail=(), flaky=(), pairs=None, jd_must_have=()):
         self.schools, self.fits, self.extracts = schools or {}, fits or {}, extracts or {}
+        self.jd_must_have = list(jd_must_have)  # what the JD reading answers
         self.pairs = pairs or {}  # (a, b) -> 'A' | 'B' | 'tie'; default: the higher fit wins
         self.fail, self.flaky = set(fail), set(flaky)  # flaky: raises once, then answers
         self.calls: list[tuple[str, str, str, str]] = []  # agent, kind, candidate id, user message
@@ -34,6 +36,8 @@ class FakeClient:
             if (kind, cid) in self.flaky:
                 self.flaky.discard((kind, cid))
                 raise RuntimeError("once")
+        if kind == "j":
+            return JdSkills(must_have=self.jd_must_have)
         if kind == "p":
             a, b = cid.split("__")
             w = self.pairs.get((a, b))
