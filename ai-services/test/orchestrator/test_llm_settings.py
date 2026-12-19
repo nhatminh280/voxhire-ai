@@ -70,7 +70,7 @@ def test_shipped_config_is_valid():
     assert set(s.agents) == {
         "planning", "assignment", "interview", "inspector",
         "coding_assistant", "interview_fallback", "guard", "cv_analysis", "suggest_questions",
-        "rank_school", "rank",
+        "rank_school", "rank", "rank_pair",
     }
     assert s.budget_usd == 5.0
     suggest = s.for_agent("suggest_questions")  # the HR "AI suggest questions" button (gemma, thinking off)
@@ -78,7 +78,7 @@ def test_shipped_config_is_valid():
         "google/gemma-4-31b-it", 0.4, 1500, 20)
     assert suggest.first_token_timeout_s == 10
     assert suggest.extra_body == {"reasoning": {"enabled": False}}
-    for name in ("rank_school", "rank"):  # candidate ranking: the model only reads, so the same answer every time
+    for name in ("rank_school", "rank", "rank_pair"):  # candidate ranking: the model only reads, so the same answer every time
         r = s.for_agent(name)
         assert (r.model, r.temperature, r.extra_body) == (
             "google/gemma-4-31b-it", 0,

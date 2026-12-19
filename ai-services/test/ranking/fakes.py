@@ -8,15 +8,17 @@ from typing import Any
 
 from app.agents.ranking.models import CandidateIn, Criteria, Jd, RankRequest
 from app.agents.ranking.reading import ExtractRead, FitRead, SchoolRead
+from app.agents.ranking.refine import PairRead
 
-_ID = re.compile(r"-(s|f|x)-(.+)$")
+_ID = re.compile(r"-(s|f|x|p)-(.+)$")
 
 
 class FakeClient:
     """Answers by candidate id (taken from the call's ``interview_id``). ``fail`` holds ``(kind, id)`` pairs that raise."""
 
-    def __init__(self, schools=None, fits=None, extracts=None, fail=(), flaky=()):
+    def __init__(self, schools=None, fits=None, extracts=None, fail=(), flaky=(), pairs=None):
         self.schools, self.fits, self.extracts = schools or {}, fits or {}, extracts or {}
+        self.pairs = pairs or {}  # (a, b) -> 'A' | 'B' | 'tie'; default: the higher fit wins
         self.fail, self.flaky = set(fail), set(flaky)  # flaky: raises once, then answers
         self.calls: list[tuple[str, str, str, str]] = []  # agent, kind, candidate id, user message
         self.timeouts: list[float | None] = []
@@ -32,6 +34,13 @@ class FakeClient:
             if (kind, cid) in self.flaky:
                 self.flaky.discard((kind, cid))
                 raise RuntimeError("once")
+        if kind == "p":
+            a, b = cid.split("__")
+            w = self.pairs.get((a, b))
+            if w is None:
+                fa, fb = self.fits.get(a, 50), self.fits.get(b, 50)
+                w = "A" if fa > fb else "B" if fb > fa else "tie"
+            return PairRead(winner=w)
         if kind == "s":
             return self.schools.get(cid, SchoolRead())
         if kind == "f":

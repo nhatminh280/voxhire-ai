@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.agents.planning.cv_analysis import quote_in_cv
-from app.agents.ranking import reading
+from app.agents.ranking import reading, refine
 from app.agents.ranking.explain import compare_reasons, explain_candidate
 from app.agents.ranking.models import (
     CandidateIn,
@@ -60,6 +60,7 @@ class _Work:
     masked: str = ""
     skills: list[SkillEvidence] = field(default_factory=list)
     fit_error: bool = False
+    compared: tuple[float, int] | None = None  # head-to-head comparisons won / made (top group only)
 
 
 def _pmap(fn: Callable[[Any], Any], items: list[Any], workers: int) -> list[Any]:
@@ -167,13 +168,22 @@ def _components(s: Scored) -> Components:
 
 
 def rank_candidates(
-    req: RankRequest, client: Any, *, run_id: str = "rank", cost: Callable[[], float] | None = None, workers: int = WORKERS
+    req: RankRequest, client: Any, *, run_id: str = "rank", cost: Callable[[], float] | None = None, workers: int = WORKERS,
+    do_refine: bool = False,
 ) -> RankResponse:
     weights = normalised_weights(req.criteria.weights)
     works, failed = _read_all(req.jd, req.criteria, req.candidates, client, run_id=run_id, workers=workers)
     if failed / len(works) > MAX_FAILED_SHARE:
         logger.warning("rank: %d of %d CV reads failed", failed, len(works))
         raise RankingUnavailable
+    if do_refine:  # head to head inside the top group, where a pointwise CV fit saturates
+        top = refine.refine_top([(w.cand.candidate_id, w.scored.cv_fit, w.masked) for w in works
+                                 if w.scored.cv_fit is not None and w.cand.stored is None],
+                                req.jd, client, run_id=run_id, workers=workers)
+        for w in works:
+            if w.cand.candidate_id in top:
+                w.scored.cv_fit, won, made = top[w.cand.candidate_id]
+                w.compared = (won, made)
     _fill_inputs(works)
     items = [w.scored for w in works]
     mixed = assign_tiers(items)
@@ -192,7 +202,7 @@ def rank_candidates(
             candidate_id=s.candidate_id, rank=i, score_100=to_100(s.raw), components=comp,
             cv_fit=CvFit(score=None if s.cv_fit is None else round(100 * s.cv_fit), skills=w.skills),
             explanation=explain_candidate(comp, w.skills, flags, lang=req.jd.language,
-                                          boost_school=s.school_boost, boost_custom=s.custom_boost),
+                                          boost_school=s.school_boost, boost_custom=s.custom_boost, compared=w.compared),
             flags=flags, near_tie_with=ties[s.candidate_id],
         ))
     meta = RankMeta(

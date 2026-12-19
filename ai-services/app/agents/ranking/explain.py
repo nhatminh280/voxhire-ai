@@ -21,6 +21,7 @@ _T = {
         "state_listed": "only lists it", "state_absent": "does not show it", "tie": "The gap is under {n} points: no clear winner.",
         "boost": "{who} gets the {kind} boost", "school_kind": "top-school", "custom_kind": "extra-criterion",
         "ahead": "{who} is ahead by {n} points overall.",
+        "compared": "compared head to head with the closest CVs: won {won} of {made}",
         "tier_win": "{who} went through a later round than the other candidate, so {who} comes first.",
         "evidence_missing": "the skills and the extra criterion could not be read",
     },
@@ -38,6 +39,7 @@ _T = {
         "state_listed": "chỉ liệt kê", "state_absent": "không có", "tie": "Chênh lệch dưới {n} điểm: chưa có người rõ ràng hơn.",
         "boost": "{who} được cộng điểm {kind}", "school_kind": "trường top", "custom_kind": "tiêu chí thêm",
         "ahead": "{who} hơn {n} điểm tổng.",
+        "compared": "so từng cặp với các CV sát nhất: thắng {won} trên {made} lượt",
         "tier_win": "{who} đã qua vòng sau hơn người kia, nên {who} đứng trước.",
         "evidence_missing": "không đọc được kỹ năng và tiêu chí thêm",
     },
@@ -60,7 +62,8 @@ def _skills_by_status(skills: list[SkillEvidence]) -> dict[str, list[str]]:
 
 
 def explain_candidate(
-    comp: Components, skills: list[SkillEvidence], flags: list[str], *, lang: str, boost_school: float, boost_custom: float
+    comp: Components, skills: list[SkillEvidence], flags: list[str], *, lang: str, boost_school: float, boost_custom: float,
+    compared: tuple[float, int] | None = None,
 ) -> Explanation:
     t = _t(lang)
     parts = []
@@ -82,6 +85,8 @@ def explain_candidate(
         details.append(t["school"].format(round(100 * boost_school, 1)))
     if boost_custom:
         details.append(t["custom"].format(round(100 * boost_custom, 1)))
+    if compared:
+        details.append(t["compared"].format(won=f"{compared[0]:g}", made=compared[1]))
     details += [t[f] for f in flags if f in t]
     return Explanation(one_line=one, details=details)
 

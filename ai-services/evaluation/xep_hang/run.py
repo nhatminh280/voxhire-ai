@@ -42,12 +42,12 @@ def _request(batch, scenario):
     raise ValueError(scenario)
 
 
-def one_row(client, batch, name: str, scenario: str, rep: int, budget=None) -> dict:
+def one_row(client, batch, name: str, scenario: str, rep: int, budget=None, do_refine: bool = False) -> dict:
     """One run of the service on ``batch`` under ``scenario``, as a row (ids, scores and flags only)."""
     before, t = (budget.spent_usd if budget else 0.0), time.time()
     row: dict = {"batch": name, "scenario": scenario, "repeat": rep}
     try:
-        resp = rank_candidates(_request(batch, scenario), client, run_id=f"{name}-{scenario}-{rep}")
+        resp = rank_candidates(_request(batch, scenario), client, run_id=f"{name}-{scenario}-{rep}", do_refine=do_refine)
         row["ranking"] = [
             {"id": r.candidate_id, "rank": r.rank, "score": r.score_100, "components": r.components.model_dump(),
              "flags": r.flags, "skills": [[s.skill, s.status] for s in r.cv_fit.skills]}
@@ -73,12 +73,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--log", default="calls.log")
     ap.add_argument("--env-file", default=None)
     ap.add_argument("--budget", type=float, default=1.0)
+    ap.add_argument("--refine", action="store_true", help="add the head-to-head step inside the top group (off by default)")
+    ap.add_argument("--model", default=None, help="run the rank agents on this model (a comparison of models)")
+    ap.add_argument("--price", default=None, help="input,output USD per 1M tokens of --model")
+    ap.add_argument("--extra-body", default="{}", help="JSON sent with every call of --model (for example the reasoning effort)")
+    ap.add_argument("--max-tokens", type=int, default=6000, help="output cap of --model (reasoning models spend it on thinking)")
     a = ap.parse_args(argv)
     out = Path(a.out)
     if out.exists():
         print(f"{out} exists; delete it deliberately to run again", file=sys.stderr)
         return 2
     settings = load_settings()
+    if a.model:  # the same code and prompts, another model for every rank step
+        from app.llm.settings import Price
+        pin, pout = (float(x) for x in a.price.split(","))
+        agents = {n: settings.agents[n].model_copy(update={"model": a.model, "max_tokens": a.max_tokens, "timeout_s": 240,
+                                                              "extra_body": json.loads(a.extra_body)})
+                  for n in ("rank_school", "rank", "rank_pair")}
+        settings = settings.model_copy(update={"agents": {**settings.agents, **agents},
+                                               "prices": {**settings.prices, a.model: Price(input_per_m=pin, output_per_m=pout)}})
     env = None
     if a.env_file:
         import os
@@ -91,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             batch = adapter.load_batch(name, a.data_dir)
             for scenario in a.scenarios.split(","):
                 for rep in range(a.repeats):
-                    row = one_row(client, batch, name, scenario, rep, budget)
+                    row = one_row(client, batch, name, scenario, rep, budget, do_refine=a.refine)
                     f.write(json.dumps(row, ensure_ascii=False) + "\n")
                     f.flush()
                 print(f"{name} {scenario} done, spent ${budget.spent_usd:.4f}, {time.time() - t0:.0f}s", flush=True)
