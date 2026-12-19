@@ -184,6 +184,19 @@ def wants_extract(jd: Jd, criteria: Criteria) -> bool:
     return bool(jd.must_have) or (criteria.custom.enabled and bool(criteria.custom.text.strip()))
 
 
+def match_hr_list(hr_list: list[str], school: str, quote: str, model_pick: str) -> str:
+    """The entry of HR's list for a verified school, or "". The code decides first: an entry whose words all appear, in
+    order, in the school's name or in its quote (the longest such entry wins). The model's own pick counts only when the
+    code finds nothing and the pick is an entry of the list (an abbreviation such as BK or HUST). The model alone left
+    ``matched`` empty on about half of the calls for candidates whose school was in the list (measured 19/12)."""
+    if not hr_list:
+        return ""
+    for entry in sorted(hr_list, key=len, reverse=True):
+        if quote_in_cv(entry, school) or quote_in_cv(entry, quote):
+            return entry
+    return {x.casefold(): x for x in hr_list}.get(model_pick.strip().casefold(), "")
+
+
 ATTEMPTS = 2  # a failed step is tried once more (the provider is chosen per call, so the second try often lands elsewhere)
 
 
@@ -217,8 +230,7 @@ def read_school(client: Any, cand: CandidateIn, criteria: Criteria, *, interview
                 continue  # an empty answer for a CV that names an institution: ask once more
             return None, None  # the CV states no school
         if quote_in_cv(quote, cand.cv_text) or quote_in_cv(name, cand.cv_text):
-            lookup = {x.casefold(): x for x in hr_list}
-            matched = lookup.get(got.matched.strip().casefold(), "") if hr_list else ""
+            matched = match_hr_list(hr_list, name, quote, got.matched)
             aliases = [a.strip() for a in got.aliases if len(a.strip()) >= MIN_ALIAS and quote_in_cv(a.strip(), cand.cv_text)]
             return SchoolRead(school=name, quote=quote, matched=matched, aliases=aliases[:8]), None
     return None, err

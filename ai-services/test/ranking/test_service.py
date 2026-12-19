@@ -70,10 +70,17 @@ def test_the_school_boost_applies_to_a_verified_match_and_flips_a_close_pair():
     assert on.meta.school_applied is True
 
 
-def test_a_school_the_model_did_not_match_to_the_list_gets_no_boost():
-    fake = FakeClient(fits={"a": 70}, schools=school({"a": ""}))
+def test_the_boost_applies_even_when_the_model_left_the_match_empty():
+    fake = FakeClient(fits={"a": 70}, schools=school({"a": ""}))  # the code matches the school to HR's list
     resp = rank_candidates(request([cand("a", cv_text=cv(SCHOOL_LINE))],
                                    criteria={"school": {"enabled": True, "top_schools": HR_LIST}}), fake)
+    assert resp.ranking[0].components.school_boost == 0.04 and "school_not_found" not in resp.ranking[0].flags
+
+
+def test_a_school_that_is_not_in_the_list_gets_no_boost_even_if_the_model_names_another_entry():
+    fake = FakeClient(fits={"a": 70}, schools=school({"a": "MIT"}))  # "MIT" is not an entry of HR's list
+    resp = rank_candidates(request([cand("a", cv_text=cv(SCHOOL_LINE))],
+                                   criteria={"school": {"enabled": True, "top_schools": ["Some Other University"]}}), fake)
     assert resp.ranking[0].components.school_boost == 0 and "school_not_found" not in resp.ranking[0].flags
 
 

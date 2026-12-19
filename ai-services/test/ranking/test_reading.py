@@ -167,3 +167,32 @@ def test_an_empty_answer_for_a_cv_that_names_a_school_is_asked_once_more():
 def test_the_schema_the_model_gets_caps_the_alias_list():
     """An open list can run to the token limit (measured); the cap goes into the JSON schema."""
     assert SchoolRead.model_json_schema()["properties"]["aliases"]["maxItems"] == 3
+
+
+HR = ["Đại học Bách khoa TP.HCM", "Đại học Công nghệ - ĐHQGHN"]
+
+
+def test_the_code_matches_the_school_to_hr_list_even_when_the_model_left_it_empty():
+    from app.agents.ranking.reading import match_hr_list
+    quote = "Đại học Bách khoa TP.HCM - Kỹ sư Khoa học máy tính (2018 - 2022), GPA 3.4/4."
+    assert match_hr_list(HR, "Đại học Bách khoa TP.HCM", quote, "") == HR[0]
+    assert match_hr_list(HR, "Đại học Công nghệ - ĐHQGHN", "", "") == HR[1]
+
+
+def test_a_different_campus_or_school_does_not_match_the_list():
+    from app.agents.ranking.reading import match_hr_list
+    assert match_hr_list(HR, "Đại học Bách khoa Hà Nội", "Đại học Bách khoa Hà Nội, 2020", "") == ""
+    assert match_hr_list(HR, "Đại học Cần Thơ", "Đại học Cần Thơ - CNTT", "") == ""
+
+
+def test_the_model_pick_counts_for_an_abbreviation_only_when_it_is_an_entry_of_the_list():
+    from app.agents.ranking.reading import match_hr_list
+    assert match_hr_list(HR, "BK TPHCM", "BK TPHCM 2018", "đại học bách khoa tp.hcm") == HR[0]
+    assert match_hr_list(HR, "BK TPHCM", "BK TPHCM 2018", "MIT") == ""
+    assert match_hr_list([], "x", "x", "x") == ""
+
+
+def test_the_longest_matching_entry_wins():
+    from app.agents.ranking.reading import match_hr_list
+    got = match_hr_list(["Đại học Bách khoa", "Đại học Bách khoa TP.HCM"], "Đại học Bách khoa TP.HCM", "", "")
+    assert got == "Đại học Bách khoa TP.HCM"
