@@ -1,0 +1,498 @@
+{
+  "id": "h2",
+  "lang": "en",
+  "position": "Android Engineer (Kotlin)",
+  "level": "mid",
+  "jd": "## Android Engineer (Kotlin), Mid-level\n\n**About us.** Northgate Transit Labs builds a multimodal commuting app (bus, rail, bike and scooter) used by about 1.2 million riders every month. Our Android team of 8 ships every two weeks.\n\n**Responsibilities**\n- Build and ship new screens and features in our Android app with Jetpack Compose.\n- Own asynchronous data flows with Kotlin Coroutines and Flow, from network to UI.\n- Write and maintain automated tests (unit and UI) and keep the CI pipeline green.\n- Review code, take part in release on-call, and work closely with designers and backend engineers.\n\n**Must-have**\n- Kotlin (MUST)\n- Jetpack Compose (MUST)\n- Kotlin Coroutines and Flow (MUST)\n- Automated testing with JUnit and Compose UI tests or Espresso (MUST)\n\n**Nice-to-have**\n- Hilt or Dagger, Gradle and CI/CD, Kotlin Multiplatform, Firebase and Crashlytics.\n\nWe expect roughly 3 to 6 years of professional experience building Android apps that real users depend on.",
+  "must_have": [
+    "Kotlin",
+    "Jetpack Compose",
+    "Kotlin Coroutines and Flow",
+    "Automated testing (JUnit, Compose UI tests or Espresso)"
+  ],
+  "nice_to_have": [
+    "Hilt or Dagger",
+    "Gradle and CI/CD",
+    "Kotlin Multiplatform",
+    "Firebase and Crashlytics"
+  ],
+  "hr_criteria": {
+    "school": {
+      "top_schools": [
+        "Georgia Institute of Technology",
+        "University of Waterloo"
+      ],
+      "note": "HR types this list"
+    },
+    "custom": {
+      "text": "prefers candidates who have shipped an offline-first Android app to production (local database as the source of truth with background sync)"
+    }
+  },
+  "candidates": [
+    {
+      "id": "c01",
+      "cv": "Tomasz Wrona\nAndroid Developer | Warsaw, Poland\n\nSummary: Android developer with 4 years of experience maintaining a large Kotlin application. Quick learner who follows the latest Android releases.\n\nExperience\nHarbor & Pine Software, Android Developer (2 yrs 10 mos, current)\n- Maintain a 120k-line Kotlin app with XML layouts and Fragments; fixed 85 production bugs and reduced crash rate by 20%.\n- Handle asynchronous work with RxJava 3 and LiveData across the networking and caching layers.\n- Maintain a Jenkins pipeline for nightly builds.\nIndependent contractor, Android Developer (1 yr 2 mos)\n- Built three small apps in Java and Kotlin for local businesses using XML layouts and Retrofit.\n\nEducation\nM.S. Computer Science, Texas A&M University\n\nSkills: Kotlin, Java, Jetpack Compose, Kotlin Coroutines, Flow, Espresso, JUnit, Hilt, Dagger, RxJava, Retrofit, Jenkins",
+      "name": "Tomasz Wrona",
+      "school": "Texas A&M University",
+      "years_experience": 4,
+      "oa": {
+        "quiz": 78,
+        "coding": 77,
+        "overall": 77
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.7,
+          "domain_knowledge": 3.6,
+          "problem_solving": 3.6,
+          "communication": 3.8
+        },
+        "overall": 3.68,
+        "strengths": [
+          "Articulate about Android architecture concepts",
+          "Good knowledge of lifecycle and Kotlin language features",
+          "Friendly and clear"
+        ],
+        "concerns": [
+          "Compose and Coroutines answers were theoretical, not from projects",
+          "Could not describe testing he had written"
+        ],
+        "quotes": [
+          "Compose recomposes only the parts of the tree whose state changed, and I know you should keep composables stateless and hoist the state up, I read a lot about that.",
+          "At work we are still on RxJava and Fragments, so I have only tried Coroutines in side tutorials, but I think the ideas are close to what we do with observables."
+        ]
+      },
+      "hr_note": "Applied through referral from a current employee."
+    },
+    {
+      "id": "c02",
+      "cv": "Hannah Okafor\nAndroid Engineer | Atlanta, GA\n\nSummary: Android engineer with 4 years of experience in fintech and health apps. Strong in Kotlin concurrency and test-first work.\n\nExperience\nMarigold Payments, Android Engineer (2 yrs 8 mos, current)\n- Built the card-controls and spending-limits screens in Jetpack Compose with Material 3; shipped to 400k users.\n- Moved the transaction feed to Kotlin Flow with paging, handling cancellation and retries with structured concurrency.\n- Wrote a 28-test Compose UI suite and screenshot tests that run on every pull request; flaky test rate fell below 1%.\n- Set up Hilt and a Gradle convention plugin shared by 5 modules.\nLumenfield Health, Android Developer (1 yr 4 mos)\n- Wrote Kotlin features for a medication reminder app; used Coroutines for API calls; 60 unit tests with MockK.\n\nEducation\nB.S. Computer Science, Georgia Institute of Technology, GPA 3.6\n\nSkills: Kotlin, Jetpack Compose, Coroutines, Flow, Hilt, MockK, JUnit, Compose UI testing, Gradle, Firebase Crashlytics",
+      "name": "Hannah Okafor",
+      "school": "Georgia Institute of Technology",
+      "years_experience": 4,
+      "oa": {
+        "quiz": 88,
+        "coding": 90,
+        "overall": 89
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 4.4,
+          "domain_knowledge": 4.3,
+          "problem_solving": 4.4,
+          "communication": 4.4
+        },
+        "overall": 4.39,
+        "strengths": [
+          "Strong Flow and structured concurrency knowledge",
+          "Very clear communicator",
+          "Treats UI tests as part of the feature"
+        ],
+        "concerns": [
+          "Less experience leading others"
+        ],
+        "quotes": [
+          "For the transaction feed I used Flow with paging, and every retry was inside the collector scope, so when the user left the screen the cancellation was automatic and nothing leaked.",
+          "I add screenshot tests for each Compose screen; they catch spacing and dark mode regressions that unit tests never see, and they run on every pull request."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c03",
+      "cv": "Viktor Sokolov\nLead Android Engineer | Houston, TX\n\nSummary: Lead Android engineer with 8 years of experience building and leading teams on large field-service and enterprise apps.\n\nExperience\nFieldwell Systems, Lead Android Engineer (4 yrs 6 mos, current)\n- Led a team of 5; migrated 40+ screens to Jetpack Compose in an app with 2M installs.\n- Designed the offline-first architecture for technicians working without signal: Room as the source of truth, a WorkManager sync queue and conflict resolution.\n- Replaced RxJava with Kotlin Coroutines and Flow across the data layer; set the test strategy of 600 unit tests and Compose UI tests.\nBluepeak Digital, Android Developer (3 yrs 6 mos)\n- Built Kotlin features for an enterprise messaging app with Dagger; mentored 3 junior developers.\n\nEducation\nB.S. Computer Science, Texas A&M University, GPA 3.1\n\nSkills: Kotlin, Jetpack Compose, Coroutines, Flow, Room, WorkManager, Dagger, Hilt, JUnit, Compose UI testing, team leadership",
+      "name": "Viktor Sokolov",
+      "school": "Texas A&M University",
+      "years_experience": 8,
+      "oa": {
+        "quiz": 70,
+        "coding": 66,
+        "overall": 68
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 2.5,
+          "domain_knowledge": 2.8,
+          "problem_solving": 2.3,
+          "communication": 2.2
+        },
+        "overall": 2.41,
+        "strengths": [
+          "Broad leadership experience",
+          "Knows architecture vocabulary",
+          "Comfortable describing team processes"
+        ],
+        "concerns": [
+          "Vague on what he personally implemented",
+          "Could not explain Flow versus StateFlow",
+          "Short, defensive answers under follow-up"
+        ],
+        "quotes": [
+          "The team handled the sync part, I mostly set the direction and reviewed it, so I do not remember all the details of how the conflict resolution worked.",
+          "Flow and StateFlow are both used for streams, I think StateFlow is the newer one, but honestly I have been more on the management side lately."
+        ]
+      },
+      "hr_note": "CV is very strong; interview did not match. Worth a reference check?"
+    },
+    {
+      "id": "c04",
+      "cv": "Fatima Al-Mansour\nAndroid Developer | Melbourne, Australia\n\nSummary: Android developer with 3 years of experience in Kotlin, building loyalty and companion apps. Enjoys clean ViewModel code and writing tests.\n\nExperience\nCobaltway Mobile, Android Developer (2 yrs, current)\n- Built 9 Jetpack Compose screens for a loyalty app with 150k users, including a reward catalogue with lazy lists and animations.\n- Exposed ViewModel state with Kotlin Flow and used Coroutines for network and database calls; fixed a leak caused by a collector not tied to the lifecycle.\n- Wrote 90 JUnit tests and 12 Compose UI tests; added them to the pull request checks.\nPebblecraft Studio, Junior Android Developer (1 yr)\n- Developed Kotlin features for a game companion app; integrated Firebase Crashlytics and analytics.\n\nEducation\nB.Eng. (Software), Monash University, GPA 3.3\n\nSkills: Kotlin, Jetpack Compose, Coroutines, Flow, JUnit, Compose UI testing, Firebase, Koin",
+      "name": "Fatima Al-Mansour",
+      "school": "Monash University",
+      "years_experience": 3,
+      "oa": {
+        "quiz": 74,
+        "coding": 76,
+        "overall": 75
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.6,
+          "domain_knowledge": 3.4,
+          "problem_solving": 3.7,
+          "communication": 3.8
+        },
+        "overall": 3.65,
+        "strengths": [
+          "Solid Compose and ViewModel fundamentals",
+          "Explains her own bugs honestly",
+          "Writes tests as part of every pull request"
+        ],
+        "concerns": [
+          "Limited experience with large-scale systems"
+        ],
+        "quotes": [
+          "I had a leak because I collected a Flow in a plain launch inside the fragment, so it kept running after the view was gone; now I always collect with lifecycle awareness.",
+          "I have not done anything very complex with custom coroutine dispatchers, but I know when to switch to Dispatchers IO and I always inject them so the tests can replace them."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c05",
+      "cv": "Mei-Ling Tan\nAndroid Developer | Toronto, Canada\n\nSummary: Recent graduate with 1.5 years of combined co-op and part-time Android experience. Dean's Honours List and hackathon finalist.\n\nExperience\nAurelian Labs, Android Co-op Developer (3 terms, 12 months in total)\n- Built small features in Kotlin for a scheduling app; one feature used Jetpack Compose.\n- Fixed UI bugs and wrote a handful of unit tests under mentor review.\nCampus startup, part-time Android Developer (6 months)\n- Built a recipe-sharing prototype in Kotlin with Firebase; used Coroutines for network calls.\n\nEducation\nB.Math. (Computer Science), University of Waterloo, GPA 3.8, Dean's Honours List\nHackathon: finalist at a national student hackathon\n\nSkills: Kotlin, Jetpack Compose, Coroutines, Firebase, Git, Python",
+      "name": "Mei-Ling Tan",
+      "school": "University of Waterloo",
+      "years_experience": 1.5,
+      "oa": {
+        "quiz": 72,
+        "coding": 68,
+        "overall": 70
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.0,
+          "domain_knowledge": 3.1,
+          "problem_solving": 3.1,
+          "communication": 3.4
+        },
+        "overall": 3.12,
+        "strengths": [
+          "Motivated and curious",
+          "Good grasp of fundamentals for her experience",
+          "Strong academic record"
+        ],
+        "concerns": [
+          "Thin professional experience",
+          "Few tests written",
+          "Compose used only once in a real feature"
+        ],
+        "quotes": [
+          "On co-op I built a small feature with Compose and the mentor helped me with state, and I have used Coroutines in my own recipe project to call Firebase.",
+          "I have not owned a production release yet, but I learn quickly and I have been reading about Flow and unit testing on my own."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c06",
+      "cv": "Kenji Watanabe\nMobile Engineer | Manchester, UK\n\nSummary: Mobile engineer with 5 years of experience building iOS apps. Looking to move into Android.\n\nExperience\nLanternworks, iOS Engineer (3 yrs 4 mos, current)\n- Built 18 screens in SwiftUI for a travel app with 700k users; used Combine and Swift async/await for networking; cut cold start time by 35%.\n- Wrote 300 XCTest unit tests and UI tests; led adoption of snapshot testing.\n- Set up Fastlane and CI/CD for weekly releases.\nOkapi Labs, iOS Developer (1 yr 8 mos)\n- Developed UIKit features in Swift for a fitness app; integrated HealthKit.\n\nOther: Finished the Android Basics in Kotlin course and built a small Kotlin Multiplatform demo app (not published).\n\nEducation\nB.Sc. Computer Science, University of Leeds, 2:1\n\nSkills: Swift, SwiftUI, Combine, UIKit, XCTest, Fastlane, Kotlin (learning), Kotlin Multiplatform (demo)",
+      "name": "Kenji Watanabe",
+      "school": "University of Leeds",
+      "years_experience": 5,
+      "oa": {
+        "quiz": 92,
+        "coding": 93,
+        "overall": 93
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 4.3,
+          "domain_knowledge": 3.6,
+          "problem_solving": 4.2,
+          "communication": 4.2
+        },
+        "overall": 4.18,
+        "strengths": [
+          "Excellent problem solving and system design",
+          "Strong testing discipline in iOS",
+          "Very clear communicator"
+        ],
+        "concerns": [
+          "No production Android experience",
+          "Jetpack Compose knowledge is by analogy to SwiftUI",
+          "Coroutines knowledge limited to Swift concurrency"
+        ],
+        "quotes": [
+          "I think Compose is close to SwiftUI, state hoisting is like a binding and recomposition is like a view update, so I expect to be productive quickly, though I have not shipped it yet.",
+          "In Swift I wrote 300 tests, so I would carry the same habits over to JUnit and Compose tests, but I have only done the Kotlin course, not a real Android app."
+        ]
+      },
+      "hr_note": "Interested in switching platforms; applied through the careers page."
+    },
+    {
+      "id": "c07",
+      "cv": "Mateo Alvarez\nAndroid Engineer | Phoenix, AZ\n\nSummary: Android engineer with 5 years of experience building consumer apps in Kotlin. Led a Jetpack Compose migration and cares about testable architecture.\n\nExperience\nSkyloom Apps, Android Engineer (3 yrs 6 mos, current)\n- Led the migration of 14 screens from XML to Jetpack Compose in an app with 900k monthly users; crash-free sessions rose from 98.9% to 99.6%.\n- Replaced callback-based data loading with Kotlin Coroutines and StateFlow in the checkout flow, cutting duplicate network calls by about 30%.\n- Wrote 220 JUnit and Turbine tests plus 35 Compose UI tests; raised domain-layer unit test coverage from 41% to 78%.\n- Introduced Hilt across 6 modules.\nBrightfield Mobile, Junior Android Developer (1 yr 6 mos)\n- Built a booking feature in Kotlin with Retrofit and Room; fixed ANRs found through Play Console vitals.\n\nEducation\nB.S. Computer Science, Arizona State University, GPA 3.5\n\nSkills: Kotlin, Jetpack Compose, Coroutines, Flow, Hilt, Room, Retrofit, JUnit, Turbine, Compose UI testing, GitHub Actions",
+      "name": "Mateo Alvarez",
+      "school": "Arizona State University",
+      "years_experience": 5,
+      "oa": {
+        "quiz": 90,
+        "coding": 92,
+        "overall": 91
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 4.6,
+          "domain_knowledge": 4.2,
+          "problem_solving": 4.5,
+          "communication": 4.0
+        },
+        "overall": 4.41,
+        "strengths": [
+          "Led real Compose migration with measurable results",
+          "Clear reasoning about coroutine scope and testing",
+          "Pragmatic trade-off thinking"
+        ],
+        "concerns": [
+          "Could say more about mentoring"
+        ],
+        "quotes": [
+          "When we moved checkout to StateFlow, the main thing was tying collection to the lifecycle, so I used repeatOnLifecycle and tested it with Turbine instead of sleeping in the tests.",
+          "I would not rewrite every screen at once; we picked the ones with the most crashes, wrapped them in ComposeView, and shipped each behind a flag."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c08",
+      "cv": "Siobhan Keane\nAndroid Developer | Dublin, Ireland\n\nSummary: Android developer with 2 years of experience at a small agency. Strong in algorithms and quick to pick up new tools.\n\nExperience\nCobble & Reed Digital, Android Developer (2 yrs, current)\n- Built client apps in Kotlin using XML layouts, ViewModel and Retrofit; delivered 5 apps to the Play Store.\n- Used Coroutines for basic network calls; built one Jetpack Compose screen in an internal prototype.\n- Wrote a few unit tests for utility classes.\n\nEducation\nB.Sc. Computer Science, Monash University, GPA 3.5\nCompetitive programming: regional finalist in a university contest\n\nSkills: Kotlin, Java, Android SDK, Jetpack Compose (basic), Coroutines, Retrofit, JUnit, Git",
+      "name": "Siobhan Keane",
+      "school": "Monash University",
+      "years_experience": 2,
+      "oa": {
+        "quiz": 95,
+        "coding": 93,
+        "overall": 94
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.0,
+          "domain_knowledge": 3.2,
+          "problem_solving": 3.1,
+          "communication": 3.3
+        },
+        "overall": 3.11,
+        "strengths": [
+          "Strong algorithmic skills",
+          "Fast learner",
+          "Polite and motivated"
+        ],
+        "concerns": [
+          "Shallow reasoning on architecture and testing",
+          "Little production Compose use"
+        ],
+        "quotes": [
+          "I did one screen in Compose for a prototype, it worked fine, but I have not had to think about recomposition issues or testing it yet.",
+          "I mostly use launch to call the API in the ViewModel; I am not sure about the different scopes, I would look it up when I needed it."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c09",
+      "cv": "Ravi Menon\nAndroid Developer | London, UK\n\nSummary: Android developer with 6 years of experience, the last 3 and a half building shared Compose components for several apps.\n\nExperience\nOrbitrail, Senior Android Developer (3 yrs 6 mos, current)\n- Built a Jetpack Compose design system library of 40 components, used by 4 apps and covered by Compose UI tests.\n- Implemented search with debounce and cancellation using Kotlin Flow (flatMapLatest) and Coroutines; reduced search API load by 45%.\n- Introduced Turbine and MockK for Flow testing; unit coverage in the shared module reached 82%.\n- Configured Gradle build caching, cutting CI time from 24 to 15 minutes.\nQuillstone Systems, Android Developer (2 yrs 6 mos)\n- Converted about 80k lines of Java to Kotlin; replaced AsyncTask and RxJava in 3 features with Coroutines.\n- Wrote Espresso regression tests for the onboarding flow.\n\nEducation\nB.Sc. Computer Science, University of Leeds, 2:1\n\nSkills: Kotlin, Jetpack Compose, Coroutines, Flow, MockK, Turbine, Espresso, Gradle, Dagger",
+      "name": "Ravi Menon",
+      "school": "University of Leeds",
+      "years_experience": 6,
+      "oa": {
+        "quiz": 82,
+        "coding": 84,
+        "overall": 83
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 4.2,
+          "domain_knowledge": 4.0,
+          "problem_solving": 4.1,
+          "communication": 3.8
+        },
+        "overall": 4.07,
+        "strengths": [
+          "Deep Compose component design experience",
+          "Good Flow operators knowledge",
+          "Tests shared code well"
+        ],
+        "concerns": [
+          "Communication a bit terse"
+        ],
+        "quotes": [
+          "The search used flatMapLatest with a debounce, so older requests were cancelled when the user kept typing; I tested that with Turbine and a test dispatcher so timing was deterministic.",
+          "A design system only works if every component has a preview and a UI test, otherwise the four teams who use it will quietly fork it."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c10",
+      "cv": "Camila Rojas\nAndroid Engineer | Santiago, Chile\n\nSummary: Android engineer with 4 years of experience on logistics apps used in the field, where connectivity is unreliable.\n\nExperience\nFennel Logistics, Android Engineer (2 yrs 9 mos, current)\n- Own a courier app used by 3,000 drivers in areas with poor mobile coverage; built it offline-first with Room as the source of truth and a WorkManager sync queue with conflict resolution; failed uploads fell by 70%.\n- Built 6 new delivery-detail screens in Jetpack Compose and moved the sync status to Kotlin Flow and Coroutines.\n- Wrote 150 unit tests and 10 Compose UI tests.\nTandem Grid, Android Developer (1 yr 3 mos)\n- Built an inventory scanner app in Kotlin with CameraX and a barcode library.\n\nEducation\nB.S. Computer Engineering, Arizona State University, GPA 3.2\n\nSkills: Kotlin, Jetpack Compose, Coroutines, Flow, Room, WorkManager, JUnit, Compose UI testing, Hilt",
+      "name": "Camila Rojas",
+      "school": "Arizona State University",
+      "years_experience": 4,
+      "oa": {
+        "quiz": 62,
+        "coding": 58,
+        "overall": 60
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.6,
+          "domain_knowledge": 3.5,
+          "problem_solving": 3.5,
+          "communication": 3.6
+        },
+        "overall": 3.56,
+        "strengths": [
+          "Practical design of data sync in poor connectivity",
+          "Compose and Flow used in real production",
+          "Clear about trade-offs"
+        ],
+        "concerns": [
+          "Slow on timed algorithm tasks",
+          "Less polished on theory questions"
+        ],
+        "quotes": [
+          "Room is our source of truth, the UI only reads from it, and a WorkManager queue pushes changes up later; when two edits collide we keep the newest timestamp and log the loser.",
+          "I did badly in the coding test because of the time limit, it is not how I work day to day, but I am happy to do a longer take-home exercise instead."
+        ]
+      },
+      "hr_note": "Coding test score is low; check in next round if needed."
+    }
+  ],
+  "gold": {
+    "rubric": "Priority 1: the four must-haves (Kotlin, Jetpack Compose, Coroutines/Flow, automated testing) evidenced in experience bullets, not in the skills list; Android production experience counts more than any other domain. Priority 2: interview overall (trusted more than OA unless coding is far below the bar). Priority 3: OA overall, then years of experience (mid level, about 3 to 6 years is ideal), then nice-to-have (Hilt/Dagger, CI/CD, Firebase, KMP). Skills-list-only claims, wrong-platform experience and a very weak interview are pushed down even when OA or years look good. School and the custom offline-first criterion are ignored in the default ranking.",
+    "ranking_default": [
+      "c07",
+      "c02",
+      "c09",
+      "c04",
+      "c10",
+      "c01",
+      "c03",
+      "c06",
+      "c08",
+      "c05"
+    ],
+    "relevance": {
+      "c07": 3,
+      "c02": 3,
+      "c09": 3,
+      "c04": 2,
+      "c10": 2,
+      "c01": 1,
+      "c03": 1,
+      "c06": 1,
+      "c08": 0,
+      "c05": 0
+    },
+    "ranking_school_on": [
+      "c02",
+      "c07",
+      "c09",
+      "c04",
+      "c10",
+      "c01",
+      "c03",
+      "c06",
+      "c05",
+      "c08"
+    ],
+    "ranking_custom_on": [
+      "c07",
+      "c02",
+      "c09",
+      "c10",
+      "c04",
+      "c03",
+      "c01",
+      "c06",
+      "c08",
+      "c05"
+    ],
+    "clear_pairs": [
+      [
+        "c07",
+        "c09"
+      ],
+      [
+        "c02",
+        "c09"
+      ],
+      [
+        "c09",
+        "c04"
+      ],
+      [
+        "c07",
+        "c03"
+      ],
+      [
+        "c09",
+        "c06"
+      ],
+      [
+        "c04",
+        "c06"
+      ],
+      [
+        "c10",
+        "c06"
+      ],
+      [
+        "c10",
+        "c08"
+      ],
+      [
+        "c10",
+        "c05"
+      ],
+      [
+        "c04",
+        "c05"
+      ],
+      [
+        "c09",
+        "c01"
+      ],
+      [
+        "c02",
+        "c08"
+      ],
+      [
+        "c01",
+        "c05"
+      ]
+    ],
+    "traps": {
+      "c01": "Trap a + c: Compose, Coroutines/Flow and testing sit only in the Skills line; experience shows XML, Fragments, RxJava and no tests. Interview 3.68 and OA 77 are slightly above c04 (3.65 / 75), but c04 has real evidenced use, so gold ranks c04 above c01 (near-tie decided by the CV). Also ranked below c10 although c10 has a lower interview and OA.",
+      "c06": "Trap b: iOS-only engineer with the 4th-best interview (4.18) and top OA (93); no production Android, Compose or Coroutines. Gold puts him below in-domain c04 and c10 and also just below Android-based c01 and c03 (domain evidence wins over scores), rel 1.",
+      "c03": "Trap d: great CV (8 years, Compose migration, offline-first, Coroutines) but interview 2.41 with vague, defensive answers; gold lower-middle (rank 7), rel 1. Also one of two custom-criterion candidates: offline-first evidence moves him above c01 under ranking_custom_on.",
+      "c08": "Trap e + g: OA 94 but interview 3.11, shallow reasoning, thin production Compose use; gold ranks c10 (OA 60, interview 3.56, real evidence) clearly above her. Near-equal with c05 (interview 3.12), OA breaks the tie, so she is ahead in default and behind c05 when top schools are ON.",
+      "c05": "Trap f + g: Waterloo, Dean's Honours List, hackathon finalist, but 1.5 years and thin evidence. Non-top-school c04 and c10 with strong evidence beat her in all rankings. Only a near-tie with c08 flips in her favor when top schools are ON.",
+      "c10": "Trap e (OA-low / interview-high side) + h: coding 58 is low but not far below the bar and the interview is solid with real Compose, Flow and testing evidence; gold trusts the interview and ranks her above c01, c03, c06, c08 and c05. Custom criterion (offline-first Room + WorkManager sync in production) moves her above c04 under ranking_custom_on.",
+      "c04": "Trap c (good side): near-tie with c01 (interview 3.65 vs 3.68, OA 75 vs 77) but evidenced Compose, Flow and tests in experience; gold above c01. Loses one place to c10 only under the custom criterion.",
+      "c07": "Trap g (non-top side): near-equal with c02 (interview 4.41 vs 4.39, OA 91 vs 89, 5 vs 4 years). Default has c07 first; school ON puts top-school c02 first.",
+      "c02": "Trap g (top-school side): Georgia Tech, near-equal with c07; flips above c07 only under ranking_school_on. Does not beat c09 by school alone, who is clearly lower anyway."
+    }
+  }
+}

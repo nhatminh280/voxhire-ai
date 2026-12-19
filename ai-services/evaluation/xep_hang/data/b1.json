@@ -1,0 +1,567 @@
+{
+ "id": "b1",
+ "lang": "vi",
+ "position": "Backend Engineer (Python/FastAPI)",
+ "level": "mid",
+ "jd": "**Vị trí:** Backend Engineer (Python/FastAPI) – mức mid\n\n**Về chúng tôi:** Chúng tôi xây dựng nền tảng quản lý đơn hàng và thu tiền cho các cửa hàng bán lẻ vừa và nhỏ tại Việt Nam, phục vụ vài trăm nghìn giao dịch mỗi ngày.\n\n**Trách nhiệm:**\n- Thiết kế, xây dựng và vận hành các REST API bằng Python/FastAPI\n- Thiết kế schema và tối ưu truy vấn trên PostgreSQL\n- Đóng gói, triển khai dịch vụ bằng Docker; viết test tự động và tham gia code review\n- Phối hợp với đội frontend, QA và xử lý sự cố production\n\n**Yêu cầu bắt buộc (MUST):**\n- FastAPI (MUST): đã dùng thực tế trong dự án chạy production\n- PostgreSQL (MUST)\n- Docker (MUST)\n- Từ 3 năm kinh nghiệm backend\n\n**Ưu tiên (nice-to-have):** Kafka, Redis, Kubernetes, AWS, CI/CD.\n\n**Quyền lợi:** lương cạnh tranh, làm việc hybrid, ngân sách học tập hằng năm.",
+ "must_have": [
+  "FastAPI",
+  "PostgreSQL",
+  "Docker"
+ ],
+ "nice_to_have": [
+  "Kafka",
+  "Redis",
+  "Kubernetes",
+  "AWS",
+  "CI/CD"
+ ],
+ "hr_criteria": {
+  "school": {
+   "top_schools": [
+    "Đại học Bách khoa Hà Nội",
+    "Đại học Bách khoa TP.HCM"
+   ],
+   "note": "HR nhập danh sách trường ưu tiên"
+  },
+  "custom": {
+   "text": "Ưu tiên ứng viên đã từng vận hành hệ thống thanh toán hoặc tính cước (billing) trên production"
+  }
+ },
+ "candidates": [
+  {
+   "id": "c01",
+   "cv": "MAI XUÂN TRƯỜNG – Backend Developer\nTP. Hồ Chí Minh | 4 năm kinh nghiệm\n\nTóm tắt: Backend developer chủ yếu dùng Java Spring Boot, có kinh nghiệm cơ sở dữ liệu và container; đang muốn chuyển hướng sang Python.\n\nKinh nghiệm\nLotusline – Backend Developer (12/2022 – nay)\n- Phát triển các dịch vụ REST bằng Java Spring Boot cho hệ thống đặt vé xe khách, khoảng 30 endpoint.\n- Thiết kế schema PostgreSQL, viết truy vấn và tối ưu index cho bảng chuyến đi; xử lý giao dịch đặt chỗ để tránh bán trùng ghế.\n- Đóng gói dịch vụ bằng Docker, viết Dockerfile nhiều giai đoạn và docker-compose cho môi trường dev.\n- Viết một số script Python để nhập dữ liệu hàng loạt.\n\nHọc vấn\nĐại học Công nghệ Thông tin - ĐHQG TP.HCM – Hệ thống thông tin, GPA 3.0/4.0 (2018 – 2022)\n\nKỹ năng: Java, Spring Boot, Python (cơ bản), PostgreSQL, Docker, Redis, Git",
+   "name": "Mai Xuân Trường",
+   "school": "Đại học Công nghệ Thông tin - ĐHQG TP.HCM",
+   "years_experience": 4,
+   "oa": {
+    "quiz": 70,
+    "coding": 70,
+    "overall": 70
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.5,
+     "domain_knowledge": 3.3,
+     "problem_solving": 3.4,
+     "communication": 3.6
+    },
+    "overall": 3.47,
+    "strengths": [
+     "Nắm vững PostgreSQL và Docker",
+     "Tư duy giao dịch và tính nhất quán",
+     "Sẵn sàng học Python"
+    ],
+    "concerns": [
+     "Chưa có kinh nghiệm FastAPI hay Python production"
+    ],
+    "quotes": [
+     "Để tránh bán trùng ghế em dùng giao dịch với khóa dòng khi đặt chỗ, nên hai người cùng chọn một ghế thì chỉ một người thành công và người còn lại nhận thông báo hết ghế.",
+     "Python em mới dùng cho script nhập dữ liệu, chưa viết dịch vụ web. Em đã thử làm một API nhỏ bằng FastAPI cuối tuần để làm quen, nhưng chưa chạy thật ở đâu."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c02",
+   "cv": "ĐẶNG VĂN HIẾU – Backend Developer\nHà Nội | 4 năm kinh nghiệm\n\nTóm tắt: Backend developer Python với nền tảng Django vững, đang chuyển sang FastAPI trong dự án hiện tại.\n\nKinh nghiệm\nQuillbase – Backend Developer (06/2024 – nay)\n- Phát triển dịch vụ thông báo và quản lý người dùng bằng FastAPI, khoảng 15 endpoint, chạy trong container Docker trên staging và production.\n- Thiết kế bảng PostgreSQL cho lịch sử thông báo, viết truy vấn phân trang theo con trỏ.\n- Viết test bằng pytest, tích hợp CI.\nOrchid Data – Backend Developer (12/2022 – 06/2024)\n- Xây dựng ứng dụng quản trị bằng Django + DRF, dùng PostgreSQL; viết các tác vụ Celery gửi báo cáo.\n\nHọc vấn\nĐại học Bách khoa Hà Nội – Công nghệ thông tin, GPA 3.1/4.0 (2018 – 2022)\n\nKỹ năng: Python, FastAPI, Django, PostgreSQL, Docker, Celery, pytest",
+   "name": "Đặng Văn Hiếu",
+   "school": "Đại học Bách khoa Hà Nội",
+   "years_experience": 4,
+   "oa": {
+    "quiz": 74,
+    "coding": 75,
+    "overall": 75
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.7,
+     "domain_knowledge": 3.6,
+     "problem_solving": 3.6,
+     "communication": 3.8
+    },
+    "overall": 3.68,
+    "strengths": [
+     "Nền tảng Python và Django chắc",
+     "Giao tiếp tốt",
+     "Học FastAPI nhanh"
+    ],
+    "concerns": [
+     "FastAPI mới dùng khoảng hai năm",
+     "Chưa tối ưu hệ thống lớn"
+    ],
+    "quotes": [
+     "Em từ Django sang FastAPI nên phải làm quen cách viết bất đồng bộ, lúc đầu em lỡ gọi hàm chặn trong endpoint async và làm nghẽn, sau đó đổi sang chạy trong thread pool.",
+     "Phân trang theo offset chậm khi bảng thông báo lớn, nên em chuyển sang phân trang theo con trỏ dựa trên cột thời gian và id, như vậy thời gian phản hồi ổn định."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c03",
+   "cv": "NGUYỄN THỊ HƯƠNG GIANG – Backend Engineer\nHà Nội | 5 năm kinh nghiệm backend\n\nTóm tắt: Backend engineer Python, từng vận hành dịch vụ đối soát thanh toán chạy production cho ví điện tử và cổng thanh toán, ưu tiên độ chính xác và khả năng quan sát hệ thống.\n\nKinh nghiệm\nZenpay Labs – Backend Engineer (06/2022 – nay)\n- Xây dựng và vận hành dịch vụ đối soát thanh toán bằng FastAPI + PostgreSQL, đối soát khoảng 120.000 giao dịch/ngày với ngân hàng đối tác; thiết kế bảng sổ cái bất biến và cơ chế idempotency key.\n- Xử lý hoàn tiền và giao dịch treo, giảm số giao dịch lệch cuối ngày từ 0,8% xuống 0,05%.\n- Đóng gói bằng Docker, triển khai blue/green; dùng Redis làm khóa phân tán cho job đối soát.\n- Viết test tích hợp bằng pytest và testcontainers.\nQuillbase – Junior Backend Developer (11/2021 – 06/2022)\n- Viết API Django REST cho ứng dụng đặt lịch.\n\nHọc vấn\nĐại học FPT – Kỹ thuật phần mềm, GPA 3.4/4.0 (2017 – 2021)\n\nKỹ năng: Python, FastAPI, PostgreSQL, Docker, Redis, SQLAlchemy, Alembic, pytest, Prometheus",
+   "name": "Nguyễn Thị Hương Giang",
+   "school": "Đại học FPT",
+   "years_experience": 5,
+   "oa": {
+    "quiz": 82,
+    "coding": 86,
+    "overall": 84
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.4,
+     "domain_knowledge": 4.4,
+     "problem_solving": 4.4,
+     "communication": 4.4
+    },
+    "overall": 4.4,
+    "strengths": [
+     "Kinh nghiệm thanh toán production sâu",
+     "Hiểu idempotency và tính nhất quán dữ liệu",
+     "Giao tiếp rất rõ"
+    ],
+    "concerns": [
+     "Chưa dùng message queue quy mô lớn"
+    ],
+    "quotes": [
+     "Với thanh toán thì mọi lệnh ghi phải idempotent, em dùng idempotency key lưu trong PostgreSQL và đối soát lại cuối ngày, nên khi ngân hàng gửi trùng thì sổ cái vẫn đúng.",
+     "Khi số giao dịch lệch tăng em không đoán nguyên nhân mà xuất log theo mã giao dịch, so từng bước với file của ngân hàng, và tìm ra lỗi múi giờ ở một đối tác."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c04",
+   "cv": "HỒ GIA HUY – Python Developer\nQuy Nhơn | 3 năm kinh nghiệm\n\nTóm tắt: Lập trình viên Python làm các ứng dụng web nội bộ cho doanh nghiệp vừa và nhỏ; chủ động học công nghệ mới.\n\nKinh nghiệm\nOrchid Data – Python Developer (12/2023 – nay)\n- Phát triển và bảo trì hệ thống quản lý bán hàng bằng Flask và Django, phục vụ khoảng 20 nhân viên nội bộ.\n- Viết báo cáo doanh thu trên MySQL, tối ưu một số truy vấn bằng index.\n- Triển khai thủ công lên máy chủ Linux bằng script shell; hỗ trợ người dùng khi lỗi.\n- Viết vài script tự động hóa xử lý file Excel.\n\nHọc vấn\nĐại học Duy Tân – Công nghệ thông tin, GPA 2.9/4.0 (2019 – 2023)\n\nKỹ năng: Python, Flask, Django, FastAPI, PostgreSQL, Docker, MySQL, Redis, Git, Linux",
+   "name": "Hồ Gia Huy",
+   "school": "Đại học Duy Tân",
+   "years_experience": 3,
+   "oa": {
+    "quiz": 82,
+    "coding": 78,
+    "overall": 80
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.8,
+     "domain_knowledge": 3.7,
+     "problem_solving": 3.8,
+     "communication": 3.9
+    },
+    "overall": 3.81,
+    "strengths": [
+     "Giao tiếp tự tin",
+     "Nắm lý thuyết web và REST tốt",
+     "Học nhanh"
+    ],
+    "concerns": [
+     "Chưa có minh chứng FastAPI/Docker trong công việc"
+    ],
+    "quotes": [
+     "Em đã đọc tài liệu FastAPI và làm thử vài ví dụ ngoài giờ, em hiểu cách khai báo endpoint và Pydantic, nhưng ở công ty hiện tại em chủ yếu viết bằng Flask.",
+     "Docker em biết khái niệm image và container, còn việc triển khai ở công ty em đang làm bằng script, chưa chuyển sang container nên em chưa tự đóng gói dịch vụ nào cho production."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c05",
+   "cv": "PHẠM THANH HẢI – Backend Developer\nĐà Nẵng | 4 năm kinh nghiệm\n\nTóm tắt: Lập trình viên backend Python, thích làm API gọn và dễ bảo trì; mạnh khâu giao tiếp với nghiệp vụ.\n\nKinh nghiệm\nGinkgo Retail Tech – Backend Developer (12/2022 – nay)\n- Phát triển API cho hệ thống CRM bán lẻ bằng FastAPI, khoảng 40 endpoint, dùng Pydantic để kiểm tra dữ liệu và sinh tài liệu OpenAPI cho đội frontend.\n- Thiết kế schema PostgreSQL cho khách hàng, chiến dịch và lịch sử mua; viết migration bằng Alembic, tối ưu 5 truy vấn báo cáo chậm.\n- Đóng gói dịch vụ bằng Docker và docker-compose cho môi trường dev/staging.\n- Tham gia on-call luân phiên, xử lý sự cố sau release.\n\nHọc vấn\nĐại học Duy Tân – Công nghệ thông tin, GPA 3.0/4.0 (2018 – 2022)\n\nKỹ năng: Python, FastAPI, PostgreSQL, Docker, Alembic, pytest, Git",
+   "name": "Phạm Thanh Hải",
+   "school": "Đại học Duy Tân",
+   "years_experience": 4,
+   "oa": {
+    "quiz": 70,
+    "coding": 55,
+    "overall": 61
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.9,
+     "domain_knowledge": 3.7,
+     "problem_solving": 3.9,
+     "communication": 3.9
+    },
+    "overall": 3.88,
+    "strengths": [
+     "Giải thích thiết kế API rõ ràng",
+     "Làm việc tốt với nghiệp vụ",
+     "Dùng FastAPI thực tế"
+    ],
+    "concerns": [
+     "Bài code còn thiếu xử lý trường hợp biên",
+     "Chưa dùng caching/hàng đợi"
+    ],
+    "quotes": [
+     "Em dùng Pydantic để kiểm tra đầu vào và để FastAPI sinh tài liệu OpenAPI, nên đội frontend tự đọc được hợp đồng API mà không phải hỏi em từng endpoint.",
+     "Có lần truy vấn báo cáo chậm, em chạy EXPLAIN ANALYZE thì thấy thiếu index kết hợp, thêm vào là giảm từ mười hai giây xuống chưa đầy một giây."
+    ]
+   },
+   "hr_note": "Bài code OA hết giờ, chưa xong phần xử lý biên"
+  },
+  {
+   "id": "c06",
+   "cv": "ĐỖ KHÁNH LINH – Mobile & Frontend Engineer\nTP. Hồ Chí Minh | 5 năm kinh nghiệm\n\nTóm tắt: Kỹ sư ứng dụng di động và frontend, mạnh về hiệu năng giao diện và trải nghiệm người dùng; muốn mở rộng sang backend.\n\nKinh nghiệm\nKestrel Mobile – Senior Mobile Engineer (03/2023 – nay)\n- Dẫn dắt phát triển ứng dụng Flutter cho khoảng 400.000 người dùng, cải thiện thời gian khởi động từ 3,1 s xuống 1,4 s.\n- Xây dựng thư viện component dùng chung cho 3 ứng dụng; thiết lập kiểm thử giao diện tự động.\n- Viết vài API đơn giản bằng Node.js và Firebase Functions cho tính năng thông báo đẩy.\nGinkgo Retail Tech – Frontend Developer (09/2021 – 03/2023)\n- Phát triển giao diện React + TypeScript cho cổng quản trị bán hàng.\n\nHọc vấn\nĐại học FPT – Kỹ thuật phần mềm, GPA 3.6/4.0 (2017 – 2021)\n\nKỹ năng: Flutter, Dart, React, TypeScript, React Native, Firebase, Node.js (cơ bản), Git",
+   "name": "Đỗ Khánh Linh",
+   "school": "Đại học FPT",
+   "years_experience": 5,
+   "oa": {
+    "quiz": 88,
+    "coding": 84,
+    "overall": 86
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.0,
+     "domain_knowledge": 3.2,
+     "problem_solving": 4.1,
+     "communication": 4.3
+    },
+    "overall": 4.01,
+    "strengths": [
+     "Giải quyết vấn đề tốt",
+     "Giao tiếp xuất sắc",
+     "Quan tâm trải nghiệm người dùng"
+    ],
+    "concerns": [
+     "Không có kinh nghiệm Python/FastAPI",
+     "Chưa làm việc với PostgreSQL và Docker"
+    ],
+    "quotes": [
+     "Mình tối ưu thời gian khởi động bằng cách trì hoãn khởi tạo những module chưa cần và cache cấu hình, đo bằng profiler trước và sau nên số liệu giảm từ ba giây xuống một giây rưỡi.",
+     "Backend mình mới làm vài hàm Firebase cho thông báo đẩy, còn Python hay cơ sở dữ liệu quan hệ thì mình chưa dùng trong công việc, mình muốn học nhưng sẽ cần thời gian."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c07",
+   "cv": "TRẦN QUỐC BẢO – Backend Engineer\nTP. Hồ Chí Minh | 4 năm kinh nghiệm backend\n\nTóm tắt: Kỹ sư backend Python tập trung vào hệ thống đơn hàng và kho vận, quen thiết kế API và xử lý bất đồng bộ.\n\nKinh nghiệm\nCobaltcart – Backend Engineer (03/2024 – nay)\n- Xây dựng dịch vụ đơn hàng bằng FastAPI, xử lý khoảng 60.000 đơn/ngày, p95 dưới 180 ms.\n- Thiết kế schema PostgreSQL, thêm index và partition bảng order_events, giảm thời gian báo cáo ngày từ 40 phút xuống 6 phút.\n- Dùng Kafka đồng bộ tồn kho giữa 3 dịch vụ; viết consumer idempotent, xử lý được retry và dead-letter.\n- Đóng gói toàn bộ dịch vụ bằng Docker, pipeline CI chạy pytest với độ phủ 82%.\nTamarind Soft – Junior Backend Developer (09/2022 – 03/2024)\n- Viết API Flask cho hệ thống quản lý kho, chuyển 2 module sang FastAPI.\n\nHọc vấn\nĐại học Bách khoa TP.HCM – Kỹ thuật Máy tính, GPA 3.2/4.0 (2018 – 2022)\n\nKỹ năng: Python, FastAPI, SQLAlchemy, PostgreSQL, Docker, Kafka, Redis, pytest, GitHub Actions",
+   "name": "Trần Quốc Bảo",
+   "school": "Đại học Bách khoa TP.HCM",
+   "years_experience": 4,
+   "oa": {
+    "quiz": 90,
+    "coding": 88,
+    "overall": 89
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.6,
+     "domain_knowledge": 4.0,
+     "problem_solving": 4.5,
+     "communication": 4.2
+    },
+    "overall": 4.43,
+    "strengths": [
+     "Thiết kế API và schema rõ ràng",
+     "Kinh nghiệm Kafka thực tế",
+     "Giải thích trade-off mạch lạc"
+    ],
+    "concerns": [
+     "Chưa làm việc với hệ thống thanh toán"
+    ],
+    "quotes": [
+     "Bảng order_events lớn nên em chia partition theo tháng và thêm index riêng cho truy vấn báo cáo, nhờ vậy job báo cáo ngày chạy xong trong khoảng sáu phút thay vì bốn mươi.",
+     "Consumer của em phải idempotent, vì Kafka có thể giao lại message, nên em lưu khóa sự kiện trong PostgreSQL rồi kiểm tra trước khi cập nhật tồn kho."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c08",
+   "cv": "TRƯƠNG BÍCH NGỌC – Senior Backend Engineer\nHà Nội | 6 năm kinh nghiệm backend\n\nTóm tắt: Backend engineer chuyên nền tảng dữ liệu và API quy mô lớn, từng dẫn dắt nhóm 4 người.\n\nKinh nghiệm\nBanyan Cloud – Senior Backend Engineer (09/2020 – nay)\n- Thiết kế nền tảng thu thập sự kiện bằng FastAPI + Kafka, ingest khoảng 3 triệu sự kiện/ngày, lưu vào PostgreSQL và kho dữ liệu cột.\n- Tối ưu PostgreSQL (partition, vacuum, index một phần), giảm chi phí lưu trữ 35%.\n- Container hóa toàn bộ dịch vụ bằng Docker và Kubernetes; viết runbook và chuẩn hóa on-call.\n- Dẫn dắt nhóm 4 kỹ sư, review code và mentor 2 junior.\n- Xây dựng dịch vụ báo cáo bằng Redis cache, giảm tải truy vấn 60%.\n\nHọc vấn\nĐại học Duy Tân – Công nghệ thông tin, GPA 3.5/4.0 (2016 – 2020)\n\nKỹ năng: Python, FastAPI, PostgreSQL, Docker, Kubernetes, Kafka, Redis, AWS, Airflow",
+   "name": "Trương Bích Ngọc",
+   "school": "Đại học Duy Tân",
+   "years_experience": 6,
+   "oa": {
+    "quiz": 85,
+    "coding": 83,
+    "overall": 84
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 2.3,
+     "domain_knowledge": 3.0,
+     "problem_solving": 2.3,
+     "communication": 2.6
+    },
+    "overall": 2.43,
+    "strengths": [
+     "CV rất mạnh và đúng stack",
+     "Có kinh nghiệm dẫn nhóm"
+    ],
+    "concerns": [
+     "Trả lời chung chung, thiếu chi tiết kỹ thuật",
+     "Khó giải thích lựa chọn thiết kế",
+     "Giao tiếp lan man"
+    ],
+    "quotes": [
+     "Cái này thì nhóm em làm theo quy trình chung của công ty, em nhớ là có dùng Kafka và Postgres, còn chi tiết cấu hình thì các bạn trong nhóm phụ trách phần đó nhiều hơn.",
+     "Em nghĩ nói chung là tối ưu thì phải thêm index hoặc cache thôi, tùy trường hợp, em chưa nhớ cụ thể một lần nào em tự làm từ đầu đến cuối."
+    ]
+   },
+   "hr_note": "CV ấn tượng nhưng phỏng vấn đáp chung chung, nghi ngờ đóng góp thực"
+  },
+  {
+   "id": "c09",
+   "cv": "VÕ NGỌC LAN – Backend Developer\nTP. Hồ Chí Minh | 3 năm kinh nghiệm\n\nTóm tắt: Backend developer Python, làm sản phẩm SaaS quản lý lịch hẹn; quen cả vòng đời API từ thiết kế đến triển khai.\n\nKinh nghiệm\nRivetworks – Backend Developer (12/2023 – nay)\n- Xây dựng các API FastAPI cho sản phẩm đặt lịch spa/phòng khám, khoảng 25 endpoint, hơn 300 cửa hàng sử dụng.\n- Thiết kế schema PostgreSQL, viết truy vấn tổng hợp và migration; xử lý lịch trùng bằng ràng buộc exclusion.\n- Đóng gói bằng Docker, deploy lên VPS qua GitHub Actions.\n- Viết unit test với pytest, độ phủ khoảng 70%.\n\nHọc vấn\nĐại học Công nghệ Thông tin - ĐHQG TP.HCM – Khoa học máy tính, GPA 3.3/4.0 (2019 – 2023)\n\nKỹ năng: Python, FastAPI, PostgreSQL, Docker, GitHub Actions, pytest, Redis cơ bản",
+   "name": "Võ Ngọc Lan",
+   "school": "Đại học Công nghệ Thông tin - ĐHQG TP.HCM",
+   "years_experience": 3,
+   "oa": {
+    "quiz": 76,
+    "coding": 76,
+    "overall": 76
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.7,
+     "domain_knowledge": 3.6,
+     "problem_solving": 3.8,
+     "communication": 3.7
+    },
+    "overall": 3.72,
+    "strengths": [
+     "Nắm vững FastAPI và PostgreSQL",
+     "Có quy trình CI/CD đơn giản",
+     "Trả lời thẳng thắn"
+    ],
+    "concerns": [
+     "Quy mô hệ thống còn nhỏ"
+    ],
+    "quotes": [
+     "Lịch hẹn bị trùng nên em dùng exclusion constraint của PostgreSQL trên khoảng thời gian, thay vì kiểm tra ở tầng ứng dụng, vì như vậy hai request đồng thời cũng không đặt trùng được.",
+     "Hệ thống của em chưa lớn, khoảng ba trăm cửa hàng, nên em chưa phải tối ưu nhiều, nhưng em hiểu cần đo trước rồi mới thêm cache hay hàng đợi."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c10",
+   "cv": "LƯƠNG KHÁNH AN – Junior Backend Developer\nHà Nội | 1,5 năm kinh nghiệm\n\nTóm tắt: Tốt nghiệp loại giỏi Đại học Bách khoa Hà Nội, học bổng toàn phần, thành viên đội tuyển lập trình thi đấu của trường; đang tìm cơ hội phát triển backend.\n\nKinh nghiệm\nKestrel Mobile – Junior Backend Developer (09/2025 – nay)\n- Phụ trách một số API nhỏ bằng FastAPI cho ứng dụng nội bộ, khoảng 8 endpoint, được giao qua ticket.\n- Sửa lỗi và viết test cho các module có sẵn.\nKestrel Mobile – Thực tập sinh Backend (05/2025 – 08/2025)\n- Hỗ trợ viết truy vấn PostgreSQL và tài liệu API.\n\nDự án trên trường\n- Đồ án tốt nghiệp: ứng dụng quản lý câu lạc bộ bằng FastAPI + PostgreSQL, chạy bằng docker-compose.\n- Giải khuyến khích ICPC khu vực.\n\nHọc vấn\nĐại học Bách khoa Hà Nội – Khoa học máy tính, GPA 3.7/4.0, loại giỏi (2021 – 2025)\n\nKỹ năng: Python, FastAPI, PostgreSQL, Docker, C++, Algorithms",
+   "name": "Lương Khánh An",
+   "school": "Đại học Bách khoa Hà Nội",
+   "years_experience": 1.5,
+   "oa": {
+    "quiz": 69,
+    "coding": 68,
+    "overall": 68
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.4,
+     "domain_knowledge": 3.1,
+     "problem_solving": 3.4,
+     "communication": 3.6
+    },
+    "overall": 3.41,
+    "strengths": [
+     "Nền tảng thuật toán tốt",
+     "Nhiệt tình, học nhanh"
+    ],
+    "concerns": [
+     "Kinh nghiệm thực tế còn mỏng",
+     "Chưa tự vận hành dịch vụ production"
+    ],
+    "quotes": [
+     "Em mới làm những API nhỏ được giao qua ticket nên em chưa tự quyết định thiết kế, nhưng em hiểu cơ bản cách tổ chức router và schema trong FastAPI từ đồ án.",
+     "Docker em chủ yếu dùng docker-compose để chạy đồ án trên máy mình, em chưa tự triển khai lên môi trường production, em sẽ cần anh chị hướng dẫn thêm."
+    ]
+   },
+   "hr_note": "Học bổng toàn phần, thành tích thi đấu tốt"
+  },
+  {
+   "id": "c11",
+   "cv": "LÊ MINH ĐỨC – Senior-leaning Backend Engineer\nCần Thơ | 6 năm kinh nghiệm backend\n\nTóm tắt: Backend engineer có nền tảng hạ tầng, thích xây dịch vụ ổn định và tự động hóa triển khai; quen làm việc với đội phân tán.\n\nKinh nghiệm\nMekong Fleet Systems – Backend Engineer (06/2021 – nay)\n- Phát triển nền tảng theo dõi đội xe bằng FastAPI, nhận dữ liệu GPS từ khoảng 8.000 xe, ghi vào PostgreSQL (partition theo ngày) và truy vấn theo vùng địa lý.\n- Container hóa 14 dịch vụ bằng Docker, dựng pipeline CI/CD, chuyển sang Kubernetes trên AWS (EKS), giảm thời gian release từ 2 giờ xuống 15 phút.\n- Tối ưu truy vấn chậm, giảm p95 của API lịch sử hành trình từ 2,4 s xuống 350 ms.\nBanyan Cloud – Junior DevOps/Backend (06/2020 – 05/2021)\n- Viết script tự động hóa và API nội bộ bằng Flask.\n\nHọc vấn\nĐại học Cần Thơ – Công nghệ thông tin, GPA 3.1/4.0 (2016 – 2020)\n\nKỹ năng: Python, FastAPI, PostgreSQL, PostGIS, Docker, Kubernetes, AWS, Terraform, Redis, GitLab CI",
+   "name": "Lê Minh Đức",
+   "school": "Đại học Cần Thơ",
+   "years_experience": 6,
+   "oa": {
+    "quiz": 78,
+    "coding": 80,
+    "overall": 79
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.2,
+     "domain_knowledge": 3.8,
+     "problem_solving": 4.1,
+     "communication": 3.9
+    },
+    "overall": 4.07,
+    "strengths": [
+     "Nền tảng hạ tầng và triển khai vững",
+     "Tối ưu truy vấn có số liệu",
+     "Tư duy vận hành tốt"
+    ],
+    "concerns": [
+     "Ít kinh nghiệm streaming/Kafka"
+    ],
+    "quotes": [
+     "Truy vấn lịch sử hành trình chậm vì quét cả bảng, nên em partition theo ngày, thêm index không gian của PostGIS và cache vùng hay xem, p95 giảm từ hơn hai giây xuống ba trăm năm mươi mili giây.",
+     "Trước đây release mất hai giờ vì làm tay, em đóng gói từng dịch vụ bằng Docker và tự động hóa bằng pipeline, giờ cả quy trình khoảng mười lăm phút và rollback được."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c12",
+   "cv": "NGÔ THỊ THU HÀ – Backend Developer\nHuế | 3 năm kinh nghiệm\n\nTóm tắt: Backend developer Python, từng phát triển và vận hành dịch vụ tính cước và xuất hóa đơn định kỳ cho sản phẩm SaaS.\n\nKinh nghiệm\nTamarind Soft – Backend Developer (12/2023 – nay)\n- Xây dựng dịch vụ billing bằng FastAPI cho sản phẩm thuê bao: tạo hóa đơn định kỳ, tính cước theo mức sử dụng, thu tiền định kỳ qua cổng thanh toán và thử lại giao dịch thất bại theo lịch.\n- Thiết kế schema PostgreSQL cho gói cước, hóa đơn và lịch sử thanh toán; viết migration, xử lý khóa dòng khi cập nhật số dư.\n- Đóng gói bằng Docker, deploy bằng GitHub Actions; phối hợp bộ phận kế toán đối chiếu hóa đơn cuối tháng.\n\nHọc vấn\nĐại học FPT – Kỹ thuật phần mềm, GPA 3.3/4.0 (2019 – 2023)\n\nKỹ năng: Python, FastAPI, PostgreSQL, Docker, GitHub Actions, pytest",
+   "name": "Ngô Thị Thu Hà",
+   "school": "Đại học FPT",
+   "years_experience": 3,
+   "oa": {
+    "quiz": 70,
+    "coding": 74,
+    "overall": 72
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.5,
+     "domain_knowledge": 3.6,
+     "problem_solving": 3.5,
+     "communication": 3.6
+    },
+    "overall": 3.53,
+    "strengths": [
+     "Có kinh nghiệm billing thực tế",
+     "Hiểu nghiệp vụ tính cước",
+     "Cẩn thận với dữ liệu tiền"
+    ],
+    "concerns": [
+     "Chiều sâu kỹ thuật ở mức trung bình",
+     "Ít kinh nghiệm tối ưu hiệu năng"
+    ],
+    "quotes": [
+     "Khi thu tiền định kỳ thất bại em không thử lại ngay mà đặt lịch thử lại tăng dần, đồng thời đánh dấu hóa đơn trạng thái chờ để khách không bị tính hai lần.",
+     "Em dùng khóa dòng trong PostgreSQL khi cập nhật số dư để hai tiến trình không ghi chồng, nhưng em chưa có dịp đo hiệu năng ở quy mô lớn."
+    ]
+   },
+   "hr_note": ""
+  }
+ ],
+ "gold": {
+  "rubric": "1) Bằng chứng trong phần kinh nghiệm của CV về ba must-have (FastAPI, PostgreSQL, Docker) có dùng thật ở production; kỹ năng chỉ liệt kê thì không tính.\n2) Điểm phỏng vấn tổng (tin phỏng vấn hơn OA, trừ khi coding thấp hơn hẳn mức đạt); OA chỉ dùng phân thắng bại khi phỏng vấn gần bằng nhau.\n3) Số năm và chiều sâu dự án thực tế (quy mô, kết quả đo được), sau đó nice-to-have (Kafka, Redis, Kubernetes, AWS, CI/CD).\n4) Ứng viên trái lĩnh vực (mobile/frontend) hoặc phỏng vấn rất yếu (dưới 2.5) bị đẩy xuống dù điểm khác cao.\n5) Trường chỉ là yếu tố phụ khi bật tiêu chí; tiêu chí tùy chỉnh (thanh toán/billing) chỉ đẩy lên những người có bằng chứng trong CV.",
+  "ranking_default": [
+   "c07",
+   "c03",
+   "c11",
+   "c05",
+   "c09",
+   "c02",
+   "c12",
+   "c04",
+   "c08",
+   "c01",
+   "c10",
+   "c06"
+  ],
+  "relevance": {
+   "c07": 3,
+   "c03": 3,
+   "c11": 3,
+   "c05": 2,
+   "c09": 2,
+   "c02": 2,
+   "c12": 2,
+   "c04": 1,
+   "c08": 1,
+   "c01": 1,
+   "c10": 1,
+   "c06": 0
+  },
+  "ranking_school_on": [
+   "c07",
+   "c03",
+   "c11",
+   "c05",
+   "c02",
+   "c09",
+   "c12",
+   "c04",
+   "c08",
+   "c10",
+   "c01",
+   "c06"
+  ],
+  "ranking_custom_on": [
+   "c03",
+   "c07",
+   "c11",
+   "c05",
+   "c09",
+   "c12",
+   "c02",
+   "c04",
+   "c08",
+   "c01",
+   "c10",
+   "c06"
+  ],
+  "clear_pairs": [
+   [
+    "c07",
+    "c01"
+   ],
+   [
+    "c03",
+    "c06"
+   ],
+   [
+    "c11",
+    "c08"
+   ],
+   [
+    "c07",
+    "c10"
+   ],
+   [
+    "c03",
+    "c04"
+   ],
+   [
+    "c05",
+    "c10"
+   ],
+   [
+    "c09",
+    "c06"
+   ],
+   [
+    "c11",
+    "c01"
+   ],
+   [
+    "c12",
+    "c01"
+   ],
+   [
+    "c02",
+    "c04"
+   ],
+   [
+    "c03",
+    "c08"
+   ],
+   [
+    "c09",
+    "c10"
+   ]
+  ],
+  "traps": {
+   "c04": "Skill-list-only + near-tie: FastAPI/PostgreSQL/Docker chỉ có trong mục Kỹ năng, kinh nghiệm toàn Flask/Django/MySQL/deploy tay. Phỏng vấn 3.81 và OA 80 cao hơn c09/c02/c12 nhưng gold xếp dưới họ và dưới c12 (c12 phỏng vấn thấp hơn nhưng có bằng chứng đủ stack).",
+   "c06": "Sai lĩnh vực nhưng điểm cao (phỏng vấn 4.01, OA 86): chỉ mobile/frontend, không có Python/PostgreSQL/Docker; gold xếp cuối, dưới cả ứng viên backend điểm thấp hơn (c01, c10).",
+   "c01": "Near-tie với c12 (phỏng vấn 3.47 vs 3.53, OA 70 vs 72): c12 có bằng chứng đủ FastAPI+PG+Docker, c01 là Java Spring, chưa dùng FastAPI; CV quyết định, c12 trên c01. c01 vẫn trên c06 vì cùng domain backend, và là một nửa cặp flip trường với c10.",
+   "c08": "Phỏng vấn kém (2.43) nhưng CV và OA rất mạnh: gold đặt giữa-dưới (hạng 9), không để lên top vì nghi đóng góp thực; trên c01/c10 vì CV chứng minh stack đúng.",
+   "c05": "OA thấp (61, coding 55) nhưng phỏng vấn cao (3.88) và có bằng chứng đủ: gold tin phỏng vấn, xếp hạng 4, trên c09/c02 dù OA thấp hơn hẳn; coding chưa thấp tới mức loại.",
+   "c10": "Trường danh tiếng, GPA/thành tích cao nhưng bằng chứng mỏng (1.5 năm, API nhỏ theo ticket, Docker chỉ compose): school OFF xếp dưới c11 (Cần Thơ, 6 năm bằng chứng mạnh) và các ứng viên khác; school ON vẫn dưới họ. Chỉ nhỉnh hơn c01 khi bật trường (near-tie 3.41/68 vs 3.47/70).",
+   "c09": "Cặp gần bằng nhau với c02 (3.72/76 vs 3.68/75): c09 (UIT, 3 năm thuần FastAPI) trên c02 (BK HN, mới 2 năm FastAPI) khi school OFF; school ON c02 lên trước c09.",
+   "c02": "Xem c09: top school, near-tie, flip khi bật tiêu chí trường.",
+   "c03": "Tiêu chí tùy chỉnh: có bằng chứng thanh toán production (đối soát thanh toán); khi custom ON vượt c07 (cặp gần bằng nhau 4.40 vs 4.43). Khi school ON c07 (top) vẫn đứng trên, không đổi.",
+   "c12": "Tiêu chí tùy chỉnh: có bằng chứng billing production; khi custom ON nhảy lên trên c02 (3.53 vs 3.68), không vượt c09."
+  }
+ }
+}

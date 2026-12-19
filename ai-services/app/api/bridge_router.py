@@ -12,7 +12,9 @@ import functools
 import hmac
 import logging
 import os
+import threading
 import time
+from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -22,8 +24,10 @@ from pydantic import BaseModel, Field
 from app.agents.bridge.code_review import CodeReviewIn, review_team_oa
 from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
+from app.agents.bridge.rank import compare_for_request, rank_for_request
 from app.agents.bridge.suggest import MAX_ID_CHARS, suggest_for_session
 from app.agents.planning.suggest import SuggestedQuestion, SuggestRequest
+from app.agents.ranking.models import CompareRequest, CompareResponse, RankRequest, RankResponse
 from app.config import settings
 from app.proctor.risk import assess
 from app.proctor.risk_models import RiskRequest, RiskResult
@@ -52,6 +56,53 @@ SUGGEST_TIMEOUT_S = 35.0
 # Its own pool: a 30 s suggestion must not hold the default executor that the 4.5 s follow-up runs on. 4 workers: a few
 # HRs (or one HR double-clicking) at once never queue; under heavier load the deadline above keeps the wait bounded.
 _SUGGEST_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bridge-suggest")
+# Ranking a batch: every model call is bounded by RANK_DEADLINE_S counted from the request's arrival; the route's own cap
+# sits 10 s above for the hand-off, below the backend's 180 s. A comparison is two candidates: a short deadline.
+RANK_DEADLINE_S = 150.0
+RANK_TIMEOUT_S = 160.0
+COMPARE_DEADLINE_S = 40.0
+COMPARE_TIMEOUT_S = 45.0
+# Its own pool: a batch of up to ~2 minutes must not hold the follow-up's default executor nor a screening grade.
+_RANK_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-rank")
+_COMPARE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-compare")  # a comparison never queues behind a batch
+
+
+class _Gate:
+    """At most ``limit`` requests of a kind in flight (those running plus those queued): the next one is told `busy` at
+    once instead of waiting behind a batch for minutes."""
+
+    def __init__(self, limit: int):
+        self._limit, self._n, self._lock = limit, 0, threading.Lock()
+
+    def enter(self) -> bool:
+        with self._lock:
+            if self._n >= self._limit:
+                return False
+            self._n += 1
+            return True
+
+    def leave(self) -> None:
+        with self._lock:
+            self._n -= 1
+
+
+_RANK_GATE = _Gate(4)  # 2 running + 2 queued
+_COMPARE_GATE = _Gate(4)
+
+
+async def _run_gated(pool: ThreadPoolExecutor, gate: _Gate, timeout_s: float, fn, *args):
+    """Run ``fn`` in ``pool`` and wait for it at most ``timeout_s``. The gate is entered here and left when the work really
+    ends (also when it was cancelled before it started), not when the route stops waiting: a thread that outlives its
+    request keeps its place. Raises ``HTTPException`` 503 `busy` when the gate is full."""
+    if not gate.enter():
+        raise HTTPException(status_code=503, detail="busy")
+    try:
+        job = pool.submit(fn, *args)
+    except BaseException:
+        gate.leave()
+        raise
+    job.add_done_callback(lambda _f: gate.leave())
+    return await asyncio.wait_for(asyncio.wrap_future(job), timeout_s)
 # One server check of a proctored phase. Its time budget (queue time included) scales with the video:
 # clamp(120 + 0.35 x video seconds, 300, 2700) s; ~0.15 s per video second was measured on 2 pinned CPUs (8.8 s per
 # minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. Since the D-FINE-S phone model (30/11) it is
@@ -227,6 +278,56 @@ async def suggest_questions_route(body: SuggestQuestionsIn) -> SuggestQuestionsO
     if not questions:
         raise HTTPException(status_code=503, detail="suggest_unavailable")
     return SuggestQuestionsOut(questions=questions)
+
+
+@router.post("/rank-candidates", response_model=RankResponse)
+async def rank_candidates_route(body: RankRequest) -> RankResponse:
+    """Rank one batch (the candidates of a position) after their interview scores. The model only reads each CV (school
+    found and masked first, then fit and skill evidence, every quote checked against the CV); the code scores and orders.
+    It is a suggestion: nothing is stored or changed here.
+
+    Body: `{jd: {position, text, must_have?, language}, criteria?: {weights, school, custom}, candidates: [{candidate_id,
+    cv_text, oa: {score}, interview: {score, stage, columns?, grader?}, hr_note?}]}`; scores are 0-100 or null.
+    200 `{ranking, meta}`; 422 on a bad body (duplicate `candidate_id`, more than 200 candidates, negative weights...);
+    503 (`ranking_unavailable`) on any failure, after `RANK_TIMEOUT_S`, when more than 30% of the CV reads failed, and
+    always under `LLM_PROVIDER=mock` (no paid call from a mock stack); 503 (`busy`) at once when 4 batches are already in flight. Logs carry ids, counts and the error type only."""
+    deadline = time.monotonic() + RANK_DEADLINE_S
+    try:
+        result = await _run_gated(_RANK_POOL, _RANK_GATE, RANK_TIMEOUT_S, rank_for_request, body, deadline, uuid4().hex[:8])
+    except HTTPException:
+        raise
+    except asyncio.TimeoutError:
+        logger.warning("bridge rank: timeout candidates=%d", len(body.candidates))
+        raise HTTPException(status_code=503, detail="ranking_unavailable") from None
+    except Exception as exc:  # noqa: BLE001 - the backend keeps its score-based list
+        logger.warning("bridge rank: failed error=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="ranking_unavailable") from None
+    if result is None:
+        raise HTTPException(status_code=503, detail="ranking_unavailable")
+    return result
+
+
+@router.post("/compare-candidates", response_model=CompareResponse)
+async def compare_candidates_route(body: CompareRequest) -> CompareResponse:
+    """Compare two candidates with the same reading and score as the ranking: the winner is the higher score (`tie`
+    when the gap is under 3 points), so a comparison never disagrees with the ranking. Body: `{jd, criteria?, a, b}` (the
+    candidates shaped as in `/rank-candidates`). 200 `{winner, components, reasons, confidence, flags}`; 422 on a bad
+    body (same ids); 503 (`ranking_unavailable`) on any failure or under `LLM_PROVIDER=mock`."""
+    deadline = time.monotonic() + COMPARE_DEADLINE_S
+    try:
+        result = await _run_gated(_COMPARE_POOL, _COMPARE_GATE, COMPARE_TIMEOUT_S, compare_for_request, body, deadline,
+                                  uuid4().hex[:8])
+    except HTTPException:
+        raise
+    except asyncio.TimeoutError:
+        logger.warning("bridge compare: timeout")
+        raise HTTPException(status_code=503, detail="ranking_unavailable") from None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("bridge compare: failed error=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="ranking_unavailable") from None
+    if result is None:
+        raise HTTPException(status_code=503, detail="ranking_unavailable")
+    return result
 
 
 def _bad_part_path(path: str) -> bool:
