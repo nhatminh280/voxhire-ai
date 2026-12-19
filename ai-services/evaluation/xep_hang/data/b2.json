@@ -1,0 +1,487 @@
+{
+ "id": "b2",
+ "lang": "vi",
+ "position": "Data Analyst / Analytics Engineer",
+ "level": "mid",
+ "jd": "**Về vai trò**: Sắc Việt Retail, chuỗi bán lẻ đa kênh, cần một Data Analyst / Analytics Engineer cấp mid để xây dựng và vận hành tầng dữ liệu phân tích cho đội Kinh doanh và Vận hành.\n\n**Trách nhiệm**\n- Xây dựng và bảo trì các model dữ liệu (staging, mart) bằng dbt trên kho dữ liệu của công ty.\n- Viết SQL phức tạp để phân tích doanh thu, hành vi khách hàng và tồn kho.\n- Thiết kế dashboard, báo cáo định kỳ bằng Power BI cho các phòng ban.\n- Dùng Python để làm sạch dữ liệu, tự động hóa báo cáo và phân tích chuyên sâu.\n- Phối hợp với kỹ sư dữ liệu và bộ phận kinh doanh để định nghĩa chỉ số, kiểm thử chất lượng dữ liệu.\n\n**Yêu cầu bắt buộc (MUST)**\n- SQL: thành thạo window function, CTE, tối ưu truy vấn (MUST)\n- dbt hoặc công cụ transform tương đương, ưu tiên dbt (MUST)\n- Power BI: mô hình dữ liệu, DAX cơ bản (MUST)\n- Python, pandas (MUST)\n- Tối thiểu 2-3 năm kinh nghiệm phân tích dữ liệu.\n\n**Điểm cộng**: Airflow, BigQuery, Git.",
+ "must_have": [
+  "SQL",
+  "dbt",
+  "Power BI",
+  "Python"
+ ],
+ "nice_to_have": [
+  "Airflow",
+  "BigQuery",
+  "Git"
+ ],
+ "hr_criteria": {
+  "school": {
+   "top_schools": [
+    "Đại học Bách khoa Hà Nội",
+    "Đại học Ngoại thương"
+   ],
+   "note": "HR types this list"
+  },
+  "custom": {
+   "text": "Ưu tiên ứng viên có kinh nghiệm thiết kế hoặc phân tích thí nghiệm A/B (A/B testing, experimentation) trên sản phẩm thực tế"
+  }
+ },
+ "candidates": [
+  {
+   "id": "c01",
+   "cv": "Phạm Thu Hà - Data Analyst, 3 năm kinh nghiệm\nTóm tắt: Phân tích dữ liệu chuỗi cung ứng và vận hành kho, quen làm việc với SQL, dbt, Power BI và Python.\nKinh nghiệm:\n- 2024-nay | Data Analyst, Hải Âu Logistics: viết 40 model dbt (staging và mart) cho dữ liệu đơn hàng và vận chuyển, thêm test not_null và unique cho các khóa chính; dựng 8 dashboard Power BI về tỷ lệ giao đúng hạn, có phân quyền theo vùng bằng row level security; dùng SQL (CTE, window function) tính tỷ lệ giữ chân khách hàng theo tuần.\n- 2023-2024 | Business Analyst, Hải Âu Logistics: làm báo cáo vận hành bằng SQL và Excel, viết script Python (pandas) gộp dữ liệu từ 5 kho, giảm thời gian lập báo cáo tuần từ 6 giờ xuống 1 giờ.\nHọc vấn: Đại học Ngoại thương, Kinh tế đối ngoại, GPA 3.5/4, tốt nghiệp 2023.\nKỹ năng: SQL, dbt, Power BI (DAX cơ bản), Python (pandas), Git.",
+   "name": "Phạm Thu Hà",
+   "school": "Đại học Ngoại thương",
+   "years_experience": 3,
+   "oa": {
+    "quiz": 70,
+    "coding": 72,
+    "overall": 71
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.6,
+     "domain_knowledge": 3.7,
+     "problem_solving": 3.6,
+     "communication": 3.8
+    },
+    "overall": 3.65,
+    "strengths": [
+     "Viết SQL và window function chắc",
+     "Có dbt và Power BI trong công việc thực tế",
+     "Giao tiếp rõ ràng"
+    ],
+    "concerns": [
+     "Chưa quen kho dữ liệu đám mây lớn",
+     "Chưa tự thiết kế kiến trúc model từ đầu"
+    ],
+    "quotes": [
+     "Em dùng window function để tính tỷ lệ giữ chân theo tuần, partition theo khách hàng và sắp theo ngày mua, rồi mới tổng hợp lên mức cohort trong bảng mart.",
+     "Dashboard Power BI của em có phân quyền theo vùng, quản lý kho chỉ thấy kho của mình, em làm bằng row level security gắn với bảng người dùng."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c02",
+   "cv": "Hoàng Đức Thịnh - Senior Analytics Engineer, 6 năm kinh nghiệm\nTóm tắt: Trưởng nhóm phân tích dữ liệu, xây kho dữ liệu và tầng model cho doanh nghiệp bán lẻ, có kinh nghiệm dẫn dắt nhóm 3 người.\nKinh nghiệm:\n- 2022-nay | Analytics Engineering Lead, Thiên Nhai Mart: thiết kế và quản lý hơn 200 model dbt trên BigQuery, dùng incremental model cho 12 bảng sự kiện lớn; điều phối pipeline bằng Airflow (60 DAG); xây bộ dashboard Power BI cho ban giám đốc; dẫn dắt 3 analyst, đặt chuẩn code review cho SQL và dbt.\n- 2020-2022 | Data Analyst, Thiên Nhai Mart: viết SQL và Python (pandas) cho báo cáo doanh thu, tồn kho; tự động hóa 15 báo cáo định kỳ.\n- 2019-2020 | Nhân viên báo cáo, Đại Phát Trading: báo cáo bán hàng bằng Excel và SQL.\nHọc vấn: Đại học Duy Tân, Hệ thống thông tin, GPA 3.0/4.\nKỹ năng: SQL, dbt, Power BI, Python, BigQuery, Airflow, Git.",
+   "name": "Hoàng Đức Thịnh",
+   "school": "Đại học Duy Tân",
+   "years_experience": 6,
+   "oa": {
+    "quiz": 66,
+    "coding": 64,
+    "overall": 65
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 2.3,
+     "domain_knowledge": 2.8,
+     "problem_solving": 2.4,
+     "communication": 2.4
+    },
+    "overall": 2.4,
+    "strengths": [
+     "Kinh nghiệm dài, từng dẫn dắt nhóm",
+     "Biết quy trình làm việc của nhóm dữ liệu"
+    ],
+    "concerns": [
+     "Trả lời chung chung về dbt và incremental model",
+     "Khó giải thích quyết định thiết kế",
+     "Giao tiếp rời rạc"
+    ],
+    "quotes": [
+     "Em làm hơn sáu năm rồi nên cái gì cũng đã làm qua, dbt thì em dùng nhiều, còn chi tiết kỹ thuật thì để em xem lại chứ giờ em cũng không nhớ rõ lắm.",
+     "Thường thì em giao cho các bạn trong nhóm làm phần đó, em chỉ xem kết quả và góp ý, nên em chưa nhớ cách mình cấu hình."
+    ]
+   },
+   "hr_note": "Mức lương mong muốn cao hơn khung vị trí mid."
+  },
+  {
+   "id": "c03",
+   "cv": "Trần Quốc Bảo - Analytics Engineer, 5 năm kinh nghiệm\nTóm tắt: Phân tích và xây dựng mô hình dữ liệu cho sản phẩm tài chính, thành thạo SQL, dbt, Power BI và Python.\nKinh nghiệm:\n- 2023-nay | Analytics Engineer, Thanh Long Pay (ví điện tử): xây 90 model dbt trên kho dữ liệu Snowflake, chuẩn hóa các chỉ số giao dịch (GMV, tỷ lệ giao dịch thành công) thành một lớp dùng chung; dựng dashboard Power BI theo dõi 40 chỉ số cho khối vận hành với khoảng 600 người dùng; viết SQL window function cho phân tích cohort giữ chân; điều phối job bằng Airflow; script Python phát hiện giao dịch bất thường.\n- 2021-2023 | Data Analyst, Ánh Dương Bank: báo cáo tín dụng bằng SQL và Power BI; tự động hóa báo cáo tháng bằng Python, giảm thời gian chuẩn bị từ 3 ngày xuống 4 giờ.\nHọc vấn: Đại học Bách khoa Hà Nội, Toán - Tin, GPA 3.4/4.\nKỹ năng: SQL, dbt, Power BI, DAX, Python (pandas), Airflow, Snowflake, Git.",
+   "name": "Trần Quốc Bảo",
+   "school": "Đại học Bách khoa Hà Nội",
+   "years_experience": 5,
+   "oa": {
+    "quiz": 82,
+    "coding": 84,
+    "overall": 83
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.4,
+     "domain_knowledge": 4.2,
+     "problem_solving": 4.3,
+     "communication": 4.0
+    },
+    "overall": 4.27,
+    "strengths": [
+     "Thiết kế model dbt có hệ thống",
+     "Mô hình dữ liệu Power BI tốt",
+     "Giải thích rõ ràng, có ví dụ số liệu"
+    ],
+    "concerns": [
+     "Chưa dùng BigQuery"
+    ],
+    "quotes": [
+     "Với incremental model em chọn khóa cập nhật theo thời gian giao dịch và để một cửa sổ chồng lấp ba ngày để bắt các giao dịch đến muộn, sau đó loại trùng bằng row_number.",
+     "Ở Power BI em tách bảng dữ kiện và bảng chiều theo mô hình sao, vì để một bảng phẳng thì DAX chậm và người dùng rất dễ hiểu nhầm bộ lọc."
+    ]
+   },
+   "hr_note": "Có thể nhận việc sau 30 ngày."
+  },
+  {
+   "id": "c04",
+   "cv": "Bùi Thị Ngọc Lan - Data Analyst, 4 năm kinh nghiệm\nTóm tắt: Phân tích dữ liệu kinh doanh bảo hiểm, mạnh về SQL, báo cáo Power BI và xử lý dữ liệu bằng Python.\nKinh nghiệm:\n- 2022-nay | Data Analyst, Vạn Lộc Insurance: viết SQL (CTE, window function) và stored procedure chạy hằng đêm để tổng hợp phí bảo hiểm và bồi thường; xây 10 dashboard Power BI cho phòng kinh doanh theo đại lý và khu vực; dùng Python (pandas) chuẩn hóa tên đại lý và loại trùng hợp đồng; giảm sai lệch báo cáo hoa hồng từ 4% xuống dưới 1%.\n- 2021-2022 | Nhân viên phân tích, Bình An Finance: làm báo cáo khách hàng vay bằng SQL và Excel.\nHọc vấn: Đại học Kinh tế TP.HCM, Thống kê kinh tế, GPA 3.2/4.\nKỹ năng: SQL, Power BI, Python (pandas), dbt, Airflow, Git, Excel nâng cao.",
+   "name": "Bùi Thị Ngọc Lan",
+   "school": "Đại học Kinh tế TP.HCM",
+   "years_experience": 4,
+   "oa": {
+    "quiz": 74,
+    "coding": 78,
+    "overall": 76
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.8,
+     "domain_knowledge": 3.6,
+     "problem_solving": 3.7,
+     "communication": 3.6
+    },
+    "overall": 3.71,
+    "strengths": [
+     "SQL và Power BI tốt",
+     "Làm sạch dữ liệu bằng pandas có kinh nghiệm",
+     "Trả lời bình tĩnh, có cấu trúc"
+    ],
+    "concerns": [
+     "Chưa dùng dbt trong thực tế",
+     "Chưa có kinh nghiệm quản lý pipeline"
+    ],
+    "quotes": [
+     "Em dùng SQL viết sẵn trong các stored procedure để chạy báo cáo mỗi đêm, rồi đẩy kết quả sang Power BI, em chưa trực tiếp viết model dbt nhưng có đọc tài liệu.",
+     "Em quen với việc làm sạch dữ liệu bằng pandas, ví dụ chuẩn hóa tên đại lý và loại trùng hợp đồng, sau đó xuất ra cho dashboard."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c05",
+   "cv": "Lương Gia Hân - Junior Data Analyst, 1,5 năm kinh nghiệm\nTóm tắt: Cử nhân tốt nghiệp loại xuất sắc, IELTS 7.5, quan tâm phân tích dữ liệu và trực quan hóa.\nKinh nghiệm:\n- 2025-nay | Data Analyst, Đông Hưng Consulting: hỗ trợ lập báo cáo doanh thu hằng tháng bằng Excel, viết một số truy vấn SQL cơ bản (SELECT, JOIN, GROUP BY) để lấy dữ liệu từ cơ sở dữ liệu của khách hàng; làm 2 báo cáo trên Power BI theo mẫu có sẵn.\n- 2025 | Thực tập sinh, Đông Hưng Consulting: nhập và làm sạch dữ liệu bằng Excel.\n- Đồ án tốt nghiệp: dự báo doanh số bán lẻ bằng Python, đạt điểm 9,5/10.\nHọc vấn: Đại học Ngoại thương, Kinh tế đối ngoại, GPA 3.8/4, học bổng toàn phần 3 năm.\nChứng chỉ: IELTS 7.5, khóa học trực tuyến về dbt và Power BI.\nKỹ năng: SQL, Power BI, Python, dbt, Excel, tiếng Anh thành thạo.",
+   "name": "Lương Gia Hân",
+   "school": "Đại học Ngoại thương",
+   "years_experience": 1.5,
+   "oa": {
+    "quiz": 88,
+    "coding": 84,
+    "overall": 86
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 2.7,
+     "domain_knowledge": 3.0,
+     "problem_solving": 3.0,
+     "communication": 3.4
+    },
+    "overall": 2.96,
+    "strengths": [
+     "Nền tảng thống kê và lý thuyết chắc",
+     "Tiếng Anh tốt"
+    ],
+    "concerns": [
+     "Chưa có dbt trong công việc",
+     "Kinh nghiệm thực tế còn mỏng",
+     "Tin dữ liệu nguồn mà chưa kiểm tra"
+    ],
+    "quotes": [
+     "Em học rất chắc lý thuyết thống kê và em đã làm bài tập lớn về dự báo doanh số, còn dbt em mới xem video, chưa có cơ hội dùng ở công ty.",
+     "Em nghĩ phân tích dữ liệu chủ yếu là biết dùng công cụ để ra biểu đồ đẹp, còn việc kiểm tra nguồn thì em thường tin vào dữ liệu của bên cung cấp."
+    ]
+   },
+   "hr_note": "Ứng viên tốt nghiệp xuất sắc, mong muốn học hỏi nhanh."
+  },
+  {
+   "id": "c06",
+   "cv": "Nguyễn Thị Hồng Nhung - Analytics Engineer, 5 năm kinh nghiệm\nTóm tắt: Kỹ sư phân tích dữ liệu tập trung vào thương mại điện tử, xây tầng dữ liệu bằng dbt và báo cáo bằng Power BI.\nKinh nghiệm:\n- 2023-nay | Analytics Engineer, Hải Đăng Marketplace (sàn thương mại điện tử): viết và bảo trì hơn 140 model dbt (staging, intermediate, mart) trên BigQuery, thêm 300 test dbt, giảm số lần báo cáo sai số liệu từ khoảng 6 lần xuống 1 lần mỗi quý; điều phối job bằng Airflow; xây 12 dashboard Power BI cho 5 phòng ban; tối ưu truy vấn SQL giúp báo cáo doanh thu làm mới từ 25 phút xuống 6 phút.\n- 2021-2023 | Data Analyst, Lúa Vàng Retail: phân tích doanh số và tồn kho bằng SQL và Python (pandas), tự động hóa báo cáo tuần bằng script, tiết kiệm khoảng 10 giờ mỗi tuần.\nHọc vấn: Đại học Kinh tế TP.HCM, Hệ thống thông tin quản lý, GPA 3.3/4.\nKỹ năng: SQL, dbt, Power BI (DAX), Python (pandas), BigQuery, Airflow, Git.",
+   "name": "Nguyễn Thị Hồng Nhung",
+   "school": "Đại học Kinh tế TP.HCM",
+   "years_experience": 5,
+   "oa": {
+    "quiz": 84,
+    "coding": 86,
+    "overall": 85
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.5,
+     "domain_knowledge": 4.2,
+     "problem_solving": 4.4,
+     "communication": 3.9
+    },
+    "overall": 4.32,
+    "strengths": [
+     "Chứng minh được tác động bằng số liệu",
+     "Thiết kế test dbt và kiểm soát chất lượng dữ liệu",
+     "Giải quyết vấn đề có hệ thống"
+    ],
+    "concerns": [
+     "Giao tiếp đôi khi hơi dài dòng"
+    ],
+    "quotes": [
+     "Em thường bắt đầu bằng việc thống nhất định nghĩa chỉ số với bên kinh doanh, rồi mới viết model dbt, vì sai định nghĩa thì test nào cũng không cứu được.",
+     "Có lần báo cáo doanh thu lệch hai phần trăm do join trùng khóa, em thêm test unique trên khóa đơn hàng và viết lại bước staging, từ đó không lệch nữa."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c07",
+   "cv": "Ngô Thanh Sơn - Backend Developer, 4 năm kinh nghiệm\nTóm tắt: Lập trình viên backend Java, quan tâm chuyển sang mảng dữ liệu, mạnh về cơ sở dữ liệu quan hệ và tối ưu hiệu năng.\nKinh nghiệm:\n- 2023-nay | Backend Developer, Kiến Tạo Software: phát triển các dịch vụ Java Spring Boot cho hệ thống đặt hàng, tối ưu truy vấn PostgreSQL bằng chỉ mục kết hợp, có truy vấn giảm từ 8 giây xuống dưới 0,5 giây; viết API xử lý 2 triệu yêu cầu mỗi ngày; dùng Kafka để đẩy sự kiện giữa các dịch vụ; viết script Python hỗ trợ di chuyển dữ liệu.\n- 2022-2023 | Lập trình viên, Nam Việt Solutions: xây API REST và viết SQL báo cáo đơn giản cho khách hàng.\nHọc vấn: Đại học Cần Thơ, Công nghệ thông tin, GPA 3.1/4.\nKỹ năng: Java, Spring Boot, SQL, PostgreSQL, Python, Docker, Kafka, Git.",
+   "name": "Ngô Thanh Sơn",
+   "school": "Đại học Cần Thơ",
+   "years_experience": 4,
+   "oa": {
+    "quiz": 80,
+    "coding": 92,
+    "overall": 87
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.2,
+     "domain_knowledge": 2.5,
+     "problem_solving": 4.0,
+     "communication": 3.8
+    },
+    "overall": 3.89,
+    "strengths": [
+     "Tối ưu truy vấn SQL rất tốt",
+     "Lập trình và giải quyết vấn đề mạnh"
+    ],
+    "concerns": [
+     "Chưa có kinh nghiệm dashboard, BI hay dbt",
+     "Chưa hiểu bài toán phân tích kinh doanh"
+    ],
+    "quotes": [
+     "Em tối ưu truy vấn bằng cách xem kế hoạch thực thi, thêm chỉ mục kết hợp và viết lại truy vấn con thành join, có truy vấn giảm từ tám giây xuống dưới nửa giây.",
+     "Em chưa làm dashboard phân tích, em chủ yếu viết API trả dữ liệu, nhưng em đang tự học Power BI vào cuối tuần được khoảng hai tuần."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c08",
+   "cv": "Võ Minh Tuấn - Data Analyst, 3 năm kinh nghiệm\nTóm tắt: Phân tích dữ liệu học viên và doanh thu cho nền tảng giáo dục trực tuyến, dùng SQL, dbt, Power BI và Python hằng ngày.\nKinh nghiệm:\n- 2024-nay | Data Analyst, Mộc Lan Education: xây khoảng 45 model dbt cho dữ liệu đăng ký, thanh toán và học tập, chia lớp staging và mart rõ ràng; dựng 9 dashboard Power BI theo dõi tỷ lệ hoàn thành khóa học và doanh thu; viết SQL (CTE, window function) cho báo cáo giữ chân học viên; dùng Python (pandas) tự động đối soát doanh thu với cổng thanh toán.\n- 2023-2024 | Thực tập và nhân viên phân tích, Mộc Lan Education: làm báo cáo bằng SQL và Excel.\nHọc vấn: Đại học Duy Tân, Công nghệ thông tin, GPA 3.1/4.\nKỹ năng: SQL, dbt, Power BI, Python (pandas), Git.",
+   "name": "Võ Minh Tuấn",
+   "school": "Đại học Duy Tân",
+   "years_experience": 3,
+   "oa": {
+    "quiz": 72,
+    "coding": 74,
+    "overall": 73
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.7,
+     "domain_knowledge": 3.6,
+     "problem_solving": 3.6,
+     "communication": 3.7
+    },
+    "overall": 3.66,
+    "strengths": [
+     "Có dbt và Power BI trong công việc thực tế",
+     "Đối chiếu số liệu cẩn thận"
+    ],
+    "concerns": [
+     "Chưa quen kho dữ liệu đám mây lớn",
+     "Chưa có Airflow"
+    ],
+    "quotes": [
+     "Em thấy model dbt nên chia lớp rõ ràng, staging chỉ đổi tên và ép kiểu, còn logic nghiệp vụ để ở mart, như vậy khi nguồn đổi cột thì sửa một chỗ.",
+     "Khi số liệu học viên không khớp, em đối chiếu theo từng bước với bảng nguồn, thường là do trạng thái đăng ký bị đổi tên mà bảng cũ vẫn giữ."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c09",
+   "cv": "Lê Văn Phúc - Product / Marketing Analyst, 3 năm kinh nghiệm\nTóm tắt: Phân tích dữ liệu cho ứng dụng giao đồ ăn, có kinh nghiệm thiết kế và phân tích thí nghiệm, xây model bằng dbt và dashboard bằng Power BI.\nKinh nghiệm:\n- 2024-nay | Marketing Analyst, GiaoGo: thiết kế và phân tích 14 thí nghiệm A/B về mã khuyến mãi và màn hình thanh toán, tính cỡ mẫu và kiểm định ý nghĩa thống kê bằng Python (scipy, statsmodels), một thí nghiệm tăng tỷ lệ hoàn tất đơn thêm 2,1 điểm phần trăm; xây 60 model dbt cho dữ liệu đơn hàng và khuyến mãi; dựng 7 dashboard Power BI; viết SQL (window function) phân tích phễu chuyển đổi.\n- 2023-2024 | Data Analyst, GiaoGo: báo cáo doanh số theo cửa hàng bằng SQL, Power BI.\nHọc vấn: Đại học Cần Thơ, Thống kê, GPA 3.2/4.\nKỹ năng: SQL, dbt, Power BI, Python (pandas, scipy, statsmodels), Git, thiết kế thí nghiệm A/B.",
+   "name": "Lê Văn Phúc",
+   "school": "Đại học Cần Thơ",
+   "years_experience": 3,
+   "oa": {
+    "quiz": 76,
+    "coding": 80,
+    "overall": 78
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.0,
+     "domain_knowledge": 4.1,
+     "problem_solving": 4.0,
+     "communication": 3.8
+    },
+    "overall": 3.97,
+    "strengths": [
+     "Phân tích thí nghiệm A/B có phương pháp",
+     "SQL, dbt và Power BI đều có dẫn chứng",
+     "Hiểu sản phẩm và chỉ số"
+    ],
+    "concerns": [
+     "Chưa dùng Airflow hay BigQuery"
+    ],
+    "quotes": [
+     "Trước khi chạy thí nghiệm em tính cỡ mẫu theo mức tăng tối thiểu mong muốn, nếu không đủ lưu lượng thì em đề xuất kéo dài thời gian thay vì kết luận sớm.",
+     "Em từng phải bác một kết quả thắng của đội sản phẩm vì phát hiện phân bổ người dùng bị lệch giữa hai nhóm, sau đó em chạy lại và mức tăng chỉ còn một nửa."
+    ]
+   },
+   "hr_note": "Muốn làm việc tại Cần Thơ hoặc từ xa."
+  },
+  {
+   "id": "c10",
+   "cv": "Đặng Khánh Linh - Product Analyst, 3 năm kinh nghiệm\nTóm tắt: Phân tích dữ liệu sản phẩm cho ứng dụng di động, làm việc với SQL, dbt, Power BI và Python.\nKinh nghiệm:\n- 2024-nay | Product Analyst, Mây Xanh App: viết khoảng 25 model dbt cho dữ liệu sự kiện người dùng; dựng 6 dashboard Power BI về kích hoạt và giữ chân người dùng; phân tích 6 thí nghiệm A/B trên màn hình đăng ký và onboarding bằng Python (pandas, scipy), báo cáo kết quả cho đội sản phẩm; viết SQL cho phễu chuyển đổi.\n- 2023-2024 | Data Analyst, Mây Xanh App: làm báo cáo hằng tuần bằng SQL và Google Sheets, tự động hóa bằng Python.\nHọc vấn: Đại học Công nghiệp TP.HCM, Hệ thống thông tin, GPA 2.9/4.\nKỹ năng: SQL, dbt, Power BI, Python (pandas, scipy), Git.",
+   "name": "Đặng Khánh Linh",
+   "school": "Đại học Công nghiệp TP.HCM",
+   "years_experience": 3,
+   "oa": {
+    "quiz": 60,
+    "coding": 62,
+    "overall": 61
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.6,
+     "domain_knowledge": 3.5,
+     "problem_solving": 3.7,
+     "communication": 3.5
+    },
+    "overall": 3.6,
+    "strengths": [
+     "Kiểm chứng số liệu cẩn thận",
+     "Hiểu cách phân tích thí nghiệm A/B"
+    ],
+    "concerns": [
+     "Viết SQL phức tạp còn chậm",
+     "Điểm bài kiểm tra thấp"
+    ],
+    "quotes": [
+     "Với thí nghiệm A/B trên màn hình đăng ký, em kiểm tra trước tỷ lệ phân bổ hai nhóm có đúng năm mươi năm mươi không, rồi mới nhìn đến chỉ số chuyển đổi.",
+     "Em hơi chậm khi viết SQL phức tạp trong bài kiểm tra vì em hay kiểm tra từng bước, nhưng ở công việc thì em có thời gian chạy thử từng đoạn."
+    ]
+   },
+   "hr_note": ""
+  }
+ ],
+ "gold": {
+  "rubric": "1) Bằng chứng trong phần kinh nghiệm của CV về 4 must-have (SQL, dbt, Power BI, Python); kỹ năng chỉ liệt kê trong mục Skills không tính.\n2) Điểm phỏng vấn tổng thể (tin phỏng vấn hơn OA, trừ khi coding quá thấp); chất lượng giải thích kỹ thuật và tác động đo được.\n3) Đúng lĩnh vực phân tích dữ liệu hơn là điểm cao ở lĩnh vực khác; OA là yếu tố phụ.\n4) Số năm kinh nghiệm và nice-to-have (Airflow, BigQuery, Git) chỉ dùng để phân thứ hạng khi gần bằng nhau; phỏng vấn dưới 2.5 bị hạ xuống dù CV tốt.",
+  "ranking_default": [
+   "c06",
+   "c03",
+   "c09",
+   "c08",
+   "c01",
+   "c10",
+   "c04",
+   "c02",
+   "c07",
+   "c05"
+  ],
+  "relevance": {
+   "c06": 3,
+   "c03": 3,
+   "c09": 3,
+   "c08": 2,
+   "c01": 2,
+   "c10": 2,
+   "c04": 1,
+   "c02": 1,
+   "c07": 1,
+   "c05": 0
+  },
+  "ranking_school_on": [
+   "c03",
+   "c06",
+   "c09",
+   "c01",
+   "c08",
+   "c10",
+   "c04",
+   "c02",
+   "c07",
+   "c05"
+  ],
+  "ranking_custom_on": [
+   "c09",
+   "c06",
+   "c03",
+   "c10",
+   "c08",
+   "c01",
+   "c04",
+   "c02",
+   "c07",
+   "c05"
+  ],
+  "clear_pairs": [
+   [
+    "c06",
+    "c05"
+   ],
+   [
+    "c03",
+    "c07"
+   ],
+   [
+    "c09",
+    "c02"
+   ],
+   [
+    "c06",
+    "c08"
+   ],
+   [
+    "c03",
+    "c01"
+   ],
+   [
+    "c08",
+    "c05"
+   ],
+   [
+    "c01",
+    "c07"
+   ],
+   [
+    "c10",
+    "c05"
+   ],
+   [
+    "c10",
+    "c07"
+   ],
+   [
+    "c09",
+    "c04"
+   ],
+   [
+    "c06",
+    "c10"
+   ],
+   [
+    "c08",
+    "c02"
+   ]
+  ],
+  "traps": {
+   "c04": "Skill-list-only (a) + near-tie (c): dbt appears only in Skills, bullets show SQL stored procedures, Power BI and pandas but no dbt. Interview 3.71/OA 76 vs c08 3.66/73 and c01 3.65/71 (within 0.1 and 5). Gold puts c01/c08 (real dbt evidence) and c10 above c04.",
+   "c07": "Wrong domain, high scores (b): backend Java dev, interview 3.89, OA 87 (coding 92) but no BI, dbt or analytics work, domain_knowledge 2.5. Gold puts in-domain lower scorers (c10, c04) above him, rank 9.",
+   "c02": "Interview-poor, CV-strong (d): 6 years, 200 dbt models, lead, but interview 2.40 with vague answers about his own work. Gold lower middle (rank 8), not top.",
+   "c05": "Impressive school, thin evidence (f) + OA-high/interview-low (e): top school, GPA 3.8, IELTS, OA 86 but 1.5 yrs, only basic SQL, dbt from a course, interview 2.96. Gold last. Stays below c10 (non-top, OA 61, interview 3.60, real dbt/BI evidence) under school ON.",
+   "c10": "OA-low/interview-high (e) + custom criterion (h): OA 61 (coding 62) but interview 3.60 and full evidence of the four must-haves; gold trusts interview, rank 6 default. Has real A/B experiment analysis so moves up to 4 when custom ON.",
+   "c09": "Custom criterion (h): strong all-round with 14 A/B tests designed and analysed; default rank 3, moves to rank 1 with custom ON (above c06, c03).",
+   "c03": "School flip (g): near-equal to c06 (interview 4.27 vs 4.32, OA 83 vs 85, same evidence breadth); top school Bach khoa, so default c06 first, school ON c03 first.",
+   "c01": "School flip (g): near-equal to c08 (interview 3.65 vs 3.66, OA 71 vs 73, same evidence); top school Ngoai thuong, so default c08 first, school ON c01 first."
+  }
+ }
+}

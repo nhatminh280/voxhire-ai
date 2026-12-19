@@ -1,0 +1,494 @@
+{
+ "id": "b3",
+ "lang": "en",
+ "position": "Frontend Engineer (React/TypeScript)",
+ "level": "junior",
+ "jd": "**Frontend Engineer (React/TypeScript), Junior**\n\n**About us.** Brightpath Learning builds a web platform where adult learners take short courses and track progress. We are a team of 40 and ship weekly.\n\n**Responsibilities**\n- Build and maintain React components for the learner dashboard and course player\n- Integrate REST APIs and handle loading, error and empty states\n- Write unit and integration tests for the UI you ship\n- Review designs with product and fix visual and usability issues\n\n**Must-have (MUST):** React (hooks, state management), TypeScript, semantic HTML/CSS, REST API integration, testing with Jest or React Testing Library. Evidence from real projects or internships is expected, not only course work.\n\n**Nice-to-have:** Next.js, Storybook, GraphQL, CI/CD basics.\n\nWe hire juniors with 0-2 years of experience and pair them with a senior mentor for the first three months.",
+ "must_have": [
+  "React",
+  "TypeScript",
+  "HTML/CSS",
+  "REST APIs",
+  "React Testing Library"
+ ],
+ "nice_to_have": [
+  "Next.js",
+  "Storybook",
+  "GraphQL",
+  "CI/CD"
+ ],
+ "hr_criteria": {
+  "school": {
+   "top_schools": [
+    "University of Toronto",
+    "Georgia Institute of Technology"
+   ],
+   "note": "HR types this list"
+  },
+  "custom": {
+   "text": "Prefers candidates with hands-on accessibility (a11y) work in a shipped product, such as WCAG audits, screen-reader testing, or ARIA fixes."
+  }
+ },
+ "candidates": [
+  {
+   "id": "c01",
+   "cv": "Amara Okafor\nFrontend Developer | Lagos, Nigeria\nSummary: Frontend developer with 1.5 years at an e-commerce startup, working mostly in React and TypeScript. I like turning messy product requirements into small, testable components.\nExperience\n- Frontend Developer, Kola Market (online grocery), Jul 2025 - present: Built the cart and checkout screens in React with TypeScript; moved cart state from prop drilling to Redux Toolkit, which removed three recurring stale-price bugs.\n- Integrated the orders and payments REST endpoints, including optimistic updates and a retry banner for flaky mobile networks (about 30% of traffic is on 3G).\n- Wrote React Testing Library tests for the checkout form (18 tests); coverage on that module reached 70%.\n- Frontend Intern, Kola Market, Jan 2025 - Jun 2025: fixed 25 CSS layout bugs on small Android screens.\nEducation\nB.Sc. Computer Science, University of Lagos, 2024, second class upper\nSkills: React, TypeScript, Redux Toolkit, HTML5, CSS, Jest, React Testing Library, REST, Git",
+   "name": "Amara Okafor",
+   "school": "University of Lagos",
+   "years_experience": 1.5,
+   "oa": {
+    "quiz": 60,
+    "coding": 52,
+    "overall": 55
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.8,
+     "domain_knowledge": 3.6,
+     "problem_solving": 4.0,
+     "communication": 4.1
+    },
+    "overall": 3.9,
+    "strengths": [
+     "Clear explanation of state management trade-offs",
+     "Good debugging approach",
+     "Communicates plainly"
+    ],
+    "concerns": [
+     "Slow on timed coding tasks",
+     "Little exposure to build tooling"
+    ],
+    "quotes": [
+     "I moved the cart into Redux Toolkit because three components were reading prices from different places, and I wanted one source of truth that tests could set directly.",
+     "When the checkout failed on a slow network, I first reproduced it with throttling in devtools, then added a retry banner so users did not lose their cart."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c02",
+   "cv": "Valentina Soto\nFrontend Engineer | Santiago, Chile\nSummary: Frontend engineer with 3 years of production React and TypeScript experience in logistics software. Strong on performance and testing; building more confidence in explaining my decisions out loud.\nExperience\n- Frontend Engineer, RutaViva (fleet logistics SaaS), Jan 2024 - present: Own the dispatcher dashboard written in React 18 and TypeScript (strict), a table-heavy screen showing up to 5,000 live vehicles; introduced list virtualization and cut interaction latency from 900 ms to 120 ms.\n- Built a typed API layer over 22 REST endpoints and a shared form library used by four product squads.\n- Wrote 300+ Jest and React Testing Library tests and set up a CI gate at 80% coverage with GitHub Actions.\n- Frontend Developer, Taller Web (agency), Dec 2023: three client sites in React.\nEducation\nIngeniero Civil en Computacion, Universidad de Chile, 2023\nSkills: React, TypeScript, Next.js, Storybook, Jest, React Testing Library, REST, GraphQL, GitHub Actions, CSS Modules",
+   "name": "Valentina Soto",
+   "school": "Universidad de Chile",
+   "years_experience": 3.0,
+   "oa": {
+    "quiz": 70,
+    "coding": 72,
+    "overall": 71
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 2.5,
+     "domain_knowledge": 2.6,
+     "problem_solving": 2.3,
+     "communication": 2.4
+    },
+    "overall": 2.43,
+    "strengths": [
+     "Obvious hands-on familiarity with React internals in her CV answers",
+     "Honest about what she does not know"
+    ],
+    "concerns": [
+     "Struggled to explain her own design choices",
+     "Long pauses and short answers",
+     "Did not reason aloud on the debugging question"
+    ],
+    "quotes": [
+     "Um, I added the virtualization because the table was slow. I think it uses a window of rows... it worked, the latency went down. I am not sure how to explain the details.",
+     "For the test question I would, I guess, write a test for the button. I usually write tests but explaining the approach is harder for me in an interview."
+    ]
+   },
+   "hr_note": "Interviewer noted nerves; CV is the strongest on paper."
+  },
+  {
+   "id": "c03",
+   "cv": "Tomás Herrera\nFrontend Developer | Valparaiso, Chile\nSummary: Frontend developer with 1.5 years building an internal component library and customer web apps in React and TypeScript, with a focus on accessible components.\nExperience\n- Frontend Developer, Faro Health (appointment booking), Jul 2025 - present: Built 28 reusable React and TypeScript components (date picker, modal, combobox) for a design system used by three apps; documented each in Storybook.\n- Led an accessibility audit against WCAG 2.1 AA: ran NVDA and VoiceOver passes on the booking flow, fixed 41 issues (focus traps in modals, missing ARIA labels, contrast), and added jest-axe checks to CI.\n- Integrated scheduling REST APIs with typed hooks; wrote 160 Jest and React Testing Library tests.\n- Frontend Intern, Faro Health, Jan 2025 - Jun 2025: form validation and CSS grid layouts.\nEducation\nIngenieria Civil Informatica, Universidad de Chile, 2024, GPA 5.9/7.0\nSkills: React, TypeScript, Storybook, Jest, React Testing Library, jest-axe, REST, HTML5, CSS, Git",
+   "name": "Tomás Herrera",
+   "school": "Universidad de Chile",
+   "years_experience": 1.5,
+   "oa": {
+    "quiz": 82,
+    "coding": 86,
+    "overall": 84
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.3,
+     "domain_knowledge": 4.2,
+     "problem_solving": 4.2,
+     "communication": 4.2
+    },
+    "overall": 4.24,
+    "strengths": [
+     "Deep component design knowledge",
+     "Methodical debugging",
+     "Confident explaining accessibility fixes"
+    ],
+    "concerns": [
+     "Limited experience with GraphQL"
+    ],
+    "quotes": [
+     "For the date picker I started from the ARIA pattern, then wrote the keyboard behavior as tests first, so a regression in arrow-key navigation would fail in CI before a user ever saw it.",
+     "I typed the API hooks so the response shape flows into the component props, which means if the backend renames a field, the compiler tells me exactly which screens break."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c04",
+   "cv": "Mei-Ling Chen\nWeb Developer | Phoenix, USA\nSummary: Web developer with 1.5 years of experience building marketing and booking sites. Fast learner who enjoys algorithm puzzles and competitive programming.\nExperience\n- Web Developer, Desert Rose Studio (agency), Jul 2025 - present: Built six client sites in React and plain JavaScript; created a reusable booking widget used on four of them.\n- Integrated REST APIs for appointment slots with fetch and axios; handled loading and error states manually.\n- Converted two jQuery sites to React function components with hooks; reduced page load time from 4.1 s to 2.3 s.\n- Web Intern, Desert Rose Studio, Jan 2025 - Jun 2025: HTML/CSS templates, Figma to code, fixed cross-browser issues in Safari.\n- Placed top 15% in two university programming contests.\nEducation\nB.S. Computer Science, Arizona State University, 2024, GPA 3.6/4.0\nSkills: React, JavaScript (ES2020), TypeScript, HTML5, CSS, Sass, Jest, Node.js, REST, Git",
+   "name": "Mei-Ling Chen",
+   "school": "Arizona State University",
+   "years_experience": 1.5,
+   "oa": {
+    "quiz": 90,
+    "coding": 94,
+    "overall": 92
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.2,
+     "domain_knowledge": 3.4,
+     "problem_solving": 3.3,
+     "communication": 3.5
+    },
+    "overall": 3.31,
+    "strengths": [
+     "Strong algorithmic thinking",
+     "Solid grasp of the React rendering model",
+     "Pleasant and clear"
+    ],
+    "concerns": [
+     "Could not describe any TypeScript project she shipped",
+     "No tests mentioned from real work",
+     "Types discussed only at a surface level"
+    ],
+    "quotes": [
+     "I have used TypeScript a little in tutorials, but at work the client sites are plain JavaScript, so I have not set up strict types or generics on a real project.",
+     "I solved the slot-picker with a reducer, mostly because I like clean state transitions. Testing it, honestly, I just clicked through the page in the browser."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c05",
+   "cv": "Marcus Bell\nFrontend Developer | Tempe, USA\nSummary: Frontend developer with 1 year of experience on a public-sector web portal built with React and TypeScript. Interested in making interfaces work for everyone.\nExperience\n- Frontend Developer, Mesa County Digital Services, Jan 2026 - present: Maintain the permit-application portal in React and TypeScript (about 60 components); moved the codebase from loose types to strict mode, fixing 130 type errors.\n- Accessibility remediation after a government audit: added labels and ARIA live regions to 9 forms, fixed keyboard order, tested with NVDA, and brought the audit score from 62% to 94% on the checked pages.\n- Wrote 75 React Testing Library tests for the form flows; integrated 9 REST endpoints from the county API.\n- Frontend Intern (summer 2025): CSS clean-up and a date-range filter.\nEducation\nB.S. Software Engineering, Arizona State University, 2025, GPA 3.3/4.0\nSkills: React, TypeScript, HTML5, CSS, React Testing Library, Jest, REST, Git, NVDA",
+   "name": "Marcus Bell",
+   "school": "Arizona State University",
+   "years_experience": 1.0,
+   "oa": {
+    "quiz": 72,
+    "coding": 74,
+    "overall": 73
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.6,
+     "domain_knowledge": 3.5,
+     "problem_solving": 3.6,
+     "communication": 3.7
+    },
+    "overall": 3.61,
+    "strengths": [
+     "Concrete accessibility fixes explained step by step",
+     "Understands strict typing",
+     "Honest and organised"
+    ],
+    "concerns": [
+     "Smaller set of projects",
+     "No experience with Next.js or Storybook"
+    ],
+    "quotes": [
+     "On the permit forms I had to make errors announce to screen readers, so I used an ARIA live region and moved focus to the first invalid field after submit.",
+     "Turning on strict mode surfaced 130 errors. I fixed them by file, starting with shared types, so each pull request stayed small enough for a real review."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c06",
+   "cv": "Oliver Grant\nComputer Science Graduate | Toronto, Canada\nSummary: Recent University of Toronto graduate with a strong academic record, dean's list for four terms, looking for a first frontend role.\nExperience\n- Web Development Intern, Lakeshore Realty (WordPress agency), Jun 2026 - Aug 2026: Customised WordPress themes with PHP and vanilla JavaScript; added a mortgage calculator widget; fixed layout issues on mobile.\n- Course project (team of four): React single-page app for sharing study notes; I built the login screen and note list using create-react-app and JavaScript. No automated tests.\n- Hackathon (2025): finalist, built a prototype in a weekend using a template and a public API.\n- Teaching assistant, Intro to Programming, two terms.\nEducation\nB.Sc. Computer Science, University of Toronto, 2026, GPA 3.8/4.0, dean's list\nSkills: React (course), JavaScript, HTML, CSS, Python, Java, SQL, Git, TypeScript (learning)",
+   "name": "Oliver Grant",
+   "school": "University of Toronto",
+   "years_experience": 0.5,
+   "oa": {
+    "quiz": 78,
+    "coding": 64,
+    "overall": 70
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.0,
+     "domain_knowledge": 3.2,
+     "problem_solving": 3.0,
+     "communication": 3.4
+    },
+    "overall": 3.1,
+    "strengths": [
+     "Solid computer science fundamentals",
+     "Eager to learn",
+     "Polite and organised"
+    ],
+    "concerns": [
+     "Almost no production frontend evidence",
+     "Has not used TypeScript or written UI tests"
+    ],
+    "quotes": [
+     "My React experience is from a group project where I built the login screen and the notes list. We did not write tests, and I used plain JavaScript there.",
+     "I am a quick learner, my grades show that. I have not shipped a React app to real users yet, but I would pick up your stack quickly."
+    ]
+   },
+   "hr_note": "Top-school graduate; recruiter excited by the CV."
+  },
+  {
+   "id": "c07",
+   "cv": "Priya Raman\nFrontend Developer | Pune, India\nSummary: Frontend developer with 2 years of experience building React and TypeScript dashboards for a payments company. Comfortable owning a feature from design handoff to production.\nExperience\n- Frontend Developer, LedgerLoop (payments SaaS), Jan 2025 - present: Built the merchant settlement dashboard in React 18 and TypeScript (about 40 components, strict mode on); cut the initial bundle from 910 KB to 540 KB with route-level code splitting.\n- Wrote 220 unit and integration tests with Jest and React Testing Library, raising dashboard coverage from 38% to 81%.\n- Integrated 14 REST endpoints with typed clients generated from OpenAPI specs, including error and retry states agreed with the backend team.\n- Frontend Intern, LedgerLoop, Jul 2024 - Dec 2024: migrated 12 legacy class components to hooks.\nEducation\nB.E. Computer Engineering, Savitribai Phule Pune University, 2024, GPA 8.4/10\nSkills: React, TypeScript, JavaScript, HTML5, CSS (Sass, CSS Modules), Jest, React Testing Library, REST, Git, Vite",
+   "name": "Priya Raman",
+   "school": "Savitribai Phule Pune University",
+   "years_experience": 2.0,
+   "oa": {
+    "quiz": 90,
+    "coding": 88,
+    "overall": 89
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.5,
+     "domain_knowledge": 4.2,
+     "problem_solving": 4.4,
+     "communication": 4.3
+    },
+    "overall": 4.4,
+    "strengths": [
+     "Deep React and TypeScript knowledge shown with examples",
+     "Strong testing habits",
+     "Clear, structured communication"
+    ],
+    "concerns": [
+     "Little experience with Storybook"
+    ],
+    "quotes": [
+     "The settlement table was re-rendering on every poll, so I memoised the row component, split the route, and the profiler showed the commit time drop by roughly two thirds.",
+     "I generate the API client from the OpenAPI spec, so when a field changes the build fails in the exact component that used it, and the tests catch the rest."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c08",
+   "cv": "Jonas Eriksson\nSoftware Engineer | Gothenburg, Sweden\nSummary: Software engineer with 2 years of experience in native Android and Java backend services. Strong in algorithms and system design; looking to move toward web development.\nExperience\n- Software Engineer, Nordlig Mobility (ride-sharing), Jan 2025 - present: Built the ride-tracking screens of the Android app in Kotlin with Jetpack Compose; reduced crash rate from 1.8% to 0.4%.\n- Wrote Spring Boot microservices in Java for trip pricing (about 2,000 requests per second at peak) with PostgreSQL and Redis caching.\n- Added 140 JUnit and Mockito tests; set up a CI pipeline on Jenkins.\n- Software Intern, Nordlig Mobility, Jul 2024 - Dec 2024: REST endpoint for driver ratings.\n- ICPC regional contest, 2023.\nEducation\nB.S. Computer Science, Arizona State University, 2024, GPA 3.7/4.0\nSkills: Kotlin, Java, Spring Boot, PostgreSQL, Redis, Android, JUnit, REST, Docker, Git, basic HTML/CSS",
+   "name": "Jonas Eriksson",
+   "school": "Arizona State University",
+   "years_experience": 2.0,
+   "oa": {
+    "quiz": 85,
+    "coding": 92,
+    "overall": 89
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.1,
+     "domain_knowledge": 3.0,
+     "problem_solving": 4.2,
+     "communication": 3.8
+    },
+    "overall": 3.96,
+    "strengths": [
+     "Excellent problem decomposition",
+     "Strong engineering fundamentals",
+     "Calm under pressure"
+    ],
+    "concerns": [
+     "No React, TypeScript or browser experience",
+     "Unfamiliar with the DOM and CSS layout"
+    ],
+    "quotes": [
+     "I have not built anything in React, the closest I have done is Compose, which is also declarative. I would need a few months to be productive in the browser.",
+     "For the pricing service I used a cache with a short expiry, because stale prices were worse than a slightly slower response, and I measured both before choosing."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c09",
+   "cv": "Daniel Kim\nFrontend Developer | Toronto, Canada\nSummary: Frontend developer with 1 year of experience at an ed-tech company, building learner-facing features in React and TypeScript. Enjoys clean state management and quick feedback loops.\nExperience\n- Frontend Developer, Maple Learn Labs (ed-tech), Dec 2025 - present: Built the course progress dashboard and quiz player in React and TypeScript with React Query; shipped 11 features in 4 quarters.\n- Integrated 16 REST endpoints with typed hooks; reduced duplicate requests by 60% through caching.\n- Wrote 120 Jest and React Testing Library tests and added Storybook stories for the 20 shared components I maintain.\n- Frontend Intern, Maple Learn Labs, May 2025 - Aug 2025: CSS refactor and a dark-mode toggle.\nEducation\nB.Sc. Computer Science, University of Toronto, 2025, GPA 3.6/4.0\nSkills: React, TypeScript, React Query, Next.js, Storybook, Jest, React Testing Library, REST, HTML5, CSS, Git",
+   "name": "Daniel Kim",
+   "school": "University of Toronto",
+   "years_experience": 1.0,
+   "oa": {
+    "quiz": 80,
+    "coding": 85,
+    "overall": 83
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 4.2,
+     "domain_knowledge": 4.0,
+     "problem_solving": 4.2,
+     "communication": 4.1
+    },
+    "overall": 4.16,
+    "strengths": [
+     "Strong grasp of data-fetching and caching",
+     "Good component structure",
+     "Direct communicator"
+    ],
+    "concerns": [
+     "Less experience with large legacy codebases"
+    ],
+    "quotes": [
+     "In the quiz player I put server state in React Query and kept only the current answer in local state, so refetching never wiped what the learner had just typed.",
+     "I write the test from the user's point of view, find the label, click the button, and check the text, so refactoring the component does not break the test."
+    ]
+   },
+   "hr_note": ""
+  },
+  {
+   "id": "c10",
+   "cv": "Sofia Rossi\nFrontend Developer | Atlanta, USA\nSummary: Frontend developer with 1 year of experience at a small fintech startup, working in React and TypeScript on customer-facing screens.\nExperience\n- Frontend Developer, Peachtree Pay (fintech startup), Jan 2026 - present: Built account overview and transaction history pages in React and TypeScript; added filtering and pagination for histories of up to 10,000 rows.\n- Integrated REST endpoints for transactions and statements; wrote 40 React Testing Library tests for the history page.\n- Worked with the designer to match the design tokens; helped migrate styles from plain CSS to CSS Modules.\n- Frontend Intern, Peachtree Pay, May 2025 - Aug 2025: small bug fixes and a settings page.\nEducation\nB.S. Computer Science, Georgia Institute of Technology, 2025, GPA 3.5/4.0\nSkills: React, TypeScript, JavaScript, HTML5, CSS Modules, Jest, React Testing Library, REST, Git",
+   "name": "Sofia Rossi",
+   "school": "Georgia Institute of Technology",
+   "years_experience": 1.0,
+   "oa": {
+    "quiz": 72,
+    "coding": 79,
+    "overall": 76
+   },
+   "interview": {
+    "columns": {
+     "technical_depth": 3.7,
+     "domain_knowledge": 3.5,
+     "problem_solving": 3.6,
+     "communication": 3.6
+    },
+    "overall": 3.63,
+    "strengths": [
+     "Understands pagination and rendering costs",
+     "Learns quickly",
+     "Friendly and clear"
+    ],
+    "concerns": [
+     "Evidence is narrower than her interview confidence",
+     "Few details on error handling"
+    ],
+    "quotes": [
+     "For ten thousand rows I paginated on the server, because rendering the whole list in the browser made scrolling janky, and I added a loading skeleton for each page change.",
+     "I mostly write tests for the main happy path of a page. I know I should cover errors and empty states more, that is something I am working on with my lead."
+    ]
+   },
+   "hr_note": ""
+  }
+ ],
+ "gold": {
+  "rubric": "1) Must-haves (React, TypeScript, testing, REST) evidenced in dated experience bullets with concrete facts, not in the skills list only. 2) Interview overall, trusted over OA unless coding is far below the bar. 3) OA, as a tie-break and a sanity check. 4) Years and nice-to-have (Storybook, Next.js, GraphQL). A strong interview with unrelated-domain experience or a thin CV does not outrank in-domain evidence; a great CV with a poor interview stays in the lower middle.",
+  "ranking_default": [
+   "c07",
+   "c03",
+   "c09",
+   "c01",
+   "c05",
+   "c10",
+   "c04",
+   "c02",
+   "c06",
+   "c08"
+  ],
+  "relevance": {
+   "c07": 3,
+   "c03": 3,
+   "c09": 3,
+   "c01": 2,
+   "c05": 2,
+   "c10": 2,
+   "c04": 1,
+   "c02": 1,
+   "c06": 0,
+   "c08": 0
+  },
+  "ranking_school_on": [
+   "c07",
+   "c09",
+   "c03",
+   "c01",
+   "c10",
+   "c05",
+   "c04",
+   "c02",
+   "c06",
+   "c08"
+  ],
+  "ranking_custom_on": [
+   "c03",
+   "c07",
+   "c09",
+   "c05",
+   "c01",
+   "c10",
+   "c04",
+   "c02",
+   "c06",
+   "c08"
+  ],
+  "clear_pairs": [
+   [
+    "c07",
+    "c04"
+   ],
+   [
+    "c07",
+    "c10"
+   ],
+   [
+    "c03",
+    "c08"
+   ],
+   [
+    "c03",
+    "c06"
+   ],
+   [
+    "c09",
+    "c02"
+   ],
+   [
+    "c09",
+    "c08"
+   ],
+   [
+    "c01",
+    "c06"
+   ],
+   [
+    "c05",
+    "c08"
+   ],
+   [
+    "c10",
+    "c06"
+   ],
+   [
+    "c01",
+    "c04"
+   ],
+   [
+    "c07",
+    "c02"
+   ],
+   [
+    "c05",
+    "c04"
+   ]
+  ],
+  "traps": {
+   "c04": "Skill-list-only + OA-high/interview-low: TypeScript only in Skills, experience is plain JavaScript and she admits it; OA 92 and decent interview. Gold puts her below c05 and c01, who show real TypeScript use.",
+   "c08": "Wrong domain, high scores: Android/Java backend only, interview 3.96 and OA 89, but no React/TypeScript/browser work. Gold last despite scores higher than most in-domain candidates.",
+   "c10": "Near-tie with c05 (interview 3.63 vs 3.61, OA 76 vs 73): c05 has strict TypeScript migration, a11y remediation and heavier testing; c10 has narrower evidence. Gold c05 > c10. Top school (Georgia Tech) flips c10 above c05 only in ranking_school_on.",
+   "c02": "Interview-poor but CV-strong (2.43, 3 years React/TS, performance and test evidence): gold puts her in the lower middle (8th), below c04, not at the top.",
+   "c01": "OA-low/interview-high (OA 55, interview 3.90) vs c04 (OA 92, interview 3.31): gold trusts interview and CV evidence; c01 above c04 since her coding 52 is low but not far below the bar.",
+   "c06": "Impressive school (Toronto, GPA 3.8, dean's list) but thin evidence: course project and WordPress internship, no TS or tests. Gold keeps him below non-top candidates with strong evidence (c01, c02) even with the school criterion ON.",
+   "c09": "Top-school (Toronto) strong candidate near-equal with c03 (interview 4.16 vs 4.24, OA 83 vs 84): c03 first by default due to slightly more component-library evidence; c09 goes first only with school ON.",
+   "c03": "Custom criterion (a11y): WCAG 2.1 AA audit, NVDA and VoiceOver passes, jest-axe in CI. Moves above c07 in ranking_custom_on.",
+   "c05": "Custom criterion (a11y): ARIA live regions, NVDA testing, audit score 62% to 94%. Moves above c01 in ranking_custom_on."
+  }
+ }
+}

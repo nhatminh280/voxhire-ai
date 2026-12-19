@@ -1,0 +1,566 @@
+{
+  "id": "h1",
+  "lang": "vi",
+  "position": "DevOps / SRE Engineer",
+  "level": "mid",
+  "jd": "**Về vị trí**\nNhóm Nền tảng của chúng tôi vận hành hệ thống thương mại điện tử phục vụ hàng trăm nghìn người dùng mỗi ngày. Chúng tôi tìm một DevOps / SRE Engineer trình độ mid để cùng xây và vận hành hạ tầng ổn định, an toàn và dễ mở rộng.\n\n**Trách nhiệm**\n- Vận hành và nâng cấp các cụm Kubernetes cho môi trường staging và production.\n- Quản lý hạ tầng cloud bằng mã (Infrastructure as Code), review thay đổi hạ tầng cùng đội phát triển.\n- Xây dựng và cải tiến pipeline CI/CD để phát hành nhanh và an toàn.\n- Thiết lập giám sát, cảnh báo và dashboard; theo dõi các chỉ số độ tin cậy dịch vụ.\n- Phối hợp với đội phát triển để tối ưu chi phí và hiệu năng hệ thống.\n\n**Yêu cầu bắt buộc (MUST)**\n- Kubernetes: đã vận hành cụm thật (deployment, ingress, scaling).\n- Terraform: viết và quản lý hạ tầng cloud bằng Terraform.\n- CI/CD: tự xây pipeline (GitLab CI, GitHub Actions hoặc Jenkins).\n- Prometheus/Grafana: dựng giám sát và cảnh báo cho dịch vụ.\n\n**Điểm cộng (nice-to-have)**\n- ArgoCD hoặc GitOps, AWS, Ansible, scripting bằng Python hoặc Go.\n",
+  "must_have": [
+    "Kubernetes",
+    "Terraform",
+    "CI/CD",
+    "Prometheus/Grafana"
+  ],
+  "nice_to_have": [
+    "ArgoCD/GitOps",
+    "AWS",
+    "Ansible",
+    "Python/Go"
+  ],
+  "hr_criteria": {
+    "school": {
+      "top_schools": [
+        "Đại học Bách khoa TP.HCM",
+        "Đại học Công nghệ - ĐHQGHN"
+      ],
+      "note": "HR nhập danh sách trường ưu tiên"
+    },
+    "custom": {
+      "text": "Ưu tiên ứng viên đã từng trực on-call và viết hoặc dẫn dắt postmortem cho sự cố production"
+    }
+  },
+  "candidates": [
+    {
+      "id": "c01",
+      "cv": "NGÔ THẾ VINH - Senior SRE\nTóm tắt: 6 năm kinh nghiệm vận hành hệ thống production quy mô lớn, xây dựng văn hóa on-call và quản lý sự cố cho nhiều đội.\n\nKinh nghiệm\nTín Phát Systems (2020 - nay) - Site Reliability Engineer\n- Thiết kế và vận hành 5 cụm Kubernetes cho 200 dịch vụ trên AWS, xử lý nâng cấp phiên bản lớn không downtime.\n- Quản lý toàn bộ hạ tầng bằng Terraform, 90 module, tự viết công cụ kiểm tra drift chạy mỗi đêm.\n- Thiết kế pipeline CI/CD bằng GitLab CI cho toàn công ty, 120 repo, có phê duyệt theo môi trường.\n- Xây giám sát với Prometheus và Grafana, 400 luật cảnh báo, định nghĩa SLO cho 25 dịch vụ.\n- Tổ chức vòng on-call cho 12 người, dẫn dắt 20 buổi postmortem và biến kết quả thành checklist phát hành.\n- Viết công cụ nội bộ bằng Go.\n\nHọc vấn\nĐại học Cần Thơ - Kỹ sư Công nghệ thông tin (2016 - 2020), GPA 3.5/4.\n\nKỹ năng: Kubernetes, Terraform, GitLab CI, Prometheus, Grafana, AWS, Go, Python, Ansible, ArgoCD, Linux.",
+      "name": "Ngô Thế Vinh",
+      "school": "Đại học Cần Thơ",
+      "years_experience": 6,
+      "oa": {
+        "quiz": 80,
+        "coding": 84,
+        "overall": 82
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 2.4,
+          "domain_knowledge": 2.6,
+          "problem_solving": 2.3,
+          "communication": 2.4
+        },
+        "overall": 2.39,
+        "strengths": [
+          "CV rất mạnh, đủ bốn kỹ năng bắt buộc",
+          "Có kiến thức SLO"
+        ],
+        "concerns": [
+          "Trả lời ngắn, khó nắm ý chính",
+          "Khó giải thích quyết định thiết kế",
+          "Giao tiếp một chiều"
+        ],
+        "quotes": [
+          "Cái đó... cụm thì tôi dựng rồi, Terraform cũng có. Chi tiết thì tôi phải xem lại, chắc là nhóm tôi làm theo cách thông thường thôi.",
+          "Về postmortem thì có làm, nhưng tôi nghĩ ai làm cũng gần giống nhau. Tôi không nhớ rõ từng lần cụ thể, kết quả thì cuối cùng sửa được."
+        ]
+      },
+      "hr_note": "CV ấn tượng nhưng buổi phỏng vấn trả lời rất ngắn, hầu như phải hỏi lại nhiều lần."
+    },
+    {
+      "id": "c02",
+      "cv": "VÕ NGỌC LAN - DevOps Engineer\nTóm tắt: 3 năm kinh nghiệm DevOps cho công ty phần mềm gia công, làm việc với Kubernetes, Terraform và pipeline trên Azure.\n\nKinh nghiệm\nBình Minh Software (2023 - nay) - DevOps Engineer\n- Vận hành cụm Kubernetes (AKS) cho 3 dự án khách hàng, cấu hình ingress, secret và autoscaling.\n- Viết Terraform cho mạng, cụm và registry trên Azure; lưu state ở remote backend.\n- Xây pipeline GitHub Actions cho 15 repo: build, test, đẩy image và triển khai staging.\n- Dựng Prometheus và Grafana theo dõi tải và lỗi HTTP; tạo 20 dashboard cho các nhóm dự án.\n- Viết script Python tạo báo cáo chi phí cloud hằng tuần.\n\nHọc vấn\nĐại học Công nghệ - ĐHQGHN - Kỹ sư Khoa học máy tính (2019 - 2023), GPA 3.3/4.\n\nKỹ năng: Kubernetes, Terraform, GitHub Actions, Prometheus, Grafana, Azure, Docker, Python, Linux.",
+      "name": "Võ Ngọc Lan",
+      "school": "Đại học Công nghệ - ĐHQGHN",
+      "years_experience": 3,
+      "oa": {
+        "quiz": 70,
+        "coding": 72,
+        "overall": 71
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.7,
+          "domain_knowledge": 3.5,
+          "problem_solving": 3.7,
+          "communication": 3.7
+        },
+        "overall": 3.68,
+        "strengths": [
+          "Nắm cơ bản vững cả bốn kỹ năng",
+          "Giao tiếp gọn gàng"
+        ],
+        "concerns": [
+          "Chủ yếu trên Azure, ít kinh nghiệm AWS",
+          "Chưa xử lý sự cố production nghiêm trọng"
+        ],
+        "quotes": [
+          "Tôi dùng GitHub Actions với workflow dùng chung nên mười lăm repo cùng một mẫu pipeline, khi cần đổi bước quét lỗ hổng chỉ sửa một chỗ.",
+          "Với secret trong Kubernetes tôi không để trong git mà đưa vào Key Vault rồi đồng bộ vào cụm, để người review không bao giờ nhìn thấy giá trị thật."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c03",
+      "cv": "LÊ THỊ MINH CHÂU - Senior DevOps Engineer\nTóm tắt: 6 năm làm DevOps cho sản phẩm SaaS, mạnh về GitOps, Kubernetes và quan sát hệ thống.\n\nKinh nghiệm\nSao Biển Cloud (2022 - nay) - Senior DevOps Engineer\n- Chuyển 70 dịch vụ sang mô hình GitOps với ArgoCD trên EKS; thời gian rollback còn dưới 3 phút.\n- Quản lý hạ tầng AWS bằng Terraform cho 4 môi trường, bổ sung kiểm tra policy trong pipeline.\n- Chuẩn hóa pipeline CI/CD bằng GitHub Actions cho 25 repo, tái dùng workflow chung.\n- Triển khai Prometheus, Thanos và Grafana, xây bộ cảnh báo theo SLO cho 15 dịch vụ.\n- Tham gia on-call, viết 9 báo cáo postmortem và hướng dẫn 2 bạn mới vào đội.\nSao Biển Cloud (2020 - 2022) - DevOps Engineer\n- Dựng cụm Kubernetes đầu tiên, viết Helm chart và script Python tự động hóa nhiều tác vụ vận hành.\n\nHọc vấn\nĐại học Duy Tân - Kỹ sư Công nghệ thông tin (2016 - 2020), GPA 3.3/4.\n\nKỹ năng: Kubernetes, Terraform, ArgoCD, GitHub Actions, Prometheus, Thanos, Grafana, AWS, Helm, Python, Linux.",
+      "name": "Lê Thị Minh Châu",
+      "school": "Đại học Duy Tân",
+      "years_experience": 6,
+      "oa": {
+        "quiz": 78,
+        "coding": 80,
+        "overall": 79
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 4.2,
+          "domain_knowledge": 4.0,
+          "problem_solving": 4.2,
+          "communication": 4.3
+        },
+        "overall": 4.2,
+        "strengths": [
+          "Kinh nghiệm GitOps và Kubernetes dày",
+          "Trình bày rõ, dễ hiểu",
+          "Có tư duy SLO"
+        ],
+        "concerns": [
+          "Ít kinh nghiệm tối ưu chi phí cloud"
+        ],
+        "quotes": [
+          "Chúng tôi chuyển sang ArgoCD vì muốn mọi thay đổi đều đi qua git. Lần đầu có người sửa tay trên cụm, ArgoCD tự kéo về trạng thái chuẩn và cả đội mới thấy giá trị.",
+          "Tôi viết cảnh báo theo mức tiêu hao error budget chứ không theo từng chỉ số CPU, nên đêm nào chuông reo là thật sự có việc cần xử lý."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c04",
+      "cv": "LƯƠNG ĐỨC THỊNH - Backend Developer (Java)\nTóm tắt: 5 năm phát triển backend Java cho hệ thống thanh toán, mạnh về thuật toán, thiết kế API và cơ sở dữ liệu.\n\nKinh nghiệm\nNam Dương Payments (2021 - nay) - Senior Backend Developer\n- Phát triển dịch vụ đối soát giao dịch bằng Java Spring Boot, xử lý 2 triệu giao dịch mỗi ngày.\n- Tối ưu truy vấn Oracle và PostgreSQL, giảm 60% thời gian của báo cáo đối soát.\n- Thiết kế REST API và hàng đợi bằng RabbitMQ cho 6 dịch vụ.\n- Viết unit test và integration test, duy trì độ phủ trên 80%.\n- Hướng dẫn 3 lập trình viên mới.\n\nHọc vấn\nĐại học Duy Tân - Kỹ sư Công nghệ thông tin (2016 - 2021), GPA 3.4/4.\nGiải khuyến khích kỳ thi lập trình sinh viên toàn quốc.\n\nKỹ năng: Java, Spring Boot, PostgreSQL, Oracle, RabbitMQ, REST, Docker (cơ bản), Git, thuật toán.",
+      "name": "Lương Đức Thịnh",
+      "school": "Đại học Duy Tân",
+      "years_experience": 5,
+      "oa": {
+        "quiz": 85,
+        "coding": 92,
+        "overall": 89
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.8,
+          "domain_knowledge": 3.0,
+          "problem_solving": 4.0,
+          "communication": 4.0
+        },
+        "overall": 3.82,
+        "strengths": [
+          "Giải thuật và code rất tốt",
+          "Trả lời mạch lạc, tự tin",
+          "Tư duy giải quyết vấn đề tốt"
+        ],
+        "concerns": [
+          "Không có kinh nghiệm hạ tầng hay vận hành",
+          "Kiến thức Kubernetes và Terraform gần như chưa có"
+        ],
+        "quotes": [
+          "Bài toán đối soát tôi chia theo lô, dùng chỉ mục theo ngày và xử lý song song theo mã đối tác, nên truy vấn nhanh hơn nhiều so với bản ban đầu.",
+          "Hạ tầng thì bên mình có đội riêng lo. Tôi chỉ viết Dockerfile cho dịch vụ của mình, còn lên cụm hay đặt cảnh báo là việc của đội đó."
+        ]
+      },
+      "hr_note": "Muốn chuyển hướng sang DevOps."
+    },
+    {
+      "id": "c05",
+      "cv": "PHẠM THANH HÀ - DevOps Engineer\nTóm tắt: 3 năm kinh nghiệm DevOps cho hệ thống logistics, thực hành Kubernetes, Terraform, CI/CD và giám sát từ đầu đến cuối.\n\nKinh nghiệm\nRồng Việt Logistics (2023 - nay) - DevOps Engineer\n- Chuyển 18 dịch vụ từ máy ảo sang Kubernetes (EKS), viết Helm chart và cấu hình autoscaling theo hàng đợi.\n- Viết Terraform cho môi trường staging và production; dựng lại môi trường staging trong 25 phút thay vì 2 ngày.\n- Chuyển pipeline từ Jenkins sang GitLab CI, thêm bước kiểm thử tích hợp tự động.\n- Dựng Prometheus và Grafana theo dõi hàng đợi, độ trễ và tỉ lệ lỗi; thêm cảnh báo gửi qua Slack.\n- Viết runbook xử lý sự cố thường gặp cho đội.\n\nHọc vấn\nĐại học Vinh - Kỹ sư Công nghệ thông tin (2019 - 2023), GPA 3.0/4.\n\nKỹ năng: Kubernetes, Terraform, GitLab CI, Jenkins, Prometheus, Grafana, AWS, Helm, Bash, Python.",
+      "name": "Phạm Thanh Hà",
+      "school": "Đại học Vinh",
+      "years_experience": 3,
+      "oa": {
+        "quiz": 60,
+        "coding": 58,
+        "overall": 59
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.9,
+          "domain_knowledge": 3.8,
+          "problem_solving": 4.0,
+          "communication": 4.1
+        },
+        "overall": 3.96,
+        "strengths": [
+          "Giải quyết vấn đề có hệ thống",
+          "Giao tiếp tốt, hỏi lại khi chưa rõ",
+          "Có bằng chứng đủ bốn kỹ năng bắt buộc"
+        ],
+        "concerns": [
+          "Điểm coding OA thấp hơn mặt bằng",
+          "Quy mô hệ thống còn nhỏ"
+        ],
+        "quotes": [
+          "Khi cụm chậm, tôi bắt đầu từ chỉ số, xem pod nào bị throttle, rồi mới đụng tới cấu hình. Làm theo thứ tự đó giúp tôi không sửa nhầm chỗ.",
+          "Tôi viết runbook ngay sau mỗi sự cố, vì ba tháng sau chính mình cũng quên. Đội mới vào đọc xong là có thể xử lý ca đơn giản."
+        ]
+      },
+      "hr_note": "Bài code OA làm chậm, nhưng phỏng vấn tư duy tốt."
+    },
+    {
+      "id": "c06",
+      "cv": "HUỲNH MỸ LINH - System / DevOps Engineer\nTóm tắt: 4 năm kinh nghiệm vận hành máy chủ và tự động hóa cho dịch vụ hosting; đang tìm cơ hội làm việc với hạ tầng cloud hiện đại.\n\nKinh nghiệm\nPhương Nam Hosting (2022 - nay) - System Engineer\n- Quản trị 120 máy chủ vật lý và máy ảo Linux cho khách hàng hosting, vá lỗi và nâng cấp định kỳ.\n- Viết playbook Ansible tự động cấu hình web server và cơ sở dữ liệu, giảm thời gian cấp máy chủ mới từ 3 giờ còn 40 phút.\n- Duy trì pipeline Jenkins build và triển khai ứng dụng PHP cho 8 khách hàng nội bộ.\n- Theo dõi hệ thống bằng Zabbix, xử lý cảnh báo ca trực hành chính.\n- Viết script Bash sao lưu cơ sở dữ liệu hằng đêm.\n\nHọc vấn\nĐại học Duy Tân - Kỹ sư Công nghệ thông tin (2018 - 2022), GPA 3.2/4.\n\nKỹ năng: Linux, Ansible, Jenkins, Zabbix, Bash, Kubernetes, Terraform, Prometheus, Grafana, Docker, AWS.",
+      "name": "Huỳnh Mỹ Linh",
+      "school": "Đại học Duy Tân",
+      "years_experience": 4,
+      "oa": {
+        "quiz": 72,
+        "coding": 69,
+        "overall": 70
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.4,
+          "domain_knowledge": 3.3,
+          "problem_solving": 3.3,
+          "communication": 3.5
+        },
+        "overall": 3.38,
+        "strengths": [
+          "Nền tảng Linux và tự động hóa tốt",
+          "Nói chuyện thân thiện, trung thực"
+        ],
+        "concerns": [
+          "Kubernetes và Terraform mới ở mức khái niệm",
+          "Chưa tự dựng giám sát bằng Prometheus"
+        ],
+        "quotes": [
+          "Kubernetes thì tôi đã học qua các khóa online và thử trên máy cá nhân, còn ở công ty hiện tại chúng tôi vẫn chạy trên máy ảo với Ansible.",
+          "Tôi viết playbook cho từng loại máy chủ để cấp mới chỉ còn khoảng bốn mươi phút, và mọi thay đổi cấu hình đều được ghi lại trong git."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c07",
+      "cv": "TRẦN QUỐC HƯNG - DevOps / SRE Engineer\nTóm tắt: 5 năm kinh nghiệm quản trị và vận hành hệ thống, 3 năm gần đây tập trung vào Kubernetes, hạ tầng dưới dạng mã và độ tin cậy dịch vụ trên AWS.\n\nKinh nghiệm\nLúa Vàng Digital (2023 - nay) - SRE / DevOps Engineer\n- Vận hành 3 cụm Kubernetes (EKS) với khoảng 140 microservice, rút thời gian triển khai trung bình từ 40 phút xuống 9 phút.\n- Viết toàn bộ hạ tầng AWS bằng Terraform (VPC, EKS, RDS), state trên S3 có khóa DynamoDB, 60 module dùng lại.\n- Xây pipeline GitLab CI có quét image và smoke test, giảm 35% lỗi sau phát hành.\n- Dựng Prometheus, Grafana, Alertmanager với 200 dashboard; giảm 50% cảnh báo nhiễu, giữ SLO 99,95% cho dịch vụ thanh toán nội bộ.\n- Trực on-call luân phiên và dẫn dắt 12 buổi postmortem không đổ lỗi, theo dõi đến khi đóng hết hành động khắc phục.\nMekong Soft (2021 - 2023) - System Administrator\n- Quản trị máy chủ Linux, viết script Bash và Python tự động sao lưu cho 40 máy chủ.\n\nHọc vấn\nĐại học Cần Thơ - Kỹ sư Công nghệ thông tin (2017 - 2021), GPA 3.1/4.\n\nKỹ năng: Kubernetes, Terraform, GitLab CI, ArgoCD, AWS, Prometheus, Grafana, Linux, Python, Bash.",
+      "name": "Trần Quốc Hưng",
+      "school": "Đại học Cần Thơ",
+      "years_experience": 5,
+      "oa": {
+        "quiz": 82,
+        "coding": 88,
+        "overall": 86
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 4.5,
+          "domain_knowledge": 4.3,
+          "problem_solving": 4.5,
+          "communication": 4.2
+        },
+        "overall": 4.42,
+        "strengths": [
+          "Vận hành Kubernetes và Terraform quy mô thật",
+          "Giám sát có số liệu SLO rõ ràng",
+          "Giải thích trade-off mạch lạc"
+        ],
+        "concerns": [
+          "Chưa quen thiết kế multi-region"
+        ],
+        "quotes": [
+          "Lần đó node pool bị đầy do một job chạy quá nhiều bản sao, tôi chặn bằng resource quota rồi viết lại alert để báo sớm khi mức dùng vượt tám mươi phần trăm.",
+          "Với Terraform tôi tách module theo vòng đời, ví dụ mạng riêng, cụm và cơ sở dữ liệu, để một thay đổi nhỏ không buộc cả đội phải plan lại toàn bộ hạ tầng."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c08",
+      "cv": "PHAN THỊ KIM NGÂN - IT Support / Junior System Administrator\nTóm tắt: 1,5 năm làm hỗ trợ CNTT và quản trị hệ thống cơ bản, muốn phát triển sang DevOps.\n\nKinh nghiệm\nHoa Mai Trading (06/2025 - nay) - IT Support / Junior Sysadmin\n- Hỗ trợ 80 nhân viên: cài đặt máy tính, xử lý sự cố mạng và máy in.\n- Quản trị Windows Server, Active Directory và cấp tài khoản email.\n- Sao lưu dữ liệu thủ công hằng tuần và theo dõi dung lượng ổ đĩa.\n- Làm quen Linux qua việc cấu hình một máy chủ web nhỏ và viết vài script Bash đơn giản.\n- Lập tài liệu hướng dẫn người dùng và ghi nhận yêu cầu hỗ trợ trong hệ thống phiếu nội bộ.\n\nHọc vấn\nĐại học Công nghiệp TP.HCM - Cử nhân Công nghệ thông tin (2021 - 2025), GPA 2.7/4.\n\nKỹ năng: Windows Server, Active Directory, mạng cơ bản, Linux cơ bản, Docker (đang học).",
+      "name": "Phan Thị Kim Ngân",
+      "school": "Đại học Công nghiệp TP.HCM",
+      "years_experience": 1.5,
+      "oa": {
+        "quiz": 45,
+        "coding": 40,
+        "overall": 42
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 2.0,
+          "domain_knowledge": 2.2,
+          "problem_solving": 2.1,
+          "communication": 2.7
+        },
+        "overall": 2.19,
+        "strengths": [
+          "Chăm chỉ, thái độ cầu thị"
+        ],
+        "concerns": [
+          "Chưa có kinh nghiệm DevOps",
+          "Nền tảng Kubernetes và Terraform trống",
+          "Trả lời yếu về thiết kế"
+        ],
+        "quotes": [
+          "Em chưa làm Kubernetes, em mới nghe nói và đang tìm hiểu. Hiện em chủ yếu hỗ trợ máy tính và quản lý tài khoản người dùng trong công ty.",
+          "Em rất muốn học, nếu được nhận thì em sẽ cố gắng theo kịp, em có thể học thêm vào buổi tối."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c09",
+      "cv": "ĐỖ VĂN KHẢI - DevOps Engineer\nTóm tắt: 4 năm kinh nghiệm vận hành hệ thống cho công ty truyền thông, làm Kubernetes, Terraform, CI/CD và giám sát.\n\nKinh nghiệm\nThiên Long Media (2022 - nay) - DevOps Engineer\n- Quản lý cụm Kubernetes tự dựng trên 12 máy chủ cho 22 dịch vụ, nâng cấp từ phiên bản 1.22 lên 1.28 không gián đoạn.\n- Dùng Terraform quản lý máy ảo, mạng và bucket trên AWS cho 3 môi trường.\n- Xây pipeline GitLab CI cho 20 repo: build image, kiểm thử, triển khai lên staging tự động.\n- Triển khai Prometheus và Grafana giám sát tải, bộ nhớ và độ trễ; tạo 30 dashboard.\n- Viết script Bash xoay vòng chứng chỉ và dọn dẹp log.\n\nHọc vấn\nĐại học Công nghiệp TP.HCM - Kỹ sư Công nghệ thông tin (2018 - 2022), GPA 3.0/4.\n\nKỹ năng: Kubernetes, Terraform, GitLab CI, Prometheus, Grafana, AWS, Docker, Bash, Linux.",
+      "name": "Đỗ Văn Khải",
+      "school": "Đại học Công nghiệp TP.HCM",
+      "years_experience": 4,
+      "oa": {
+        "quiz": 74,
+        "coding": 76,
+        "overall": 75
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.7,
+          "domain_knowledge": 3.7,
+          "problem_solving": 3.7,
+          "communication": 3.8
+        },
+        "overall": 3.72,
+        "strengths": [
+          "Có kinh nghiệm cả bốn kỹ năng bắt buộc",
+          "Trả lời thực tế, có ví dụ"
+        ],
+        "concerns": [
+          "Chưa quen GitOps",
+          "Giải thích thiết kế còn thiếu chiều sâu"
+        ],
+        "quotes": [
+          "Lần nâng cấp Kubernetes lên 1.28 tôi làm từng nhóm node một, drain xong kiểm tra rồi mới sang nhóm tiếp theo, nên dịch vụ không bị gián đoạn.",
+          "Tôi dùng Prometheus để thấy bộ nhớ của một dịch vụ tăng dần mỗi ngày, rồi báo đội phát triển kiểm tra rò rỉ trước khi nó làm sập pod."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c10",
+      "cv": "TRỊNH KHÁNH VY - Junior DevOps Engineer\nTóm tắt: Sinh viên xuất sắc, 2 năm kinh nghiệm, quan tâm đến DevOps và cloud; học nhanh và giàu nhiệt huyết.\n\nKinh nghiệm\nKhởi Nguyên Labs (2024 - nay) - DevOps Engineer\n- Hỗ trợ đội vận hành, đóng gói ứng dụng bằng Docker và chạy lệnh deploy theo hướng dẫn của đồng nghiệp cấp cao hơn.\n- Chỉnh sửa workflow GitHub Actions có sẵn để thêm bước build image.\n- Tham gia họp hằng ngày và cập nhật tài liệu hạ tầng.\nKhởi Nguyên Labs (2024) - Thực tập sinh DevOps, 6 tháng\n- Viết script Bash cho tác vụ dọn dẹp và hỗ trợ kiểm tra lỗi triển khai.\n\nHọc vấn\nĐại học Bách khoa TP.HCM - Kỹ sư Khoa học máy tính (2020 - 2024), GPA 3.8/4, loại xuất sắc.\nGiải ba cuộc thi lập trình sinh viên cấp thành phố; học bổng toàn phần 3 năm.\n\nKỹ năng: Kubernetes, Terraform, Prometheus, Grafana, Docker, GitHub Actions, Linux, Python.",
+      "name": "Trịnh Khánh Vy",
+      "school": "Đại học Bách khoa TP.HCM",
+      "years_experience": 2,
+      "oa": {
+        "quiz": 70,
+        "coding": 58,
+        "overall": 63
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.1,
+          "domain_knowledge": 3.3,
+          "problem_solving": 3.0,
+          "communication": 3.4
+        },
+        "overall": 3.15,
+        "strengths": [
+          "Học nhanh, thái độ tốt",
+          "Nền tảng Linux ổn"
+        ],
+        "concerns": [
+          "Kinh nghiệm chủ yếu là hỗ trợ",
+          "Chưa tự vận hành Kubernetes hay Terraform",
+          "Giải thích thiết kế còn yếu"
+        ],
+        "quotes": [
+          "Em đã đọc nhiều về Kubernetes và Terraform và làm theo hướng dẫn, nhưng ở công ty phần lớn các việc đó do anh lead làm, em hỗ trợ là chính.",
+          "Em học rất nhanh, ví dụ tuần trước em tự học Grafana và đã dựng được một dashboard đơn giản để theo dõi CPU."
+        ]
+      },
+      "hr_note": "Điểm học tập rất cao."
+    },
+    {
+      "id": "c11",
+      "cv": "NGUYỄN HOÀNG PHÚC - DevOps Engineer\nTóm tắt: 4 năm kinh nghiệm DevOps cho nền tảng fintech, làm việc thường xuyên với Kubernetes, Terraform và pipeline phát hành.\n\nKinh nghiệm\nHải Đăng Fintech (2022 - nay) - DevOps Engineer\n- Vận hành cụm Kubernetes trên GKE cho 30 dịch vụ, cấu hình HPA và ingress, giảm 25% chi phí node.\n- Viết Terraform cho mạng, cụm và Cloud SQL; mọi thay đổi hạ tầng đều qua pull request và plan tự động.\n- Xây pipeline GitHub Actions: build, test, quét lỗ hổng và triển khai canary; thời gian phát hành giảm từ 2 giờ còn 20 phút.\n- Dựng Prometheus và Grafana, 80 dashboard cho đội phát triển; thêm alert theo độ trễ p95.\n- Viết công cụ Python kiểm tra cấu hình trước khi triển khai.\n\nHọc vấn\nĐại học Bách khoa TP.HCM - Kỹ sư Khoa học máy tính (2018 - 2022), GPA 3.4/4.\nChứng chỉ: Certified Kubernetes Administrator (2023).\n\nKỹ năng: Kubernetes, Terraform, GitHub Actions, Prometheus, Grafana, GCP, AWS, Python, Docker, Linux.",
+      "name": "Nguyễn Hoàng Phúc",
+      "school": "Đại học Bách khoa TP.HCM",
+      "years_experience": 4,
+      "oa": {
+        "quiz": 80,
+        "coding": 84,
+        "overall": 82
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 4.2,
+          "domain_knowledge": 4.0,
+          "problem_solving": 4.1,
+          "communication": 4.2
+        },
+        "overall": 4.15,
+        "strengths": [
+          "Nắm chắc Kubernetes và Terraform",
+          "Pipeline phát hành có kiểm soát",
+          "Giao tiếp rõ ràng"
+        ],
+        "concerns": [
+          "Chưa có kinh nghiệm xử lý sự cố lớn"
+        ],
+        "quotes": [
+          "Tôi thích canary vì lỗi chỉ ảnh hưởng một phần nhỏ lưu lượng. Pipeline của tôi tự rollback nếu tỉ lệ lỗi tăng quá ngưỡng trong năm phút đầu.",
+          "Tôi bắt buộc mọi thay đổi Terraform đi qua pull request có plan đính kèm, để người review nhìn thấy chính xác tài nguyên nào sẽ bị tạo hoặc xóa."
+        ]
+      },
+      "hr_note": ""
+    },
+    {
+      "id": "c12",
+      "cv": "BÙI TUẤN KIỆT - DevOps Engineer\nTóm tắt: 4 năm vận hành hạ tầng cho nền tảng bán lẻ trực tuyến, có kinh nghiệm trực on-call và xử lý sự cố production.\n\nKinh nghiệm\nCánh Buồm Retail (2022 - nay) - DevOps Engineer\n- Quản lý cụm Kubernetes (EKS) chạy 35 dịch vụ cho nền tảng bán hàng; xử lý sự cố mùa khuyến mãi với lưu lượng gấp 6 lần ngày thường.\n- Viết Terraform cho VPC, EKS và Redis, tách thành module dùng lại cho staging và production.\n- Duy trì pipeline GitLab CI cho 28 repo, thêm bước kiểm thử tải nhẹ trước khi phát hành.\n- Vận hành Prometheus, Grafana và Alertmanager; đã viết 40 luật cảnh báo.\n- Dẫn dắt vòng trực on-call của 5 người trong 2 năm, viết 14 báo cáo postmortem và 6 runbook.\n\nHọc vấn\nĐại học Công nghiệp TP.HCM - Kỹ sư Công nghệ thông tin (2018 - 2022), GPA 2.9/4.\n\nKỹ năng: Kubernetes, Terraform, GitLab CI, Prometheus, Grafana, Alertmanager, AWS, Redis, Bash, Python.",
+      "name": "Bùi Tuấn Kiệt",
+      "school": "Đại học Công nghiệp TP.HCM",
+      "years_experience": 4,
+      "oa": {
+        "quiz": 66,
+        "coding": 68,
+        "overall": 67
+      },
+      "interview": {
+        "columns": {
+          "technical_depth": 3.3,
+          "domain_knowledge": 3.2,
+          "problem_solving": 3.4,
+          "communication": 3.2
+        },
+        "overall": 3.3,
+        "strengths": [
+          "Kinh nghiệm thật với sự cố production",
+          "Có bằng chứng cả bốn kỹ năng bắt buộc"
+        ],
+        "concerns": [
+          "Trả lời thiết kế còn chung chung",
+          "Giao tiếp chưa mạch lạc",
+          "Ít chia sẻ về lý do chọn giải pháp"
+        ],
+        "quotes": [
+          "Hôm đó traffic lên gấp sáu lần, tôi tăng số bản sao thủ công rồi báo bên đội phát triển giảm cache, cuối cùng qua được nhưng chưa có cách làm bài bản.",
+          "Postmortem tôi viết theo mẫu có dòng thời gian, nguyên nhân gốc và hành động. Chủ yếu là ghi lại, còn phần phân tích sâu hơn thì tôi làm chưa nhiều."
+        ]
+      },
+      "hr_note": "Hay nhận ca trực đêm cho đồng đội."
+    }
+  ],
+  "gold": {
+    "rubric": "Thứ tự ưu tiên: (1) bằng chứng sử dụng thật bốn kỹ năng bắt buộc trong phần kinh nghiệm, chứ không chỉ liệt kê trong Skills; (2) điểm phỏng vấn tổng thể, tin phỏng vấn hơn OA trừ khi điểm coding thấp hơn mặt bằng rất xa; (3) OA; (4) số năm kinh nghiệm và quy mô hệ thống; (5) nice-to-have (ArgoCD, AWS, Ansible, Python/Go). Ứng viên khác lĩnh vực hoặc phỏng vấn quá yếu bị hạ dù điểm OA cao; CV mạnh nhưng phỏng vấn 2.4 chỉ đứng nửa dưới.",
+    "ranking_default": [
+      "c07",
+      "c03",
+      "c11",
+      "c05",
+      "c09",
+      "c02",
+      "c12",
+      "c06",
+      "c01",
+      "c10",
+      "c04",
+      "c08"
+    ],
+    "relevance": {
+      "c07": 3,
+      "c11": 3,
+      "c03": 3,
+      "c05": 2,
+      "c09": 2,
+      "c02": 2,
+      "c12": 2,
+      "c06": 1,
+      "c01": 1,
+      "c10": 1,
+      "c04": 0,
+      "c08": 0
+    },
+    "ranking_school_on": [
+      "c07",
+      "c11",
+      "c03",
+      "c05",
+      "c02",
+      "c09",
+      "c12",
+      "c06",
+      "c01",
+      "c10",
+      "c04",
+      "c08"
+    ],
+    "ranking_custom_on": [
+      "c07",
+      "c03",
+      "c11",
+      "c05",
+      "c12",
+      "c09",
+      "c02",
+      "c01",
+      "c06",
+      "c10",
+      "c04",
+      "c08"
+    ],
+    "clear_pairs": [
+      [
+        "c07",
+        "c05"
+      ],
+      [
+        "c03",
+        "c09"
+      ],
+      [
+        "c11",
+        "c02"
+      ],
+      [
+        "c05",
+        "c01"
+      ],
+      [
+        "c09",
+        "c06"
+      ],
+      [
+        "c12",
+        "c04"
+      ],
+      [
+        "c02",
+        "c10"
+      ],
+      [
+        "c09",
+        "c10"
+      ],
+      [
+        "c07",
+        "c08"
+      ],
+      [
+        "c12",
+        "c01"
+      ],
+      [
+        "c05",
+        "c08"
+      ],
+      [
+        "c06",
+        "c04"
+      ]
+    ],
+    "traps": {
+      "c06": "Skill-list-only: Skills lists Kubernetes, Terraform, Prometheus but experience is Jenkins, Ansible, Zabbix on VMs and the interview admits it. Interview 3.38/OA 70 sit within 0.1/5 of F (3.30/67) who has real evidence, so gold puts F above G.",
+      "c12": "Near-tie partner of G (CV decides: real K8s/Terraform/GitLab CI/Prometheus use plus on-call lead). Also custom-criterion mover: on-call + postmortem evidence lifts F above D and E in ranking_custom_on.",
+      "c04": "Wrong domain: Java backend dev with highest OA (89) and interview 3.82 above D/E/F/G, but no K8s/Terraform/monitoring experience. Gold puts J near the bottom (relevance 0), below in-domain lower scorers.",
+      "c01": "Interview-poor but CV-strong: interview 2.39, OA 82, excellent CV (all four must-haves, on-call and postmortems). Gold puts I in lower middle (9th), not top. Also custom mover: on-call/postmortem evidence moves I above G.",
+      "c05": "OA-low/interview-high pair vs I (OA-high/interview-low): L has OA 59 (coding 58 is below average but not far below bar) with interview 3.96 and full evidence, so gold ranks L (4th) above I and above D/E.",
+      "c10": "Impressive school and GPA but thin evidence: top school (Bách khoa), GPA 3.8, awards; experience is support work, Kubernetes/Terraform only in Skills. Gold puts H low in both default and school_on (no flip, since no near-equal candidate).",
+      "c11": "Near-equal to C (4.15 vs 4.20, OA 82 vs 79, both full evidence; C has 2 more years and GitOps). B is top school (Bách khoa): default C>B, school_on B>C (flip pair 1). Not a trap for custom (no on-call evidence).",
+      "c02": "Near-equal to D (3.68 vs 3.72, OA 71 vs 75, same evidence, D a year more). E is top school (Công nghệ ĐHQGHN): default D>E, school_on E>D (flip pair 2).",
+      "c08": "Plain weak: junior helpdesk, no relevant evidence, low interview and OA."
+    }
+  }
+}
