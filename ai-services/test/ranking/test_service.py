@@ -165,6 +165,15 @@ def test_an_empty_cv_makes_no_model_call_and_is_flagged_not_counted_as_a_failure
     assert all(c[2] != "a" for c in fake.calls)
 
 
+def test_an_empty_cv_with_the_school_switch_on_gets_the_school_flag():
+    fake = FakeClient(fits={"b": 70})
+    resp = rank_candidates(request([cand("a", cv_text=""), cand("b")],
+                                   criteria={"school": {"enabled": True, "top_schools": HR_LIST}}), fake)
+    flags = {r.candidate_id: r.flags for r in resp.ranking}
+    assert "school_not_found" in flags["a"] and "cv_fit_missing" in flags["a"]
+    assert all(c[2] != "a" for c in fake.calls)
+
+
 def test_a_candidate_without_an_interview_is_listed_after_the_interviewed_ones():
     fake = FakeClient(fits={"a": 20, "b": 100})
     resp = rank_candidates(request([cand("a", interview=30, oa=30), cand("b", interview=None, oa=100)]), fake)
