@@ -1,7 +1,7 @@
 """Request and response shapes of the ranking routes (backend issue #89), plus the input limits.
 
 Scores arrive on 0-100 (or ``None``); ``candidate_id`` is an opaque id (the backend sends the case id). Every field of
-``criteria`` is optional: the defaults are the weights 0.45 / 0.15 / 0.40, school and custom boosts off.
+``criteria`` is optional: the defaults are the weights 0.55 / 0.20 / 0.25, school and custom boosts off.
 """
 
 from __future__ import annotations
@@ -57,9 +57,9 @@ class Jd(_In):
 
 
 class Weights(_In):
-    interview: float = Field(default=0.45, ge=0, le=MAX_WEIGHT)
-    oa: float = Field(default=0.15, ge=0, le=MAX_WEIGHT)
-    cv_fit: float = Field(default=0.40, ge=0, le=MAX_WEIGHT)
+    interview: float = Field(default=0.55, ge=0, le=MAX_WEIGHT)
+    oa: float = Field(default=0.20, ge=0, le=MAX_WEIGHT)
+    cv_fit: float = Field(default=0.25, ge=0, le=MAX_WEIGHT)
 
     @model_validator(mode="after")
     def _positive_sum(self) -> Weights:

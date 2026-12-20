@@ -22,7 +22,7 @@ KEY = {"X-Service-Key": "k"}
 ISSUE_REQUEST = {
     "jd": {"position": "Backend Engineer (Python/FastAPI)", "text": "...", "must_have": ["FastAPI", "PostgreSQL"], "language": "en"},
     "criteria": {
-        "weights": {"interview": 0.45, "oa": 0.15, "cv_fit": 0.40},
+        "weights": {"interview": 0.55, "oa": 0.20, "cv_fit": 0.25},
         "school": {"enabled": False, "top_schools": [], "boost": 0.04},
         "custom": {"enabled": False, "text": "", "boost": 0.05},
     },
@@ -43,7 +43,7 @@ ISSUE_RESPONSE = {
         "flags": ["oa_missing"],
         "near_tie_with": ["a91b…"],
     }],
-    "meta": {"weights_used": {"interview": 0.45, "oa": 0.15, "cv_fit": 0.40}, "school_applied": False,
+    "meta": {"weights_used": {"interview": 0.55, "oa": 0.20, "cv_fit": 0.25}, "school_applied": False,
              "grader_versions": ["inspector-session-v16"], "warnings": ["mixed_grader_versions"], "cost_usd": 0.003},
 }
 
@@ -83,7 +83,7 @@ def test_the_issue_request_is_accepted_and_the_answer_has_the_issue_shape(http, 
     assert set(got["ranking"][0]) == set(ISSUE_RESPONSE["ranking"][0]) | {"missing_must_have", "meets_must_have"}  # additive
     assert set(got["ranking"][0]["components"]) == set(ISSUE_RESPONSE["ranking"][0]["components"])
     assert set(got["meta"]) == set(ISSUE_RESPONSE["meta"]) | {"must_have", "must_have_source"}  # additive
-    assert got["ranking"][0]["rank"] == 1 and got["ranking"][0]["score_100"] == 80  # .45*.78 + .15*.74 + .40*.85 = .802
+    assert got["ranking"][0]["rank"] == 1 and got["ranking"][0]["score_100"] == 79  # .55*.78 + .20*.74 + .25*.85 = .7895
     assert got["meta"]["grader_versions"] == ["inspector-session-v16"] and got["meta"]["cost_usd"] == 0.002
 
 
@@ -95,7 +95,7 @@ def test_defaults_when_criteria_is_left_out(http, monkeypatch):
     use(monkeypatch, FakeClient(fits={"c3f1…": 85}))
     body = {k: v for k, v in ISSUE_REQUEST.items() if k != "criteria"}
     r = http.post(RANK, json=body, headers=KEY)
-    assert r.status_code == 200 and r.json()["meta"]["weights_used"] == {"interview": 0.45, "oa": 0.15, "cv_fit": 0.4}
+    assert r.status_code == 200 and r.json()["meta"]["weights_used"] == {"interview": 0.55, "oa": 0.20, "cv_fit": 0.25}
     assert r.json()["meta"]["school_applied"] is False
 
 
