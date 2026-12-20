@@ -46,7 +46,7 @@ from app.agents.ranking.scoring import (
 logger = logging.getLogger(__name__)
 
 MAX_FAILED_SHARE = 0.30
-WORKERS = 8
+WORKERS = 16  # model calls wait on the network, so a batch of up to 16 candidates is read all at once
 
 
 class RankingUnavailable(Exception):
@@ -63,17 +63,16 @@ class _Work:
     compared: tuple[float, int] | None = None  # head-to-head comparisons won / made (top group only)
 
 
-def _pmap(fn: Callable[[Any], Any], items: list[Any], workers: int) -> list[Any]:
-    if not items:
-        return []
-    with ThreadPoolExecutor(max_workers=min(workers, len(items))) as pool:
-        return list(pool.map(fn, items))
-
-
 def _read_all(
-    req_jd: Jd, criteria: Criteria, cands: list[CandidateIn], client: Any, *, run_id: str, workers: int
+    jd_source: Callable[[], Jd], criteria: Criteria, cands: list[CandidateIn], client: Any, *, run_id: str, workers: int
 ) -> tuple[list[_Work], int]:
-    """The model steps for every candidate. Returns the work items and how many CV-fit steps failed on an error."""
+    """The model steps for every candidate. Returns the work items and how many CV-fit steps failed on an error.
+
+    Each candidate is one chain (find the school, mask it, then the CV fit and the skill reading side by side) and the chains
+    run side by side, so a candidate never waits for the others to finish a step: the time of a batch is about the time of
+    its slowest chain. ``jd_source`` returns the JD with its must-haves; the school reads do not need it and start at once,
+    while the JD is being read.
+    """
     cands = [c.model_copy(update={"cv_text": reading.clean_cv(c.cv_text)}) for c in cands]
     works = [_Work(c, Scored(candidate_id=c.candidate_id, stage=c.interview.stage)) for c in cands]
     wants_school = criteria.school.enabled
@@ -87,17 +86,8 @@ def _read_all(
             w.scored.custom_boost = st.custom_boost if criteria.custom.enabled else 0.0
             w.skills = [SkillEvidence(skill=k.skill, status=k.status, quote=k.quote) for k in st.skills]
 
-    def school(w: _Work) -> reading.SchoolRead | None:
-        if w.cand.stored is not None or not w.cand.cv_text.strip():
-            return None
-        got, _err = reading.read_school(client, w.cand, criteria, interview_id=f"{run_id}-s-{w.cand.candidate_id}")
-        return got
-
-    schools = _pmap(school, works, workers)
-    for w, sch in zip(works, schools):
+    def mask(w: _Work, sch: reading.SchoolRead | None) -> None:
         cv = w.cand.cv_text
-        if w.cand.stored is not None:
-            continue
         if sch is not None:
             names = [sch.school, sch.quote]
             w.masked, hits = reading.mask_school(cv, names, keyword_fallback=False)
@@ -112,40 +102,53 @@ def _read_all(
             if wants_school:
                 w.scored.flags.append("school_not_found")
 
-    def one(job: tuple[_Work, str]) -> tuple[Any, str | None]:
-        w, kind = job
-        iid = f"{run_id}-{kind}-{w.cand.candidate_id}"
-        if kind == "f":
-            return reading.read_fit(client, req_jd, w.masked, interview_id=iid)
-        return reading.read_extract(client, req_jd, criteria, w.masked, interview_id=iid)
-
-    jobs: list[tuple[_Work, str]] = []
-    for w in works:
-        if w.cand.stored is not None or not w.cand.cv_text.strip():
-            continue
-        jobs.append((w, "f"))
-        if reading.wants_extract(req_jd, criteria):
-            jobs.append((w, "x"))
-    results = _pmap(one, jobs, workers)
-    failed = 0
-    for (w, kind), (got, err) in zip(jobs, results):
-        if kind == "f":
-            if got is None:
-                w.fit_error = True
-                failed += 1
-            else:
-                w.scored.cv_fit = got.fit / 100
-        elif got is None:
-            w.scored.flags.append("evidence_missing")  # the skill/criterion reading failed: no skill rows, no custom boost
+    def chain(w: _Work) -> None:
+        """One candidate from the CV to its readings; only this thread touches ``w`` until it returns."""
+        if w.cand.stored is not None:
+            return
+        cid = w.cand.candidate_id
+        if not w.cand.cv_text.strip():
+            return
+        sch, _err = reading.read_school(client, w.cand, criteria, interview_id=f"{run_id}-s-{cid}")
+        mask(w, sch)
+        jd = jd_source()
+        fit_f = inner.submit(reading.read_fit, client, jd, w.masked, interview_id=f"{run_id}-f-{cid}")
+        ext_f = (inner.submit(reading.read_extract, client, jd, criteria, w.masked, interview_id=f"{run_id}-x-{cid}")
+                 if reading.wants_extract(jd, criteria) else None)
+        fit, _ = fit_f.result()
+        if fit is None:
+            w.fit_error = True
         else:
-            w.skills = reading.verified_skills(req_jd, got, w.masked)
-            if (criteria.custom.enabled and got.custom_evidenced
-                    and quote_in_cv(got.custom_quote, reading.for_quotes(w.masked))):
-                w.scored.custom_boost = criteria.custom.boost
+            w.scored.cv_fit = fit.fit / 100
+        if ext_f is not None:
+            ext, _ = ext_f.result()
+            if ext is None:
+                w.scored.flags.append("evidence_missing")  # the skill/criterion reading failed: no skill rows, no custom boost
+            else:
+                w.skills = reading.verified_skills(jd, ext, w.masked)
+                if (criteria.custom.enabled and ext.custom_evidenced
+                        and quote_in_cv(ext.custom_quote, reading.for_quotes(w.masked))):
+                    w.scored.custom_boost = criteria.custom.boost
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as inner, \
+            ThreadPoolExecutor(max_workers=max(1, min(workers, len(works)))) as outer:
+        list(outer.map(chain, works))
+    failed = sum(1 for w in works if w.fit_error)
     for w in works:
         if w.scored.cv_fit is None:
             w.scored.flags.append("cv_fit_missing")
     return works, failed
+
+
+def _read_with_jd(
+    req_jd: Jd, criteria: Criteria, cands: list[CandidateIn], client: Any, *, run_id: str, workers: int
+) -> tuple[Jd, str, bool, list[_Work], int]:
+    """``_read_all`` while the JD's must-haves are read at the same time (when the caller sent none)."""
+    with ThreadPoolExecutor(max_workers=1) as one:
+        jd_future = one.submit(_resolve_jd, req_jd, client, run_id)
+        works, failed = _read_all(lambda: jd_future.result()[0], criteria, cands, client, run_id=run_id, workers=workers)
+        jd, source, unavailable = jd_future.result()
+    return jd, source, unavailable, works, failed
 
 
 def _fill_inputs(works: list[_Work]) -> None:
@@ -192,8 +195,8 @@ def rank_candidates(
     do_refine: bool = False,
 ) -> RankResponse:
     weights = normalised_weights(req.criteria.weights)
-    jd, mh_source, mh_unavailable = _resolve_jd(req.jd, client, run_id)
-    works, failed = _read_all(jd, req.criteria, req.candidates, client, run_id=run_id, workers=workers)
+    jd, mh_source, mh_unavailable, works, failed = _read_with_jd(req.jd, req.criteria, req.candidates, client, run_id=run_id,
+                                                                 workers=workers)
     if failed / len(works) > MAX_FAILED_SHARE:
         logger.warning("rank: %d of %d CV reads failed", failed, len(works))
         raise RankingUnavailable
@@ -244,8 +247,8 @@ def compare_candidates(
     """The same reading, tiers and score as the ranking, so a comparison never disagrees with it: a candidate compared on
     the final stage beats one who is not; within a tier the higher score wins (``tie`` under ``NEAR_TIE``)."""
     weights = normalised_weights(req.criteria.weights)
-    jd, _source, _unavailable = _resolve_jd(req.jd, client, run_id)
-    works, failed = _read_all(jd, req.criteria, [req.a, req.b], client, run_id=run_id, workers=workers)
+    jd, _source, _unavailable, works, failed = _read_with_jd(req.jd, req.criteria, [req.a, req.b], client, run_id=run_id,
+                                                             workers=workers)
     if failed:
         raise RankingUnavailable
     _fill_inputs(works)

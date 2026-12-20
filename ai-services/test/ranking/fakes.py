@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from typing import Any
 
 from app.agents.ranking.models import CandidateIn, Criteria, Jd, RankRequest
@@ -17,19 +18,22 @@ _ID = re.compile(r"-(s|f|x|p|j)-(.+)$")
 class FakeClient:
     """Answers by candidate id (taken from the call's ``interview_id``). ``fail`` holds ``(kind, id)`` pairs that raise."""
 
-    def __init__(self, schools=None, fits=None, extracts=None, fail=(), flaky=(), pairs=None, jd_must_have=()):
+    def __init__(self, schools=None, fits=None, extracts=None, fail=(), flaky=(), pairs=None, jd_must_have=(), delay=0.0):
         self.schools, self.fits, self.extracts = schools or {}, fits or {}, extracts or {}
         self.jd_must_have = list(jd_must_have)  # what the JD reading answers
         self.pairs = pairs or {}  # (a, b) -> 'A' | 'B' | 'tie'; default: the higher fit wins
         self.fail, self.flaky = set(fail), set(flaky)  # flaky: raises once, then answers
         self.calls: list[tuple[str, str, str, str]] = []  # agent, kind, candidate id, user message
         self.timeouts: list[float | None] = []
+        self.delay = delay  # seconds each call takes (to test that the work runs side by side)
         self._lock = threading.Lock()
 
     def call(self, agent: str, messages: list[dict[str, Any]], result_type: type, *, interview_id: str | None = None):
         kind, cid = _ID.search(interview_id or "").groups()
         with self._lock:
             self.calls.append((agent, kind, cid, messages[-1]["content"]))
+        if self.delay:
+            time.sleep(self.delay)
         if (kind, cid) in self.fail:
             raise RuntimeError("boom")
         with self._lock:

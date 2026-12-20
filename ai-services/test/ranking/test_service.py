@@ -267,3 +267,31 @@ def test_a_step_that_keeps_failing_is_tried_twice_and_counts_toward_the_failure_
     with pytest.raises(RankingUnavailable):  # 1 of 2 lost = 50% > 30%
         rank_candidates(request([cand("a"), cand("b")]), fake)
     assert sum(1 for c in fake.calls if c[1] == "f" and c[2] == "a") == 2
+
+
+# ---- the batch is read side by side ----
+
+def test_a_batch_takes_about_the_time_of_one_candidate_not_of_all_of_them():
+    import time
+    n, delay = 12, 0.15
+    fake = FakeClient(fits={f"c{i}": 70 for i in range(n)}, delay=delay)
+    start = time.monotonic()
+    rank_candidates(request([cand(f"c{i}") for i in range(n)]), fake)
+    took = time.monotonic() - start
+    assert len(fake.calls) >= n * 3  # school, fit and skills for everybody
+    assert took < 6 * delay  # one chain is school then fit/skills side by side = 2 calls; one at a time it would be 36 calls = 5.4 s
+
+
+def test_reading_the_jd_does_not_hold_up_the_school_reads():
+    import time
+    fake = FakeClient(fits={"a": 70}, jd_must_have=["Python"], delay=0.2)
+    start = time.monotonic()
+    rank_candidates(request([cand("a")], jd={"position": "x", "text": "Python role", "must_have": []}), fake)
+    took = time.monotonic() - start
+    assert took < 0.2 * 3 + 0.2  # JD and school together, then fit and skills together: 2 calls long (+ margin), not 4
+
+
+def test_one_worker_still_finishes_without_a_deadlock():
+    fake = FakeClient(fits={"a": 70, "b": 60})
+    resp = rank_candidates(request([cand("a"), cand("b")]), fake, workers=1)
+    assert [r.candidate_id for r in resp.ranking] == ["a", "b"]
