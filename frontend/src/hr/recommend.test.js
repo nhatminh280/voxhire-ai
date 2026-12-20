@@ -12,7 +12,7 @@ const mk = (scores, extra = {}) => {
   }
 }
 
-test('no api is configured yet', () => assert.equal(RECOMMEND_API, null))
+test('the panel asks the recommendations route', () => assert.equal(RECOMMEND_API, '/recommendations'))
 
 test('ranks by furthest round then its score', () => {
   const a = mk([90])
@@ -52,7 +52,7 @@ test('k limits the list', () => {
 test('no api → scores without calling fetcher', async () => {
   let called = 0
   const cs = [mk([80])]
-  const r = await topCandidates({ cases: cs, position: 'backend dev', fetcher: async () => { called++ } })
+  const r = await topCandidates({ cases: cs, position: 'backend dev', api: null, fetcher: async () => { called++ } })
   assert.equal(called, 0)
   assert.equal(r.source, 'scores')
   assert.deepEqual(r.items, rankByScores(cs, 'backend dev'))
@@ -80,4 +80,26 @@ test('unknown ids are dropped', async () => {
   assert.equal(r.items[0].score, 80)
   assert.deepEqual(r.items[0].reasons, ['fit'])
   assert.equal(r.items[0].stage_order, 2)
+})
+
+test('an answer with no known case falls back to scores', async () => {
+  const cs = [mk([80]), mk([60, 65])]
+  const r = await topCandidates({
+    cases: cs, position: 'backend dev', api: '/recommendations',
+    fetcher: async () => ({ items: [{ case_id: 'gone', score: 90, reasons: [] }], pending: false }),
+  })
+  assert.equal(r.source, 'scores')
+  assert.deepEqual(r.items, rankByScores(cs, 'backend dev'))
+})
+
+test('pending, computed_at and at most 3 reasons come through', async () => {
+  const c = mk([70])
+  const r = await topCandidates({
+    cases: [c], position: 'backend dev', api: '/recommendations',
+    fetcher: async () => ({ items: [{ case_id: c.id, score: 81, reasons: ['a', 'b', 'c', 'd', 5] }], pending: true, computed_at: '2026-12-20T10:00:00Z' }),
+  })
+  assert.equal(r.source, 'ai')
+  assert.equal(r.pending, true)
+  assert.equal(r.computed_at, '2026-12-20T10:00:00Z')
+  assert.deepEqual(r.items[0].reasons, ['a', 'b', 'c'])
 })

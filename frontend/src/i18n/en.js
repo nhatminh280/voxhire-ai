@@ -33,7 +33,7 @@ export default {
     },
     top: {
       title: 'Top candidates', empty: 'No candidate of this position has a score yet.', reached: 'score from {phase}',
-      byScores: 'Ranked by the score of the furthest round each candidate reached.', byAi: 'AI recommendation.',
+      byScores: 'Ranked by the score of the furthest round each candidate reached.', byAi: 'AI suggestion. HR makes the decision.', byAiPending: 'AI suggestion, being updated with the latest results. HR makes the decision.',
     },
     upcoming: { title: 'Next 7 days', empty: 'Nothing scheduled in the next 7 days.' },
     pos: {
@@ -82,6 +82,7 @@ export default {
     cannot_invite_from_skipped: 'This phase is skipped; restore it before inviting.',
     case_completed: 'This case is completed and can no longer be changed.',
     case_not_draft: 'This case is no longer a draft.',
+    ai_off: 'AI suggestions are turned off on this server.',
     case_not_found: 'Case not found.',
     chunk_index_out_of_range: 'The recording part is out of order.',
     chunk_too_large: 'The recording part is too large.',

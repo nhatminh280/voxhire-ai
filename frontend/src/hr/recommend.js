@@ -1,16 +1,17 @@
 // Top candidates of a position for the HR overview.
 //
-// Today the list is ranked from the round scores the case list already carries (source 'scores'). It is the
-// seam for the AI recommendation: once the backend serves it, set RECOMMEND_API to its path and the panel asks
+// The panel asks the backend for the AI recommendation of the position (backend/app/recommend.py, #89):
 //
 //   GET /api{RECOMMEND_API}?position=<normalised position>&k=<k>
-//   → { items: [{ case_id: string, score: number (0–100), reasons: string[] }] }   (best first)
+//   → { items: [{ case_id: string, score: number (0–100), reasons: string[] }], computed_at, pending }   (best first)
 //
 // Each answer item is joined with its case from the list (unknown ids are dropped) and keeps the API's order
-// (source 'ai'). Any error falls back to the score ranking, so the panel never breaks on the API.
+// (source 'ai'; pending = the backend is ranking newer data). Any error, or an answer with no known case, falls back
+// to the ranking by round scores the case list already carries (source 'scores'), so the panel never breaks on the API.
 import { hasFailedRound, positionKey } from './metrics.js'
 
-export const RECOMMEND_API = null
+export const RECOMMEND_API = '/recommendations'
+const MAX_REASONS = 3
 
 const scored = (c) => (c.sessions || []).filter((s) => typeof s.score === 'number').sort((a, b) => a.order - b.order)
 const eligible = (c) => (c.completed_at ? c.final_decision === 'hire' : !hasFailedRound(c))
@@ -42,8 +43,10 @@ export async function topCandidates({ cases, position, k = 5, fetcher, api = REC
       const res = await fetcher(`${api}?position=${encodeURIComponent(position)}&k=${k}`)
       const byId = new Map(cases.map((c) => [c.id, c]))
       const items = (res?.items || []).filter((x) => byId.has(x.case_id)).slice(0, k)
-        .map((x) => itemOf(byId.get(x.case_id), { score: x.score, reasons: Array.isArray(x.reasons) ? x.reasons : [] }))
-      return { source: 'ai', items }
+        .map((x) => itemOf(byId.get(x.case_id), {
+          score: x.score, reasons: Array.isArray(x.reasons) ? x.reasons.filter((r) => typeof r === 'string').slice(0, MAX_REASONS) : [],
+        }))
+      if (items.length) return { source: 'ai', items, pending: !!res.pending, computed_at: res.computed_at || null }
     } catch {
       // fall through to the score ranking
     }
