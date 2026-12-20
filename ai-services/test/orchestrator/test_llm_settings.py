@@ -82,7 +82,8 @@ def test_shipped_config_is_valid():
         r = s.for_agent(name)
         assert (r.model, r.temperature, r.extra_body) == (
             "google/gemma-4-31b-it", 0,
-            {"reasoning": {"enabled": False}, "provider": {"ignore": ["inworld", "modal", "modelrun", "nextbit", "coreweave"]}})
+            {"reasoning": {"enabled": False},
+             "provider": {"sort": "throughput", "ignore": ["inworld", "modal", "modelrun", "nextbit", "coreweave"]}})
     assert s.for_agent("interview").timeout_s == 10
     for name in ("planning", "assignment", "coding_assistant"):
         assert s.for_agent(name).timeout_s == 60
