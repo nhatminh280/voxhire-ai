@@ -2,14 +2,14 @@
 export default {
   common: {
     ok: 'OK',
-    save: 'Save', cancel: 'Cancel', close: 'Close', back: 'Back', next: 'Next', loading: 'Loading…',
-    language: 'Language', langToggle: 'Switch language',
+    save: 'Save', cancel: 'Cancel', close: 'Close', back: 'Back', loading: 'Loading…',
+    langToggle: 'Switch language',
     retry: 'Retry', reload: 'Reload', tryAgain: 'Try again', copy: 'copy', copied: 'copied',
   },
   nav: {
     overview: 'Overview', home: 'VoxHire — go to the overview', main: 'Main',
     accountSettings: 'Account settings',
-    candidates: 'Candidates', new: 'New', bank: 'Question bank', account: 'Account', signOut: 'Sign out', mailInbox: 'Mail inbox ↗',
+    candidates: 'Candidates', bank: 'Question bank', account: 'Account', signOut: 'Sign out', mailInbox: 'Mail inbox ↗',
   },
   dash: {
     cohort: 'Candidates added in the last {days} days', cohortAll: 'All candidates',

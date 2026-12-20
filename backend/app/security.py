@@ -32,10 +32,6 @@ def sha256(s: str) -> str:
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def new_invite_token() -> str:
-    return secrets.token_urlsafe(32)
-
-
 def encode(payload: dict, minutes: int) -> str:
     p = dict(payload)
     p["exp"] = datetime.now(timezone.utc) + timedelta(minutes=minutes)

@@ -2,14 +2,14 @@
 export default {
   common: {
     ok: 'OK',
-    save: 'Lưu', cancel: 'Hủy', close: 'Đóng', back: 'Quay lại', next: 'Tiếp theo', loading: 'Đang tải…',
-    language: 'Ngôn ngữ', langToggle: 'Đổi ngôn ngữ',
+    save: 'Lưu', cancel: 'Hủy', close: 'Đóng', back: 'Quay lại', loading: 'Đang tải…',
+    langToggle: 'Đổi ngôn ngữ',
     retry: 'Thử lại', reload: 'Tải lại', tryAgain: 'Thử lại', copy: 'sao chép', copied: 'đã chép',
   },
   nav: {
     overview: 'Tổng quan', home: 'VoxHire — về trang tổng quan', main: 'Điều hướng chính',
     accountSettings: 'Cài đặt tài khoản',
-    candidates: 'Ứng viên', new: 'Tạo mới', bank: 'Ngân hàng câu hỏi', account: 'Tài khoản', signOut: 'Đăng xuất', mailInbox: 'Hộp thư ↗',
+    candidates: 'Ứng viên', bank: 'Ngân hàng câu hỏi', account: 'Tài khoản', signOut: 'Đăng xuất', mailInbox: 'Hộp thư ↗',
   },
   dash: {
     cohort: 'Tính trên ứng viên được thêm trong {days} ngày qua', cohortAll: 'Tính trên toàn bộ ứng viên',
