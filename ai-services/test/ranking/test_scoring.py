@@ -28,7 +28,7 @@ def s(cid, interview=None, oa=None, cv_fit=None, stage=None, **kw):
 
 
 def test_default_weights_sum_to_one():
-    assert W == pytest.approx({"interview": 0.45, "oa": 0.15, "cv_fit": 0.40})
+    assert W == pytest.approx({"interview": 0.55, "oa": 0.20, "cv_fit": 0.25})
 
 
 def test_weights_are_normalised():
@@ -37,14 +37,14 @@ def test_weights_are_normalised():
 
 
 def test_score_is_the_weighted_mean():
-    assert base_score(s("a", 0.8, 0.6, 0.9), W) == pytest.approx(0.45 * 0.8 + 0.15 * 0.6 + 0.40 * 0.9)
+    assert base_score(s("a", 0.8, 0.6, 0.9), W) == pytest.approx(0.55 * 0.8 + 0.20 * 0.6 + 0.25 * 0.9)
 
 
 def test_a_missing_component_shares_its_weight_never_counts_as_zero():
     full = base_score(s("a", 0.8, 0.6, 0.9), W)
     no_oa = base_score(s("a", 0.8, None, 0.9), W)
-    assert no_oa == pytest.approx((0.45 * 0.8 + 0.40 * 0.9) / 0.85)
-    assert no_oa > full - 0.05  # a zero would drop it by 0.09 (0.15 * 0.6)
+    assert no_oa == pytest.approx((0.55 * 0.8 + 0.25 * 0.9) / 0.80)
+    assert no_oa > full - 0.05  # a zero would drop it by 0.12 (0.20 * 0.6)
 
 
 def test_nothing_present_scores_zero():

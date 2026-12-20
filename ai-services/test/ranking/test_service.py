@@ -28,11 +28,11 @@ def test_the_default_formula_orders_the_batch():
     fake = FakeClient(fits={"a": 80, "b": 60, "c": 90})
     req = request([cand("a", interview=80, oa=60), cand("b", interview=70, oa=70), cand("c", interview=50, oa=90)])
     resp = rank_candidates(req, fake)
-    # a: .45*.8+.15*.6+.40*.8=.77  b: .45*.7+.15*.7+.40*.6=.66  c: .45*.5+.15*.9+.40*.9=.72
+    # a: .55*.8+.20*.6+.25*.8=.76  b: .55*.7+.20*.7+.25*.6=.675  c: .55*.5+.20*.9+.25*.9=.68 (c ahead of b by the unrounded score)
     assert ids(resp) == ["a", "c", "b"]
-    assert [r.score_100 for r in resp.ranking] == [77, 72, 66]
+    assert [r.score_100 for r in resp.ranking] == [76, 68, 68]
     assert [r.rank for r in resp.ranking] == [1, 2, 3]
-    assert resp.meta.weights_used == {"interview": 0.45, "oa": 0.15, "cv_fit": 0.4}
+    assert resp.meta.weights_used == {"interview": 0.55, "oa": 0.20, "cv_fit": 0.25}
     assert resp.meta.school_applied is False
 
 
@@ -144,7 +144,7 @@ def test_a_failed_cv_read_drops_the_component_and_shares_its_weight():
     resp = rank_candidates(request(cands), FakeClient(fits=fits, fail=[("f", "c3")]))
     by = {r.candidate_id: r for r in resp.ranking}
     assert "cv_fit_missing" in by["c3"].flags and by["c3"].components.cv_fit is None and by["c3"].cv_fit.score is None
-    assert by["c3"].score_100 == 80  # (0.45*.8 + 0.15*.8)/0.60, never pulled down by a zero
+    assert by["c3"].score_100 == 80  # (0.55*.8 + 0.20*.8)/0.75, never pulled down by a zero
     assert all("cv_fit_missing" not in r.flags for r in resp.ranking if r.candidate_id != "c3")
 
 
