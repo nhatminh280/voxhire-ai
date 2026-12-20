@@ -11,11 +11,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api.assignment_router import router as assignment_router
 from app.api.bridge_router import close_analyze_pool, router as bridge_router
-from app.api.hr_assist_router import router as hr_assist_router
 from app.config import settings
-from app.mcp.assignment_tools import mcp as assignment_mcp
 from app.mcp.interview_tools import mcp
 from app.orchestrator.config import check_code_review_env
 from app.observability import setup_observability
@@ -36,23 +33,17 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     lifespan=lifespan,
     title="VoxHire AI Services",
-    description="Planning Agent (REST) + Interview Agent tools (MCP)",
+    description="The backend's AI bridge (REST) + Interview Agent tools (MCP)",
     version="0.1.0",
 )
 
-# REST endpoints cho backend
-app.include_router(assignment_router)
-app.include_router(hr_assist_router)
+# REST endpoints for the backend
 app.include_router(bridge_router)
 
 # MCP server mount — the Interview Agent uses the SSE transport at /mcp/sse.
 # The child app is already mounted at /mcp, so keep FastMCP's internal mount
 # path at root. Passing /mcp here makes the SSE message endpoint /mcp/mcp/messages.
 app.mount("/mcp", mcp.sse_app(mount_path="/"))
-
-# Assignment Agent MCP tools (enable/disable the in-machine coding assistant),
-# mounted on a separate path so its SSE message endpoint stays /assignment-mcp/messages.
-app.mount("/assignment-mcp", assignment_mcp.sse_app(mount_path="/"))
 
 
 @app.get("/health")

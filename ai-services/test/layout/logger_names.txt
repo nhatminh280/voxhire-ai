@@ -1,6 +1,3 @@
-app.agents.assignment.agent
-app.agents.assignment.domain.tools
-app.agents.hr_assist.agent
 app.agents.inspector.agent
 app.agents.inspector.domain.tools
 app.agents.interview.orchestrator_path
@@ -8,13 +5,10 @@ app.agents.interview.room_counter
 app.agents.interview_core.agent
 app.agents.interview_core.guard
 app.agents.planning.agent
-app.api.assignment_router
-app.api.hr_assist_router
 app.asr_fix.fixer
 app.asr_fix.guard
 app.contracts
 app.infra.backend_client
-app.infra.pdf
 app.infra.tts
 app.observability
 app.orchestrator.adapters.live.inspector
