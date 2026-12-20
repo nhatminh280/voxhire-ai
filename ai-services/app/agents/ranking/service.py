@@ -107,7 +107,8 @@ def _read_all(
         if w.cand.stored is not None:
             return
         cid = w.cand.candidate_id
-        if not w.cand.cv_text.strip():
+        if not w.cand.cv_text.strip():  # nothing to read, but the school flag is raised as before
+            mask(w, None)
             return
         sch, _err = reading.read_school(client, w.cand, criteria, interview_id=f"{run_id}-s-{cid}")
         mask(w, sch)
