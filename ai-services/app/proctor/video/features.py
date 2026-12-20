@@ -1,7 +1,7 @@
 """Per-frame features for the server-side proctor check (MediaPipe Tasks in IMAGE mode + onnxruntime).
 
 MediaPipe runs on the CPU. The phone model runs on the GPU when PROCTOR_PHONE_DEVICE=cuda and the image has
-onnxruntime-gpu (docker-compose.gpu.yml), otherwise on the CPU.
+onnxruntime-gpu (the AI image's default, ORT_GPU=1), otherwise on the CPU.
 
 Three models, fetched at image build by scripts/fetch_vision_models.py (Apache 2.0, never committed):
   - FaceLandmarker (num_faces=1, blendshapes and transformation matrix on): head pose and eye direction;

@@ -24,10 +24,10 @@ COPY ai-services/requirements.txt .
 # Slow or flaky networks (the home server's Wi-Fi): pip keeps what it downloaded in a BuildKit cache mount, so a
 # retried build resumes instead of starting over (the cache is not part of the image); 120 s timeout, 10 retries.
 RUN --mount=type=cache,target=/root/.cache/pip env -u PIP_NO_CACHE_DIR pip install --timeout 120 --retries 10 -r requirements.txt
-# ORT_GPU=1 (docker-compose.gpu.yml): the same onnxruntime version with CUDA, plus the CUDA / cuDNN wheels it loads, so
-# the proctor phone model can run on an NVIDIA GPU (PROCTOR_PHONE_DEVICE=cuda). It still runs every model on the CPU when
-# no GPU is passed in. About 3 GB larger.
-ARG ORT_GPU=0
+# ORT_GPU=1 (the default; the server has an NVIDIA GPU): the same onnxruntime version with CUDA, plus the CUDA / cuDNN
+# wheels it loads, so the proctor phone model runs on the GPU (PROCTOR_PHONE_DEVICE=cuda). It still runs every model on
+# the CPU when no GPU is passed in. About 3 GB larger; --build-arg ORT_GPU=0 for the CPU-only wheel.
+ARG ORT_GPU=1
 RUN --mount=type=cache,target=/root/.cache/pip if [ "$ORT_GPU" = "1" ]; then \
       ORT="$(pip show onnxruntime | sed -n 's/^Version: //p')" && pip uninstall -y onnxruntime \
       && env -u PIP_NO_CACHE_DIR pip install --timeout 120 --retries 10 "onnxruntime-gpu[cuda,cudnn]==$ORT"; \

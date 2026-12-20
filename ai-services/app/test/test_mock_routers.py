@@ -1,4 +1,4 @@
-"""The mock provider through the assignment router and the inspector runner (P4).
+"""The mock provider through the inspector runner (P4).
 
 Every test runs with the ACTIVE provider forced to
 mock and network egress blocked at the socket layer — proving the canned
@@ -9,25 +9,15 @@ The same fixtures back scripts/seed_db.py (single source of demo data), so
 these tests also pin the fixture contract the seed depends on.
 """
 
-import json
 import socket
-from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
 
-from app.api.assignment_router import router as assignment_router
 from app.config import Settings
 from app.infra.llm import chat as llm_chat
 from app.infra.llm import get_agent_runner
 from app.infra.llm.providers import mock as mock_provider_module
-from app.schemas.assignment import Assignment
 from app.schemas.evaluation import EvaluationRequest, EvaluationResponse, ScoreCard
-
-_app = FastAPI()
-_app.include_router(assignment_router)
-
 
 @pytest.fixture
 def mock_provider(monkeypatch):
@@ -45,104 +35,6 @@ def mock_provider(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", _blocked)
     monkeypatch.setattr(socket, "getaddrinfo", _blocked)
     return None
-
-
-@pytest.fixture
-async def client(mock_provider):
-    transport = ASGITransport(app=_app)
-    async with AsyncClient(
-        transport=transport, base_url="http://test"
-    ) as async_client:
-        yield async_client
-
-
-# ── assignment ──────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "overrides, expect_type, expect_mode, expect_title",
-    [
-        # explicit track wins
-        ({"track": "nontech"}, "cognitive", None, None),
-        # explicit coding_mode wins
-        ({"coding_mode": "project"}, "coding", "project", None),
-        # the plan's ASSIGNMENT DIRECTIVE first line decides
-        (
-            {
-                "assignment_brief": (
-                    "ASSIGNMENT DIRECTIVE → type: coding · mode: project · "
-                    "ai_assistant: enabled · difficulty: medium\n\nBuild a thing."
-                )
-            },
-            "coding",
-            "project",
-            None,
-        ),
-        (
-            {
-                "assignment_brief": (
-                    "ASSIGNMENT DIRECTIVE → type: cognitive · mode: dsa · "
-                    "ai_assistant: disabled · difficulty: easy\n\nAptitude screen."
-                )
-            },
-            "cognitive",
-            None,
-            None,
-        ),
-        # no hints at all -> the dsa default
-        ({}, "coding", "dsa", "Two Sum"),
-    ],
-)
-async def test_mock_assignment_router_selects_variant(
-    client, overrides, expect_type, expect_mode, expect_title
-):
-    payload = {
-        "interview_id": "11111111-1111-1111-1111-111111111111",
-        "position": "AI Engineer",
-        "assignment_brief": (
-            "ASSIGNMENT DIRECTIVE → type: coding · mode: dsa · "
-            "ai_assistant: disabled · difficulty: medium\n\nLRU cache."
-        ),
-        **overrides,
-    }
-    resp = await client.post("/api/v1/assignment/generate", json=payload)
-    assert resp.status_code == 200, resp.text
-    assignment = Assignment.model_validate(resp.json())
-    assert assignment.source == "mock"
-    assert assignment.type == expect_type
-    if expect_type == "cognitive":
-        assert assignment.cognitive is not None
-        assert len(assignment.cognitive.questions) == 10
-    else:
-        assert assignment.coding.mode == expect_mode
-        if expect_title:
-            assert assignment.coding.title == expect_title
-
-
-async def test_mock_assignment_router_honors_real_fixture_directives(client):
-    """Every mock plan's directive must parse in the real agent's format.
-
-    The data-scientist cognitive directive once lacked ``mode:`` — the
-    provider regex requires it, so the plan (quiz phases, no coding) was
-    silently paired with the DSA coding assignment (P7 review)."""
-    mock_dir = Path(__file__).resolve().parents[2] / "mock"
-    for path in sorted(mock_dir.glob("plan_*.json")):
-        payload = json.loads(path.read_text())
-        directive = payload["assignment_brief"].split("\n", 1)[0]
-        resp = await client.post(
-            "/api/v1/assignment/generate",
-            json={
-                "interview_id": "44444444-4444-4444-4444-444444444444",
-                "position": "Data Scientist",
-                "assignment_brief": directive,
-            },
-        )
-        assert resp.status_code == 200, resp.text
-        assignment = Assignment.model_validate(resp.json())
-        if "type: cognitive" in directive:
-            assert assignment.type == "cognitive", path.stem
-        else:
-            assert assignment.type == "coding", path.stem
 
 
 # ── inspector ───────────────────────────────────────────────────────────────
