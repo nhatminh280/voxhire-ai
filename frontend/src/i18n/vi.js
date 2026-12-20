@@ -33,7 +33,7 @@ export default {
     },
     top: {
       title: 'Ứng viên nổi bật', empty: 'Vị trí này chưa có ứng viên nào có điểm.', reached: 'điểm vòng {phase}',
-      byScores: 'Xếp theo điểm ở vòng xa nhất mà ứng viên đã tới.', byAi: 'Gợi ý từ AI.',
+      byScores: 'Xếp theo điểm ở vòng xa nhất mà ứng viên đã tới.', byAi: 'Gợi ý từ AI, quyết định vẫn do HR.', byAiPending: 'Gợi ý từ AI, đang cập nhật theo kết quả mới. Quyết định vẫn do HR.',
     },
     upcoming: { title: 'Lịch 7 ngày tới', empty: 'Chưa có lịch nào trong 7 ngày tới.' },
     pos: {
@@ -82,6 +82,7 @@ export default {
     cannot_invite_from_skipped: 'Giai đoạn này đã bị bỏ qua; hãy khôi phục trước khi mời.',
     case_completed: 'Hồ sơ đã hoàn tất, không thể thay đổi nữa.',
     case_not_draft: 'Hồ sơ này không còn ở trạng thái nháp.',
+    ai_off: 'Máy chủ này chưa bật gợi ý từ AI.',
     case_not_found: 'Không tìm thấy hồ sơ.',
     chunk_index_out_of_range: 'Phần ghi hình không đúng thứ tự.',
     chunk_too_large: 'Phần ghi hình quá lớn.',

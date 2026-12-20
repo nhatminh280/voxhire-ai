@@ -129,14 +129,14 @@ export function TopCandidates({ cases, pagePosition }) {
                     {it.phase_scores.map((p) => `P${p.order} ${p.score}`).join(' · ')}
                     {it.stage_order && ` · ${t('dash.top.reached', { phase: t(`phase.${ROUND_TYPE[it.stage_order]}`) })}`}
                   </div>
-                  {it.reasons.length > 0 && <ul className="top-reasons small">{it.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+                  {it.reasons.length > 0 && <ul className="top-reasons small">{it.reasons.map((r, j) => <li key={j}>{r}</li>)}</ul>}
                 </div>
                 <b className="top-score num">{it.score}</b>
               </li>
             ))}
           </ol>
         )}
-      {res && <p className="small muted-2 mt-8">{res.source === 'ai' ? t('dash.top.byAi') : t('dash.top.byScores')}</p>}
+      {res && <p className="small muted-2 mt-8">{res.source === 'ai' ? t(res.pending ? 'dash.top.byAiPending' : 'dash.top.byAi') : t('dash.top.byScores')}</p>}
     </Card>
   )
 }

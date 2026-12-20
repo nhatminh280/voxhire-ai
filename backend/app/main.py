@@ -10,7 +10,7 @@ from sqlalchemy import select
 from . import bank, config, events, services
 from .db import Base, SessionLocal, engine
 from .entities import User
-from .routes import auth, candidate, hr, orchestrator, reports, room
+from .routes import auth, candidate, hr, orchestrator, recommendations, reports, room
 from .security import hash_password, verify_password
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -63,7 +63,8 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="VoxHire", lifespan=lifespan)
-for r in (auth.router, hr.router, hr.sse, candidate.router, room.router, reports.router, reports.media, orchestrator.router):
+for r in (auth.router, hr.router, hr.sse, candidate.router, room.router, reports.router, reports.media, orchestrator.router,
+          recommendations.router):
     app.include_router(r)
 
 
