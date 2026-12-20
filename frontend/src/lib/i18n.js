@@ -1,5 +1,4 @@
 // Home-grown EN/VI i18n core. Pure JS (no React, no browser globals) so node:test can import it.
-export const LANGS = ['en', 'vi']
 
 export const normLang = (x) => (typeof x === 'string' && x.trim().toLowerCase().startsWith('vi') ? 'vi' : 'en')
 

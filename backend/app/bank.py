@@ -9,7 +9,6 @@ from . import config
 from .entities import Problem, QuestionSet
 
 log = logging.getLogger("bank")
-SECRET_KEYS = ("reference_solution", "answer", "explanation")
 
 
 def sync(db) -> dict:
