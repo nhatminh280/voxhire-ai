@@ -1,7 +1,6 @@
-// What the face does, shared by the 2D and the 3D face so that a comparison between them is about drawing cost only.
-// Layers, as the references for friendly characters advise: eyes (blink, look, squint), brows, mouth (open + vowel shape),
-// head (tilt, nod, float), body (torso sways a beat behind the head, paws gesture), ears and tail (ears perk, droop and flick;
-// the tail wags on a spring, `ant`), all from a few inputs:
+// What the face does. Layers: eyes (blink, look), brows, mouth (open + vowel shape), head (tilt, nod, float), hands (clasped,
+// lifting on stress, one at the chin while thinking), ear-cups (they move out while listening and twitch now and then) and the
+// antenna (`ant`, on a spring), all from a few inputs:
 // the state (speaking / listening / thinking / idle), the loudness and tone of the AI's voice, the candidate's mic level.
 const clamp01 = (x) => Math.max(0, Math.min(1, x))
 const ease = (cur, target, dt, tau) => cur + (target - cur) * (1 - Math.exp(-dt / tau))
@@ -13,9 +12,9 @@ const LOOK = { speaking: [0.35, 0.2, 1.5, 3.5], listening: [0.12, 0.08, 2, 4], i
 export function createBrain() {
   const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.25 : 1
   const pose = {
-    mouth: 0, width: 1, smile: 0.5, blink: 0, squint: 0, brow: 0.1, browAsym: 0, lookX: 0, lookY: 0,
-    tilt: 0, bob: 0, nod: 0, float: 0, sway: 0, ant: 0, eyeScale: 1, glow: 0.3, listen: 0, beat: 0,
-    handLX: 0, handLY: 0, handRX: 0, handRY: 0, earL: 0, earR: 0, tail: 0, voice: 0, dt: 0.016, tiltV: 0, squintAsym: 0, lidTopL: 0, lidTopR: 0, hmm: 0, speakOn: 0, chinHand: 0, think: 0, time: 0,
+    mouth: 0, width: 1, smile: 0.5, blink: 0, brow: 0.1, lookX: 0, lookY: 0,
+    tilt: 0, bob: 0, nod: 0, float: 0, sway: 0, ant: 0, eyeScale: 1, glow: 0.3, beat: 0,
+    handLX: 0, handLY: 0, handRX: 0, handRY: 0, earL: 0, earR: 0, voice: 0, dt: 0.016, tiltV: 0, hmm: 0, speakOn: 0, chinHand: 0, think: 0, time: 0,
   }
   const vel = { earL: 0, earR: 0, tilt: 0 }
   // under-damped spring (damping ratio c / (2 sqrt k) is about 0.4 to 0.5): overshoots a little, then settles
@@ -97,17 +96,11 @@ export function createBrain() {
       pose.time = t
       // calm, symmetrical faces: eyes always open and identical; the state shows in brows, mouth, gaze, tilt and colour
       pose.smile = ease(pose.smile, speaking ? 0.55 : listening ? 0.6 : thinking ? 0.1 : 0.45, dt, 0.2)
-      pose.squint = ease(pose.squint, 0, dt, 0.12)
-      pose.squintAsym = ease(pose.squintAsym, 0, dt, 0.15)
-      pose.lidTopR = ease(pose.lidTopR, 0, dt, 0.15)
-      pose.lidTopL = ease(pose.lidTopL, 0, dt, 0.15)
       pose.brow = ease(pose.brow, speaking ? 0.2 + 0.5 * pose.beat : listening ? 0.3 + 0.2 * listenLevel : thinking ? 0.5 : 0.15, dt, 0.1)
-      pose.browAsym = ease(pose.browAsym, 0, dt, 0.15)
       pose.eyeScale = ease(pose.eyeScale, listening ? 1.04 : 1, dt, 0.15)
       pose.hmm = ease(pose.hmm, thinking ? 1 : 0, dt, 0.2)
       pose.speakOn = ease(pose.speakOn, speaking ? 1 : 0, dt, 0.08)
       pose.think = ease(pose.think, thinking ? 1 : 0, dt, 0.15)
-      pose.listen = ease(pose.listen, listening ? 1 : 0, dt, 0.15)
       const glow = speaking ? 0.45 + 0.55 * level : listening ? 0.35 + 0.65 * listenLevel : thinking ? 0.5 + 0.5 * Math.sin(t * 4) : 0.3
       pose.glow = ease(pose.glow, glow, dt, 0.1)
 
@@ -125,14 +118,13 @@ export function createBrain() {
       pose.handRX = ease(pose.handRX, R[0] - REST_R[0], dt, rate)
       pose.handRY = ease(pose.handRY, R[1] - REST_R[1], dt, rate)
 
-      // ears: perked while listening, one up and one down while thinking, a bounce on stress, an occasional flick
+      // ear-cups: out while listening, one up and one down while thinking, a bounce on stress, an occasional flick
       if (t >= nextFlick) { flick = 1; flickSide = Math.random() < 0.5 ? -1 : 1; nextFlick = t + rand(4, 9) }
       flick *= Math.exp(-dt / 0.18)
       const earBase = listening ? 0.8 + 0.2 * listenLevel : thinking ? 0.1 : speaking ? 0.1 : 0
       spring('earL', earBase + pose.beat * 0.25 + (thinking ? 0.45 : 0) - (flickSide < 0 ? flick * 0.7 : 0), dt)
       spring('earR', earBase + pose.beat * 0.25 - (thinking ? 0.5 : 0) - (flickSide > 0 ? flick * 0.7 : 0), dt)
       pose.voice = ease(pose.voice, speaking ? level : listening ? listenLevel * 0.8 : 0, dt, 0.08)
-      pose.tail = Math.sin(t * 2.2) * (speaking ? 0.6 : listening ? 0.12 : thinking ? 0.05 : 0.3) * calm
       return pose
     },
   }
