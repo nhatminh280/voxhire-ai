@@ -44,6 +44,7 @@ MAX_CANDIDATES = 200          # ai-services limits (agents/ranking/models.py)
 MAX_CV_CHARS = 50_000
 MAX_JD_CHARS = 100_000
 MAX_NOTE_CHARS = 2000
+MAX_POSITION_CHARS = 200
 CRITERIA = {"school": {"enabled": False}, "custom": {"enabled": False}}  # no criteria saved: the AI's defaults
 # what CRITERIA means, shown to HR (ai-services agents/ranking/models.py)
 DEFAULTS = {"weights": {"interview": 0.55, "oa": 0.2, "cv_fit": 0.25},
@@ -154,14 +155,14 @@ def _candidate(c: Case) -> dict:
     names = [c.candidate_name, c.candidate.full_name if c.candidate else None]
     return {"candidate_id": c.id, "cv_text": scrub(c.cv_text, names)[:MAX_CV_CHARS],
             "oa": {"score": _score(oa) if oa else None}, "interview": interview,
-            "hr_note": (last.hr_evaluation or "")[:MAX_NOTE_CHARS] if last is not None else ""}
+            "hr_note": scrub(last.hr_evaluation, names)[:MAX_NOTE_CHARS] if last is not None else ""}
 
 
 def _jd(cases: list[Case]) -> dict:
     """The batch's JD: the one of the latest case that has one."""
     with_jd = [c for c in cases if (c.jd_text or "").strip()]
     src = max(with_jd or cases, key=lambda c: c.created_at)
-    return {"position": src.position or "", "text": (src.jd_text or "")[:MAX_JD_CHARS],
+    return {"position": (src.position or "")[:MAX_POSITION_CHARS], "text": (src.jd_text or "")[:MAX_JD_CHARS],
             "language": src.language if src.language in ("en", "vi") else "en"}
 
 
@@ -188,16 +189,21 @@ def criteria_of(db, key: str) -> dict:
     return row.detail["criteria"] if row else CRITERIA
 
 
+def _shown(criteria: dict | None) -> dict | None:
+    return DEFAULTS if criteria == CRITERIA else criteria
+
+
 def criteria_view(db, key: str) -> dict:
     row = _criteria_row(db, key)
-    return {"position": key, "criteria": row.detail["criteria"] if row else DEFAULTS, "defaults": DEFAULTS,
-            "is_default": row is None, "updated_at": sv.iso(row.at) if row else None,
-            "updated_by": row.actor if row else None}
+    crit = row.detail["criteria"] if row else CRITERIA
+    return {"position": key, "criteria": _shown(crit), "defaults": DEFAULTS, "is_default": crit == CRITERIA,
+            "updated_at": sv.iso(row.at) if row else None, "updated_by": row.actor if row else None}
 
 
 def save_criteria(db, key: str, criteria: dict, actor: str) -> bool:
-    """Store HR's criteria (validated by the route) and rank again with them. True when a job runs."""
-    log(db, "ranking_criteria", actor=actor, position=key, criteria=criteria)
+    """Store HR's criteria (validated by the route) and rank again with them. The defaults are stored as CRITERIA, so
+    going back to them asks the AI exactly as before. True when a job runs."""
+    log(db, "ranking_criteria", actor=actor, position=key, criteria=CRITERIA if criteria == DEFAULTS else criteria)
     db.commit()
     return request(key, actor=actor)
 
@@ -308,6 +314,11 @@ def run_job(key: str, actor: str = "system", force: bool = False) -> None:
             if not rows:
                 _failed[key] = (h, _clock())
                 logger.warning("ranking %s failed (%s)", key, detail or ("timeout" if slow else "unavailable"))
+                with _lock:
+                    asked = key in _again
+                    _again.discard(key)
+                if asked and _current_hash(key) != h:  # the inputs changed during the call: try those
+                    continue
                 return
             _failed.pop(key, None)
             sv.events.publish("recommendations_ready", position=key)
@@ -379,7 +390,7 @@ def ranking(db, key: str) -> dict:
     ids = {r["candidate_id"] for r in rows}
     meta = _dict(last.detail.get("meta"))
     return {"position": key, "items": [_full_item(r, i + 1, ids) for i, r in enumerate(rows)],
-            "meta": {k: meta.get(k) for k in META_KEYS}, "criteria": last.detail.get("criteria"),
+            "meta": {k: meta.get(k) for k in META_KEYS}, "criteria": _shown(last.detail.get("criteria")),
             "criteria_changed": last.detail.get("criteria") != crit,
             "computed_at": last.detail.get("computed_at"), "pending": running(key)}
 
@@ -416,9 +427,10 @@ def compare(db, key: str, case_a: str, case_b: str, actor: str = "hr") -> dict:
             cand["stored"] = _reading(rows[cand["candidate_id"]])
     stages = [t.order for t in map(_last_talk, cases) if t is not None]
     req = {"jd": _jd(cases), "criteria": crit, "a": a, "b": b, "final_stage": max(stages) if stages else None}
-    data, _, _ = evaluator._bridge_detail(COMPARE_PATH, req, COMPARE_BRIDGE_TIMEOUT)
+    db.rollback()  # no transaction stays open during the AI call
+    data, _, detail = evaluator._bridge_detail(COMPARE_PATH, req, COMPARE_BRIDGE_TIMEOUT)
     if not data or data.get("winner") not in ("A", "B", "tie"):
-        raise NoAnswer(503, "ranking_unavailable")
+        raise NoAnswer(503, "busy" if detail == "busy" else "ranking_unavailable")
     result = {"winner": data["winner"], "components": _dict(data.get("components")),
               "reasons": [x for x in data.get("reasons") or [] if isinstance(x, str)],
               "confidence": data.get("confidence") if data.get("confidence") in ("high", "medium", "low") else "low",
