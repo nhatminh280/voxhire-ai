@@ -12,6 +12,7 @@ import { proctoringOn } from '../lib/phase.js'
 import { useProctoring } from '../lib/proctor.js'
 import { useRecorder } from '../lib/recorder.js'
 import { farewellDone, statusKey } from '../lib/voiceEnd.js'
+import { AgentFace } from '../avatar/AiFace.jsx'
 import { CallControls, useLiveKit } from '../components/CallStage.jsx'
 import { Button, Pill, Spinner } from '../components/ui.jsx'
 import { useT } from '../i18n/I18nProvider.jsx'
@@ -211,9 +212,11 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
         ) : (
           <div className="col gap-24">
             <div className="center col gap-16">
-              <div className={`speaking-orb ${aiState === 'speaking' ? 'on' : ''} ${aiState === 'listening' ? 'listen' : ''}`} style={aiState === 'listening' ? { '--lvl': level } : undefined}>
-                <span className="orb-core" />
-              </div>
+              <AgentFace room={room} state={aiState} listen={level} fallback={(
+                <div className={`speaking-orb ${aiState === 'speaking' ? 'on' : ''} ${aiState === 'listening' ? 'listen' : ''}`} style={aiState === 'listening' ? { '--lvl': level } : undefined}>
+                  <span className="orb-core" />
+                </div>
+              )} />
               <span className="caps">{stateText}</span>
               {agent.caption && <p className="assistant-line" aria-live="polite">{agent.caption}</p>}
             </div>
