@@ -545,3 +545,24 @@ a.phase-step:hover { text-decoration: none; }
 .doc-file { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 .doc-name { display: block; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.doc-name:hover { color: var(--primary-ink); }
+
+/* ranking page (/ranking) */
+.rank-warn { color: var(--human); }
+.rank-table td { vertical-align: top; }
+.rank-row.dim td { opacity: .55; }
+.rank-row.open td { border-bottom-color: transparent; }
+.rank-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.rank-why { color: var(--text-2); font-weight: 400; font-size: 13px; line-height: 18px; }
+.rank-detail td { background: var(--canvas-2); }
+.rank-detail-body { display: grid; grid-template-columns: minmax(160px, 1fr) 2fr; gap: 16px; }
+.rank-detail-body > :last-child { grid-column: 1 / -1; }
+.rank-parts { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; font-size: 13px; }
+.rank-parts dt { color: var(--muted); }
+.rank-parts dd { margin: 0; text-align: right; font-weight: 600; }
+.rank-skills { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rank-skills q { display: block; color: var(--text-2); font-style: italic; margin-top: 2px; }
+.rank-skill.evidenced { color: var(--ok); } .rank-skill.listed_only { color: var(--muted); } .rank-skill.absent { color: var(--danger); }
+.rank-side { border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px; }
+.rank-side.win { border-color: var(--ok-line); background: var(--ok-soft); }
+.rank-side h4 { margin: 0 0 8px; }
+@media (max-width: 900px) { .rank-detail-body { grid-template-columns: 1fr; } }

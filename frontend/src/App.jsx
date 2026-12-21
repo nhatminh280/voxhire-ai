@@ -12,6 +12,7 @@ const CaseSetup = lazy(() => import('./hr/CaseSetup.jsx'))
 const FinalReport = lazy(() => import('./hr/FinalReport.jsx'))
 const Bank = lazy(() => import('./hr/Bank.jsx'))
 const Account = lazy(() => import('./hr/Account.jsx'))
+const Ranking = lazy(() => import('./hr/Ranking.jsx'))
 const CandidateEntry = lazy(() => import('./candidate/CandidateEntry.jsx'))
 const RescheduleRequest = lazy(() => import('./candidate/RescheduleRequest.jsx'))
 const InterviewerJoin = lazy(() => import('./interviewer/InterviewerJoin.jsx'))
@@ -91,6 +92,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route element={<HrShell />}>
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/ranking" element={<Ranking />} />
           <Route path="/interviews" element={<CaseList />} />
           <Route path="/interviews/new" element={<CaseSetup />} />
           <Route path="/interviews/:id" element={<CaseSetup />} />
