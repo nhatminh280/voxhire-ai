@@ -1,4 +1,5 @@
-"""AI candidate ranking per position (#89 phase 1): a suggestion for the HR overview's "top candidates" panel.
+"""AI candidate ranking per position (#89): a suggestion for the HR overview's "top candidates" panel (phase 1), HR's
+criteria per position, the full stored ranking and the A/B compare (phase 2).
 
   GET /api/recommendations?position=&k=  ─▶ answer(): the last stored run of the position, never the AI itself
         │ inputs changed (hash) and no job running
@@ -9,7 +10,9 @@
 A batch is the cases of one position, keyed like the frontend does it (trim, collapse whitespace, lowercase, "-" when
 empty), with the frontend's rule (src/hr/recommend.js `eligible`): an open case without a failed round, or a closed one
 hired; and at least one scored round. No table of its own: each run is an activity_log row (detail = position, input
-hash, criteria sent, the AI's ranking and meta), and the latest one of a position is its stored result.
+hash, criteria sent, the AI's ranking and meta), and the latest one of a position is its stored result. HR's criteria
+are activity_log rows too ("ranking_criteria", the latest one of a position applies); they are part of the request, so
+new criteria make the stored run stale and start a job. A compare ("recommendation_compare") is logged the same way.
 
 The request carries no personal data: candidate_id is the case id, and the CV goes without the candidate's name, any
 e-mail address and any phone number. Integrity data is not sent. Ranking never writes a decision or a status.
@@ -32,6 +35,8 @@ from .entities import Activity, Case, PhaseSession, log, now
 logger = logging.getLogger("recommend")
 
 RANK_PATH = "/rank-candidates"
+COMPARE_PATH = "/compare-candidates"
+COMPARE_BRIDGE_TIMEOUT = 60.0  # seconds: ai-services gives up at 45 s (COMPARE_TIMEOUT_S)
 RANK_BRIDGE_TIMEOUT = 200.0   # seconds: ai-services gives up at 160 s (RANK_TIMEOUT_S); a batch of 100 takes tens of s
 FAILED_BACKOFF_S = 15 * 60    # the same inputs are not sent again by themselves this long after a failed run
 MAX_PASSES = 3                # AI calls of one job: inputs that change during a call are read once more after it
@@ -39,7 +44,12 @@ MAX_CANDIDATES = 200          # ai-services limits (agents/ranking/models.py)
 MAX_CV_CHARS = 50_000
 MAX_JD_CHARS = 100_000
 MAX_NOTE_CHARS = 2000
-CRITERIA = {"school": {"enabled": False}, "custom": {"enabled": False}}  # phase 1: the AI's default weights
+CRITERIA = {"school": {"enabled": False}, "custom": {"enabled": False}}  # no criteria saved: the AI's defaults
+# what CRITERIA means, shown to HR (ai-services agents/ranking/models.py)
+DEFAULTS = {"weights": {"interview": 0.55, "oa": 0.2, "cv_fit": 0.25},
+            "school": {"enabled": False, "top_schools": [], "boost": 0.04},
+            "custom": {"enabled": False, "text": "", "boost": 0.05}}
+META_KEYS = ("weights_used", "school_applied", "grader_versions", "warnings", "must_have", "must_have_source")
 INTERVIEW_TYPES = ("screening", "interview")
 
 _lock = threading.Lock()
@@ -127,10 +137,14 @@ def _grader(rep: dict) -> dict | None:
     return None
 
 
+def _last_talk(c: Case) -> PhaseSession | None:
+    talks = [s for s in c.sessions if s.type in INTERVIEW_TYPES and _score(s) is not None]
+    return max(talks, key=lambda s: s.order) if talks else None
+
+
 def _candidate(c: Case) -> dict:
     oa = next((s for s in c.sessions if s.type == "oa" and _score(s) is not None), None)
-    talks = [s for s in c.sessions if s.type in INTERVIEW_TYPES and _score(s) is not None]
-    last = max(talks, key=lambda s: s.order) if talks else None
+    last = _last_talk(c)
     interview = {"score": None}
     if last is not None:
         interview = {"score": _score(last), "stage": last.order}
@@ -143,17 +157,49 @@ def _candidate(c: Case) -> dict:
             "hr_note": (last.hr_evaluation or "")[:MAX_NOTE_CHARS] if last is not None else ""}
 
 
-def build_request(cases: list[Case]) -> dict:
-    """The /rank-candidates body of a batch. The JD is the one of the latest case that has one."""
+def _jd(cases: list[Case]) -> dict:
+    """The batch's JD: the one of the latest case that has one."""
     with_jd = [c for c in cases if (c.jd_text or "").strip()]
     src = max(with_jd or cases, key=lambda c: c.created_at)
-    jd = {"position": src.position or "", "text": (src.jd_text or "")[:MAX_JD_CHARS],
-          "language": src.language if src.language in ("en", "vi") else "en"}
-    return {"jd": jd, "criteria": CRITERIA, "candidates": [_candidate(c) for c in cases]}
+    return {"position": src.position or "", "text": (src.jd_text or "")[:MAX_JD_CHARS],
+            "language": src.language if src.language in ("en", "vi") else "en"}
+
+
+def build_request(cases: list[Case], criteria: dict = CRITERIA) -> dict:
+    """The /rank-candidates body of a batch."""
+    return {"jd": _jd(cases), "criteria": criteria, "candidates": [_candidate(c) for c in cases]}
 
 
 def input_hash(req: dict) -> str:
     return hashlib.sha256(json.dumps(req, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+# ─── criteria ───
+
+def _criteria_row(db, key: str) -> Activity | None:
+    return db.scalars(select(Activity).where(Activity.action == "ranking_criteria",
+                                             Activity.detail["position"].as_string() == key)
+                      .order_by(Activity.at.desc()).limit(1)).first()
+
+
+def criteria_of(db, key: str) -> dict:
+    """The criteria the position's ranking is asked with: the latest saved, else CRITERIA."""
+    row = _criteria_row(db, key)
+    return row.detail["criteria"] if row else CRITERIA
+
+
+def criteria_view(db, key: str) -> dict:
+    row = _criteria_row(db, key)
+    return {"position": key, "criteria": row.detail["criteria"] if row else DEFAULTS, "defaults": DEFAULTS,
+            "is_default": row is None, "updated_at": sv.iso(row.at) if row else None,
+            "updated_by": row.actor if row else None}
+
+
+def save_criteria(db, key: str, criteria: dict, actor: str) -> bool:
+    """Store HR's criteria (validated by the route) and rank again with them. True when a job runs."""
+    log(db, "ranking_criteria", actor=actor, position=key, criteria=criteria)
+    db.commit()
+    return request(key, actor=actor)
 
 
 # ─── stored runs ───
@@ -192,7 +238,7 @@ def _start(key: str, actor: str = "system", force: bool = False) -> None:
 def _current_hash(key: str) -> str | None:
     with sv.db_session() as db:
         cases = batch(db, key)
-        return input_hash(build_request(cases)) if cases else None
+        return input_hash(build_request(cases, criteria_of(db, key))) if cases else None
 
 
 def request(key: str, actor: str = "system", force: bool = False, h: str | None = None) -> bool:
@@ -235,7 +281,7 @@ def run_job(key: str, actor: str = "system", force: bool = False) -> None:
         while True:
             with sv.db_session() as db:
                 cases = batch(db, key)
-                req = build_request(cases) if cases else None
+                req = build_request(cases, criteria_of(db, key)) if cases else None
                 h = input_hash(req) if req else None
                 last = latest_run(db, key)
                 fresh = last is not None and last.detail.get("input_hash") == h
@@ -280,25 +326,105 @@ class NoAnswer(Exception):
         self.status, self.detail = status, detail
 
 
-def answer(db, key: str, k: int = 5) -> dict:
-    """The stored ranking of a position, limited to cases still in its batch. Starts a job when the inputs changed.
-    Raises NoAnswer (non-2xx: the panel keeps its score list) when no stored item is usable."""
+def _stored(db, key: str) -> tuple[Activity, list[dict], dict]:
+    """The latest run of a position, its entries for cases still in the batch, and the criteria now applying. Starts a
+    job when the inputs changed. Raises NoAnswer (non-2xx: the panel keeps its score list) when no entry is usable."""
     cases = batch(db, key)
     if not cases:
         raise NoAnswer(404, "no_candidates")
-    h = input_hash(build_request(cases))
+    crit = criteria_of(db, key)
+    h = input_hash(build_request(cases, crit))
     last = latest_run(db, key)
     stale = last is None or last.detail.get("input_hash") != h
     if stale and ai_on():
         request(key, h=h)
     ids = {c.id for c in cases}
-    items = [_item(r) for r in (last.detail.get("ranking") or [] if last else [])
-             if isinstance(r, dict) and r.get("candidate_id") in ids][:k]
-    if not items:
+    rows = [r for r in (last.detail.get("ranking") or [] if last else [])
+            if isinstance(r, dict) and r.get("candidate_id") in ids]
+    if not rows:
         if last is None and not ai_on():
             raise NoAnswer(503, "ai_off")
         if last is None:
             raise NoAnswer(503, "recommendations_pending" if running(key) else "recommendations_unavailable")
         raise NoAnswer(404, "no_ranked_candidates")
-    return {"position": key, "items": items, "computed_at": last.detail.get("computed_at"),
+    return last, rows, crit
+
+
+def answer(db, key: str, k: int = 5) -> dict:
+    """The stored ranking of a position for the overview panel: the best `k` cases still in its batch."""
+    last, rows, _ = _stored(db, key)
+    return {"position": key, "items": [_item(r) for r in rows[:k]], "computed_at": last.detail.get("computed_at"),
             "pending": running(key)}
+
+
+def _dict(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _full_item(r: dict, rank: int, ids: set[str]) -> dict:
+    ex = _dict(r.get("explanation"))
+    meets = r.get("meets_must_have")
+    return {**_item(r), "rank": rank, "components": _dict(r.get("components")),
+            "cv_fit": {"score": _dict(r.get("cv_fit")).get("score"),
+                       "skills": [x for x in _dict(r.get("cv_fit")).get("skills") or [] if isinstance(x, dict)]},
+            "explanation": {"one_line": ex.get("one_line") if isinstance(ex.get("one_line"), str) else "",
+                            "details": [x for x in ex.get("details") or [] if isinstance(x, str)]},
+            "near_tie_with": [x for x in r.get("near_tie_with") or [] if x in ids],
+            "meets_must_have": meets if isinstance(meets, bool) else None}
+
+
+def ranking(db, key: str) -> dict:
+    """The whole stored ranking of a position with every field of the AI's answer, for the ranking page."""
+    last, rows, crit = _stored(db, key)
+    ids = {r["candidate_id"] for r in rows}
+    meta = _dict(last.detail.get("meta"))
+    return {"position": key, "items": [_full_item(r, i + 1, ids) for i, r in enumerate(rows)],
+            "meta": {k: meta.get(k) for k in META_KEYS}, "criteria": last.detail.get("criteria"),
+            "criteria_changed": last.detail.get("criteria") != crit,
+            "computed_at": last.detail.get("computed_at"), "pending": running(key)}
+
+
+# ─── the compare ───
+
+def _reading(r: dict) -> dict:
+    """What a ranking entry already read for a candidate, as /compare-candidates takes it (`stored`)."""
+    comp, fit = _dict(r.get("components")), _dict(r.get("cv_fit"))
+    return {"cv_fit": fit.get("score"), "school_boost": comp.get("school_boost") or 0.0,
+            "custom_boost": comp.get("custom_boost") or 0.0,
+            "skills": [x for x in fit.get("skills") or [] if isinstance(x, dict)]}
+
+
+def compare(db, key: str, case_a: str, case_b: str, actor: str = "hr") -> dict:
+    """Compare two cases of a position with its criteria. The latest run's readings go with them while it was made with
+    the current inputs (then the AI reads no CV and the comparison agrees with the ranking). Logged; never stored as a
+    decision. Raises NoAnswer."""
+    if case_a == case_b:
+        raise NoAnswer(422, "same_case")
+    if not ai_on():
+        raise NoAnswer(503, "ai_off")
+    cases = batch(db, key)
+    by = {c.id: c for c in cases}
+    if case_a not in by or case_b not in by:
+        raise NoAnswer(404, "case_not_in_batch")
+    crit = criteria_of(db, key)
+    last = latest_run(db, key)
+    fresh = last is not None and last.detail.get("input_hash") == input_hash(build_request(cases, crit))
+    rows = {r.get("candidate_id"): r for r in (last.detail.get("ranking") or [] if fresh else []) if isinstance(r, dict)}
+    a, b = _candidate(by[case_a]), _candidate(by[case_b])
+    for cand in (a, b):
+        if cand["candidate_id"] in rows:
+            cand["stored"] = _reading(rows[cand["candidate_id"]])
+    stages = [t.order for t in map(_last_talk, cases) if t is not None]
+    req = {"jd": _jd(cases), "criteria": crit, "a": a, "b": b, "final_stage": max(stages) if stages else None}
+    data, _, _ = evaluator._bridge_detail(COMPARE_PATH, req, COMPARE_BRIDGE_TIMEOUT)
+    if not data or data.get("winner") not in ("A", "B", "tie"):
+        raise NoAnswer(503, "ranking_unavailable")
+    result = {"winner": data["winner"], "components": _dict(data.get("components")),
+              "reasons": [x for x in data.get("reasons") or [] if isinstance(x, str)],
+              "confidence": data.get("confidence") if data.get("confidence") in ("high", "medium", "low") else "low",
+              "flags": _dict(data.get("flags")), "missing_must_have": _dict(data.get("missing_must_have")),
+              "stored": "stored" in a and "stored" in b}
+    log(db, "recommendation_compare", actor=actor, position=key, case_a=case_a, case_b=case_b, criteria=crit,
+        result=result)
+    db.commit()
+    return result
