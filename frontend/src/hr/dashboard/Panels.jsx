@@ -137,6 +137,7 @@ export function TopCandidates({ cases, pagePosition }) {
           </ol>
         )}
       {res && <p className="small muted-2 mt-8">{res.source === 'ai' ? t(res.pending ? 'dash.top.byAiPending' : 'dash.top.byAi') : t('dash.top.byScores')}</p>}
+      {position && <Link to={`/ranking?position=${encodeURIComponent(position)}`} className="small">{t('dash.top.all')}</Link>}
     </Card>
   )
 }
