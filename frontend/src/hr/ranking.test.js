@@ -5,7 +5,7 @@ import en from '../i18n/en.js'
 import vi from '../i18n/vi.js'
 import {
   FLAGS, NOTE_CODES, SKILL_STATES, WARNINGS, filterMustHave, joinRanking, parseSchools, pct, points, sameCriteria,
-  setWeight, weightPct,
+  setWeight, snapWeights, visiblePicks, weightPct,
 } from './ranking.js'
 
 const W = { interview: 0.55, oa: 0.2, cv_fit: 0.25 }
@@ -70,4 +70,19 @@ test('every flag, warning, skill state and status note has en and vi text', () =
   ]
   const missing = ['en', 'vi'].flatMap((l) => keys.filter((k) => !hasKey({ en, vi }, l, k)).map((k) => `${l}:${k}`))
   assert.deepEqual(missing, [])
+})
+
+test('a school name is cut to 200 characters', () => {
+  assert.equal(parseSchools('x'.repeat(250))[0].length, 200)
+})
+
+test('weights dragged back to the defaults are the defaults again', () => {
+  const back = setWeight(setWeight(W, 'interview', 75), 'interview', 55)
+  assert.deepEqual(snapWeights(back), W)
+})
+
+test('only picks still on screen count for the compare', () => {
+  const items = [{ case_id: 'a' }, { case_id: 'c' }]
+  assert.deepEqual(visiblePicks(['a', 'b'], items), ['a'])
+  assert.deepEqual(visiblePicks(['c', 'a'], items), ['c', 'a'])
 })

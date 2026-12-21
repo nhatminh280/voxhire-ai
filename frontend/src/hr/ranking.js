@@ -12,6 +12,7 @@ export const SKILL_STATES = ['evidenced', 'listed_only', 'absent']
 // why the page shows the round-score list instead of the AI ranking (the backend's error detail)
 export const NOTE_CODES = ['recommendations_pending', 'ai_off', 'other']
 export const MAX_SCHOOLS = 50
+const MAX_SCHOOL_CHARS = 200
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x))
 
@@ -35,10 +36,15 @@ export function setWeight(w, key, p) {
   return out
 }
 
+// Four decimals: dragging the sliders back to the defaults gives the defaults again, not float noise.
+export const snapWeights = (w) => Object.fromEntries(WEIGHT_KEYS.map((k) => [k, Math.round((w[k] || 0) * 10000) / 10000]))
+
+export const visiblePicks = (picked, items) => picked.filter((id) => items.some((i) => i.case_id === id))
+
 export function parseSchools(text) {
   const out = []
   for (const line of String(text || '').split('\n')) {
-    const s = line.split(/\s+/).filter(Boolean).join(' ')
+    const s = line.split(/\s+/).filter(Boolean).join(' ').slice(0, MAX_SCHOOL_CHARS).trim()
     if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s)
   }
   return out.slice(0, MAX_SCHOOLS)

@@ -1,7 +1,7 @@
 // Candidate ranking of a position (/ranking?position=<key>, #90): HR's criteria, the full AI ranking with its evidence,
 // and the A/B compare. A suggestion only: nothing here changes a profile. Logic in ranking.js; the backend is
 // backend/app/recommend.py. Without a usable AI ranking the page lists the round scores (recommend.js rankByScores).
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { errText, hr } from '../lib/api.js'
 import { useHrEvents } from '../lib/events.js'
@@ -12,8 +12,8 @@ import { useCases } from './Dashboard.jsx'
 import { NO_POSITION, positionsOf } from './metrics.js'
 import { rankByScores } from './recommend.js'
 import {
-  COMPARE_API, CRITERIA_API, NOTE_CODES, RANKING_API, REFRESH_API, WEIGHT_KEYS, filterMustHave, joinRanking,
-  parseSchools, pct, points, sameCriteria, setWeight, weightPct,
+  COMPARE_API, CRITERIA_API, FLAGS, NOTE_CODES, RANKING_API, REFRESH_API, WARNINGS, WEIGHT_KEYS, filterMustHave,
+  joinRanking, parseSchools, pct, points, sameCriteria, setWeight, snapWeights, visiblePicks, weightPct,
 } from './ranking.js'
 
 const POLL_MS = 20000 // while the backend says pending: a failed run sends no event
@@ -27,10 +27,13 @@ export default function Ranking() {
   const positions = useMemo(() => positionsOf(cases || []).filter((p) => p.key !== NO_POSITION), [cases])
   const position = params.get('position') || positions[0]?.key || ''
   const [res, setRes] = useState(null) // {ok: answer} | {err: detail}
+  const seq = useRef(0) // only the latest request may answer (a slow one for the previous position is dropped)
   const load = useCallback(() => {
     if (!position) return
+    const my = ++seq.current
+    const put = (v) => { if (my === seq.current) setRes(v) }
     hr.get(`${RANKING_API}?position=${encodeURIComponent(position)}`)
-      .then((r) => setRes({ ok: r }), (e) => setRes({ err: typeof e?.detail === 'string' ? e.detail : 'other' }))
+      .then((r) => put({ ok: r }), (e) => put({ err: typeof e?.detail === 'string' ? e.detail : 'other' }))
   }, [position])
   useEffect(() => { setRes(null); load() }, [load])
   useHrEvents((e) => { if (e.type === 'recommendations_ready' && e.position === position) load() })
@@ -64,7 +67,7 @@ export default function Ranking() {
           {!res ? <div className="skeleton" style={{ height: 240 }} />
             : res.ok ? <RankingCard res={res.ok} cases={cases} position={position} lang={lang} />
               : <ScoreList cases={cases} position={position} code={res.err} />}
-          <CriteriaCard position={position} onSaved={load} />
+          <CriteriaCard key={position} position={position} onSaved={load} />
         </div>
       )}
     </div>
@@ -105,7 +108,8 @@ function RankingCard({ res, cases, position, lang }) {
   const items = filterMustHave(all, onlyMeets)
   const meta = res.meta || {}
   const school = !!meta.school_applied
-  const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p.slice(-1), id]))
+  const picks = visiblePicks(picked, items)
+  const toggle = (id) => setPicked(picks.includes(id) ? picks.filter((x) => x !== id) : [...picks.slice(-1), id])
   const nameOf = (id) => all.find((i) => i.case_id === id)?.name || ''
   return (
     <Card title={t('rank.aiTitle')} actions={(meta.must_have || []).length > 0 && <Switch checked={onlyMeets} onChange={setOnlyMeets} label={t('rank.onlyMeets')} />}>
@@ -114,15 +118,15 @@ function RankingCard({ res, cases, position, lang }) {
           {t('rank.byAi', { time: fmtTime(res.computed_at, lang) })}
           {res.pending && <> <Pill tone="ai" dot live>{t('rank.pending')}</Pill></>}
         </p>
-        {res.criteria_changed && <p className="small rank-warn">{t('rank.criteriaChanged')}</p>}
-        {(meta.must_have || []).length > 0 && meta.must_have_source !== 'none' && (
+        {res.criteria_changed && <p className="small rank-warn">{t(res.pending ? 'rank.criteriaChanged' : 'rank.criteriaChangedIdle')}</p>}
+        {(meta.must_have || []).length > 0 && ['request', 'jd'].includes(meta.must_have_source) && (
           <p className="small muted">{t('rank.mustHave', { src: t(`rank.mustHaveSrc.${meta.must_have_source}`), list: meta.must_have.join(', ') })}</p>
         )}
-        {(meta.warnings || []).map((w) => <p key={w} className="small rank-warn">{t(`rank.warn.${w}`)}</p>)}
+        {(meta.warnings || []).filter((w) => WARNINGS.includes(w)).map((w) => <p key={w} className="small rank-warn">{t(`rank.warn.${w}`)}</p>)}
       </div>
       <div className="row wrap gap-8 mb-8">
         <span className="small muted grow">{t('rank.compare.pick')}</span>
-        <Button size="sm" variant="primary" disabled={picked.length !== 2} onClick={() => setComparing(true)}>{t('rank.compare.btn')}</Button>
+        <Button size="sm" variant="primary" disabled={picks.length !== 2} onClick={() => setComparing(true)}>{t('rank.compare.btn')}</Button>
       </div>
       <div className="table-wrap">
         <table className="table rank-table">
@@ -133,12 +137,12 @@ function RankingCard({ res, cases, position, lang }) {
             {items.map((it) => (
               <Fragment key={it.case_id}>
                 <tr className={`rank-row ${open === it.case_id ? 'open' : ''} ${it.meets_must_have === false ? 'dim' : ''}`}>
-                  <td><input type="checkbox" checked={picked.includes(it.case_id)} onChange={() => toggle(it.case_id)} aria-label={t('rank.compare.select', { name: it.name })} /></td>
+                  <td><input type="checkbox" checked={picks.includes(it.case_id)} onChange={() => toggle(it.case_id)} aria-label={t('rank.compare.select', { name: it.name })} /></td>
                   <td className="num muted">{it.rank}</td>
                   <td>
                     <Link to={`/interviews/${it.case_id}`} className="name">{it.name}</Link>
                     <div className="rank-chips">
-                      {it.flags.map((f) => <Pill key={f} tone="dim">{t(`rank.flag.${f}`)}</Pill>)}
+                      {it.flags.filter((f) => FLAGS.includes(f)).map((f) => <Pill key={f} tone="dim">{t(`rank.flag.${f}`)}</Pill>)}
                       {it.missing_must_have.length > 0 && <Pill tone="danger">{t('rank.missing', { list: it.missing_must_have.join(', ') })}</Pill>}
                       {it.near_tie_names.length > 0 && <Pill>≈ {t('rank.nearTie', { names: it.near_tie_names.join(', ') })}</Pill>}
                       {school && points(it.components.school_boost) > 0 && <Pill tone="ai">{t('rank.schoolBoost', { n: points(it.components.school_boost) })}</Pill>}
@@ -158,7 +162,7 @@ function RankingCard({ res, cases, position, lang }) {
           </tbody>
         </table>
       </div>
-      {comparing && <CompareModal position={position} a={picked[0]} b={picked[1]} nameOf={nameOf} onClose={() => setComparing(false)} />}
+      {comparing && picks.length === 2 && <CompareModal position={position} a={picks[0]} b={picks[1]} nameOf={nameOf} onClose={() => setComparing(false)} />}
     </Card>
   )
 }
@@ -218,7 +222,7 @@ function CompareModal({ position, a, b, nameOf, onClose }) {
       <h4>{nameOf(id)}</h4>
       <Parts c={r.components?.[k]} />
       <div className="rank-chips">
-        {(r.flags?.[k] || []).map((f) => <Pill key={f} tone="dim">{t(`rank.flag.${f}`)}</Pill>)}
+        {(r.flags?.[k] || []).filter((f) => FLAGS.includes(f)).map((f) => <Pill key={f} tone="dim">{t(`rank.flag.${f}`)}</Pill>)}
         {(r.missing_must_have?.[k] || []).length > 0 && <Pill tone="danger">{t('rank.missing', { list: r.missing_must_have[k].join(', ') })}</Pill>}
       </div>
     </div>
@@ -247,15 +251,18 @@ function CriteriaCard({ position, onSaved }) {
   const [draft, setDraft] = useState(null)
   const [schools, setSchools] = useState('')
   const [saving, setSaving] = useState(false)
-  const take = (v) => { setView(v); setDraft(v.criteria); setSchools(v.criteria.school.top_schools.join('\n')) }
-  useEffect(() => {
-    let live = true
-    setView(null)
-    hr.get(`${CRITERIA_API}?position=${encodeURIComponent(position)}`).then((v) => live && take(v), (e) => live && toast(errText(e, t), true))
-    return () => { live = false }
-  }, [position]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [loadErr, setLoadErr] = useState(null)
+  const live = useRef(true) // keyed by position: a save that answers after a switch is dropped
+  useEffect(() => () => { live.current = false }, [])
+  const take = (v) => { if (!live.current) return; setView(v); setDraft(v.criteria); setSchools(v.criteria.school.top_schools.join('\n')) }
+  const fetchView = () => {
+    setLoadErr(null)
+    hr.get(`${CRITERIA_API}?position=${encodeURIComponent(position)}`).then(take, (e) => live.current && setLoadErr(errText(e, t)))
+  }
+  useEffect(fetchView, []) // eslint-disable-line react-hooks/exhaustive-deps
+  if (loadErr) return <LoadError message={loadErr} onRetry={fetchView} />
   if (!view || !draft) return <div className="skeleton" style={{ height: 240 }} />
-  const next = { ...draft, school: { ...draft.school, top_schools: parseSchools(schools) } }
+  const next = { ...draft, weights: snapWeights(draft.weights), school: { ...draft.school, top_schools: parseSchools(schools) } }
   const empty = (next.school.enabled && !next.school.top_schools.length) || (next.custom.enabled && !next.custom.text.trim())
   const dirty = !sameCriteria(next, view.criteria) && !empty
   const w = weightPct(draft.weights)
@@ -263,8 +270,8 @@ function CriteriaCard({ position, onSaved }) {
   const save = () => {
     setSaving(true)
     hr.put(CRITERIA_API, { position, criteria: next })
-      .then((v) => { take(v); toast(t('rank.crit.saved')); onSaved() }, (e) => toast(errText(e, t), true))
-      .finally(() => setSaving(false))
+      .then((v) => { if (!live.current) return; take(v); toast(t('rank.crit.saved')); onSaved() }, (e) => toast(errText(e, t), true))
+      .finally(() => live.current && setSaving(false))
   }
   const reset = () => { setDraft(view.defaults); setSchools('') }
   const boost = (part) => (

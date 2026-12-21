@@ -46,22 +46,23 @@ export default {
   rank: {
     title: 'Xếp hạng ứng viên', aiTitle: 'Gợi ý của AI', byScoresTitle: 'Theo điểm các vòng', back: 'Tổng quan', refresh: 'Xếp hạng lại', refreshed: 'Đang xếp hạng lại, danh sách sẽ tự cập nhật khi xong.',
     byAi: 'Gợi ý từ AI, xếp lúc {time}. Quyết định vẫn do HR.', pending: 'Đang cập nhật…',
-    criteriaChanged: 'Tiêu chí đã thay đổi sau lần xếp này, bảng mới đang được tính.',
+    criteriaChanged: 'Tiêu chí đã thay đổi sau lần xếp này, đang xếp hạng lại theo tiêu chí mới.',
+    criteriaChangedIdle: 'Tiêu chí đã thay đổi sau lần xếp này. Bấm "Xếp hạng lại" để cập nhật bảng.',
     mustHave: 'Kỹ năng bắt buộc ({src}): {list}', mustHaveSrc: { request: 'HR nhập', jd: 'đọc từ JD' },
     onlyMeets: 'Chỉ hiện người đủ kỹ năng bắt buộc', empty: 'Vị trí này chưa có ứng viên nào có điểm.', noPositions: 'Chưa có vị trí nào có ứng viên được chấm điểm.',
     col: { rank: '#', candidate: 'Ứng viên', score: 'Điểm', why: 'Lý do' },
-    missing: 'thiếu: {list}', nearTie: 'sát điểm với {names}', schoolBoost: '+{n} điểm trường top', customBoost: '+{n} điểm tiêu chí riêng', meetsUnknown: 'chưa rõ kỹ năng bắt buộc',
+    missing: 'thiếu: {list}', nearTie: 'sát điểm với {names}', schoolBoost: '+{n} điểm trường top',
     showDetails: 'Xem chi tiết {name}',
     part: { interview: 'Phỏng vấn', oa: 'Bài đánh giá trực tuyến', cv_fit: 'Độ phù hợp của CV', school_boost: 'Trường top', custom_boost: 'Tiêu chí riêng' },
     evidence: 'Bằng chứng kỹ năng trong CV', noEvidence: 'Chưa có bằng chứng kỹ năng.',
-    skill: { evidenced: 'có dùng thực tế', listed_only: 'chỉ liệt kê', absent: 'không thấy' },
+    skill: { evidenced: 'có dẫn chứng thực tế', listed_only: 'chỉ liệt kê', absent: 'không có trong CV' },
     flag: {
       oa_missing: 'chưa có điểm bài đánh giá', interview_missing: 'chưa có điểm phỏng vấn', school_not_found: 'không thấy tên trường trong CV',
       cv_fit_missing: 'không đọc được CV', evidence_missing: 'chưa kiểm tra được kỹ năng', not_final_stage: 'chưa tới vòng cuối',
     },
     warn: {
-      mixed_grader_versions: 'Điểm phỏng vấn đến từ các phiên bản chấm khác nhau, nên so sánh thận trọng.',
-      mixed_stages: 'Ứng viên đang ở các vòng khác nhau. Người đi xa hơn được xếp trước.',
+      mixed_grader_versions: 'Điểm phỏng vấn được chấm bằng các phiên bản khác nhau, cần cân nhắc khi so sánh.',
+      mixed_stages: 'Ứng viên đang ở các vòng khác nhau. Người đã qua nhiều vòng hơn được xếp trên.',
       must_have_unavailable: 'Chưa đọc được kỹ năng bắt buộc từ JD nên lần này không có bằng chứng kỹ năng.',
     },
     note: {
@@ -80,7 +81,7 @@ export default {
       schoolNote: 'Mặc định tắt: tên trường là tín hiệu yếu và dễ gây thiên lệch.', boost: 'Cộng thêm {n} điểm',
       custom: 'Tiêu chí riêng', customText: 'Điều cần tìm trong CV', customHint: 'Ví dụ: đã từng dẫn dắt nhóm từ ba người trở lên',
       save: 'Lưu và xếp hạng lại', reset: 'Về mặc định', saved: 'Đã lưu, đang xếp hạng lại theo tiêu chí mới.',
-      default: 'Đang dùng tiêu chí mặc định.', updated: 'Cập nhật {time} bởi {who}.',
+      default: 'Đang dùng tiêu chí mặc định.', updated: '{who} cập nhật lúc {time}.',
     },
   },
   errors: {
@@ -224,7 +225,7 @@ export default {
     recommendations_pending: 'AI vẫn đang xếp hạng vị trí này.',
     recommendations_unavailable: 'Vị trí này chưa có kết quả xếp hạng của AI.',
     no_candidates: 'Vị trí này chưa có ứng viên nào có điểm.',
-    no_ranked_candidates: 'Không còn ứng viên nào trong bảng xếp hạng đang ở trong quy trình.',
+    no_ranked_candidates: 'Các ứng viên trong bảng xếp hạng đều đã rời quy trình.',
   },
 
   phase: {
