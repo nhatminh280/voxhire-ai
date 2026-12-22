@@ -8,10 +8,11 @@ from livekit.agents import NOT_GIVEN, stt
 from livekit.plugins import openai
 
 from app.config import Settings
+from app.infra.stt.elevenlabs import ElevenLabsSTT
 
 logger = logging.getLogger("interview-agent")
 
-# The primary (a local GPU Whisper) answers a segment in well under a second; a request that takes longer than this is
+# The primary (a local GPU Whisper, or Scribe) answers a segment in about a second; a request that takes longer than this is
 # treated as failed and the same audio goes to the fallback. After a failure the primary is skipped for a while, so a
 # dead or hung server costs one timeout, not one per segment.
 PRIMARY_TIMEOUT_S = 8.0
@@ -51,6 +52,21 @@ def stt_fallback_endpoint(settings: Settings, language: str | None = None) -> St
     return SttEndpoint(lang, url, key or "local", model)
 
 
+def elevenlabs_on(settings: Settings, language: str | None = None) -> bool:
+    """Scribe is the session's STT: the provider is set, the key is there and the session is Vietnamese."""
+    lang = (language or settings.language or "en").lower()
+    if settings.stt_vi_provider != "elevenlabs" or lang != "vi":
+        return False
+    if not settings.elevenlabs_api_key:
+        logger.warning("STT_VI_PROVIDER=elevenlabs but ELEVENLABS_API_KEY is empty: this session uses Whisper")
+        return False
+    return True
+
+
+def elevenlabs_label(settings: Settings) -> str:
+    return f"api.elevenlabs.io/{settings.elevenlabs_stt_model}"
+
+
 def endpoint_label(endpoint: SttEndpoint) -> str:
     """``host/model`` for logs and /health: never the key, never the path."""
     return f"{urlsplit(endpoint.base_url).netloc or endpoint.base_url}/{endpoint.model}"
@@ -81,6 +97,7 @@ class FailoverSTT(stt.STT):
         self._fallback_name = fallback_name
         self._skip_primary_until = 0.0
         self.failovers = 0  # segments the fallback answered
+        self.requests = 0  # segments asked of this STT
         self._label = primary.label
         self._recognize_metrics_needed = False  # the inner STTs emit their own metrics
         primary.on("metrics_collected", self._forward_metrics)
@@ -103,45 +120,64 @@ class FailoverSTT(stt.STT):
         self.emit("metrics_collected", *args, **kwargs)
 
     async def _recognize_impl(self, buffer, *, language=NOT_GIVEN, conn_options):
+        self.requests += 1
         if time.monotonic() >= self._skip_primary_until:
             fast = dataclasses.replace(conn_options, max_retry=0, timeout=min(conn_options.timeout, PRIMARY_TIMEOUT_S))
             try:
                 return await self._primary.recognize(buffer, language=language, conn_options=fast)
             except Exception as exc:  # noqa: BLE001 - any failure of the primary means: try the fallback
                 self._skip_primary_until = time.monotonic() + PRIMARY_COOLDOWN_S
+                status = getattr(exc, "status_code", None)
                 logger.warning(
-                    "STT failover: %s failed (%s), using %s for the next %.0f s",
-                    self._primary_name, type(exc).__name__, self._fallback_name, PRIMARY_COOLDOWN_S,
+                    "STT failover: %s failed (%s%s), using %s for the next %.0f s",
+                    self._primary_name, type(exc).__name__, f" {status}" if status else "", self._fallback_name,
+                    PRIMARY_COOLDOWN_S,
                 )
         self.failovers += 1
         return await self._fallback.recognize(buffer, language=language, conn_options=conn_options)
 
     async def aclose(self) -> None:
+        if self.failovers:
+            logger.warning("STT failover: %d of %d segments were answered by %s (primary %s)",
+                           self.failovers, self.requests, self._fallback_name, self._primary_name)
         await self._primary.aclose()
         await self._fallback.aclose()
 
 
-def build_stt(settings: Settings, language: str | None = None) -> stt.STT:
+def build_stt(settings: Settings, language: str | None = None, *, scribe: bool = True) -> stt.STT:
     """Build the STT plugin for the session language (see ``stt_endpoint``).
 
     With a failover endpoint set (``stt_fallback_*`` / ``stt_vi_fallback_*``) the result is a ``FailoverSTT``: the
     primary first, the failover when it fails. Logs which engine the session uses (issue #81), once per build.
+
+    ``scribe=False`` keeps the Whisper engines even when ElevenLabs is configured: only the AI-led voice session
+    (``voice/agent.py``) asks for it; the human-interviewer path and the legacy sessions pass False.
     """
     endpoint = stt_endpoint(settings, language)
     primary = _plugin(endpoint)
     fallback_endpoint = stt_fallback_endpoint(settings, language)
     if fallback_endpoint is None:
         logger.info("STT (%s session): %s", endpoint.language, endpoint_label(endpoint))
-        return primary
-    logger.info(
-        "STT (%s session): %s, failover %s",
-        endpoint.language, endpoint_label(endpoint), endpoint_label(fallback_endpoint),
-    )
+        engine: stt.STT = primary
+    else:
+        logger.info(
+            "STT (%s session): %s, failover %s",
+            endpoint.language, endpoint_label(endpoint), endpoint_label(fallback_endpoint),
+        )
+        engine = FailoverSTT(
+            primary,
+            _plugin(fallback_endpoint),
+            primary_name=endpoint_label(endpoint),
+            fallback_name=endpoint_label(fallback_endpoint),
+        )
+    if not scribe or not elevenlabs_on(settings, endpoint.language):
+        return engine
+    logger.info("STT (%s session): %s first, then the above", endpoint.language, elevenlabs_label(settings))
     return FailoverSTT(
-        primary,
-        _plugin(fallback_endpoint),
-        primary_name=endpoint_label(endpoint),
-        fallback_name=endpoint_label(fallback_endpoint),
+        ElevenLabsSTT(api_key=settings.elevenlabs_api_key, language=endpoint.language, model=settings.elevenlabs_stt_model),
+        engine,
+        primary_name=elevenlabs_label(settings),
+        fallback_name=endpoint_label(endpoint),
     )
 
 
@@ -150,5 +186,8 @@ def describe_stt(settings: Settings) -> dict[str, dict[str, str | None]]:
     out: dict[str, dict[str, str | None]] = {}
     for lang in ("en", "vi"):
         fb = stt_fallback_endpoint(settings, lang)
+        if elevenlabs_on(settings, lang):
+            out[lang] = {"primary": elevenlabs_label(settings), "failover": endpoint_label(stt_endpoint(settings, lang))}
+            continue
         out[lang] = {"primary": endpoint_label(stt_endpoint(settings, lang)), "failover": endpoint_label(fb) if fb else None}
     return out

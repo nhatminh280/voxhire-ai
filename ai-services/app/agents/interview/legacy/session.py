@@ -309,7 +309,7 @@ async def run_legacy_session(
     agent = build_interviewer_agent(plan, config, mcp_servers=mcp_servers)
 
     session = AgentSession(
-        stt=ProbedSTT(build_stt(settings, config.language)),
+        stt=ProbedSTT(build_stt(settings, config.language, scribe=False)),
         llm=build_llm(settings),
         tts=build_tts(settings, config.language),
         vad=silero.VAD.load(),
@@ -343,7 +343,7 @@ async def run_legacy_session(
     if real_dispatch and settings.hr_voice_enabled:
         hr_voice = HRVoiceSidecar(
             stt=StreamAdapter(
-                stt=build_stt(settings, config.language),
+                stt=build_stt(settings, config.language, scribe=False),
                 vad=silero.VAD.load(),
             ),
             identity=f"hr-{config.interview_id}",
