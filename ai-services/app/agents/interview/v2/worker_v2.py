@@ -387,7 +387,7 @@ async def _run_silent(
         wire_interviewer_presence(ctx.room, sid, driver.send_event)
         if mode is not WorkerMode.oa:
             reporter = DegradedReporter(driver.send_event)
-            speaker_stt = build_stt(settings, language)
+            speaker_stt = build_stt(settings, language, scribe=False)  # the interviewer's own audio: Whisper
             if settings.stt_audio_dump_dir:  # dev only: save each segment STT gets (ProbedSTT); off = unchanged
                 speaker_stt = ProbedSTT(speaker_stt, dump_dir=settings.stt_audio_dump_dir)
             # nobody waits for an AI reply here, so a longer pause is free: fewer cuts mid-sentence, fewer fragments

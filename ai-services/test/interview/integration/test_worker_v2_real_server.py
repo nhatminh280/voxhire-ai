@@ -289,7 +289,7 @@ async def test_screening_quan_sat_against_the_real_server(rig, monkeypatch):
             return streams[-1]
 
     monkeypatch.setattr(worker_v2, "StreamAdapter", Adapter)
-    monkeypatch.setattr(worker_v2, "build_stt", lambda s, lang: object())
+    monkeypatch.setattr(worker_v2, "build_stt", lambda s, lang, **kw: object())
     monkeypatch.setattr(worker_v2.silero.VAD, "load", staticmethod(lambda **k: object()))
     monkeypatch.setattr(speakers_v2, "_audio_frames", lambda track: audios.append(FakeAudio()) or audios[-1])
 

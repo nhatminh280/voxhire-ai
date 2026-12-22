@@ -211,8 +211,9 @@ class TurnTranscriber:
             raw = await self._client.transcribe(audio) or ""
         except Exception as exc:  # noqa: BLE001 - any failure just means "fall back to the segment text"
             ms = round((self._clock() - started) * 1000)
-            logger.info("turn stt: request failed (%s), %d ms, %d KB, %.1f s audio", type(exc).__name__, ms, kb,
-                        audio_s)
+            status = getattr(exc, "status_code", None)
+            logger.info("turn stt: request failed (%s%s), %d ms, %d KB, %.1f s audio", type(exc).__name__,
+                        f" {status}" if status else "", ms, kb, audio_s)
             if _rate_limited(exc):
                 self._pause()
             return _Outcome(None, "failed", ms)

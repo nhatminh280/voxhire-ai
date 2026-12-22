@@ -532,7 +532,7 @@ def quan_sat_setup(monkeypatch, state="in_qa", script=None):
     monkeypatch.setattr(voice_agent, "AgentSession", lambda **k: pytest.fail("no AgentSession in quan_sat"))
     monkeypatch.setattr(voice_session, "_build_orchestrator_session", lambda *a, **k: pytest.fail("no AgentSession"))
     monkeypatch.setattr(worker_v2, "SpeakerTranscriber", FakeTranscriber)
-    monkeypatch.setattr(worker_v2, "build_stt", lambda s, lang: built.append(("stt", lang)) or "stt-obj")
+    monkeypatch.setattr(worker_v2, "build_stt", lambda s, lang, *, scribe=None: built.append(("stt", lang, scribe)) or "stt-obj")
     monkeypatch.setattr(worker_v2.silero.VAD, "load", staticmethod(lambda **k: built.append("vad") or "vad-obj"))
 
     class Adapter:
@@ -556,7 +556,7 @@ async def test_quan_sat_builds_transcriber_not_agent_session(monkeypatch):
     await until(lambda: FakeTranscriber.instances)
     (tr,) = FakeTranscriber.instances
     assert tr.started and tr.sid == SID and tr.room is ctx.room
-    assert ("stt", "en") in built and "vad" in built
+    assert ("stt", "en", False) in built and "vad" in built  # the interviewer path never gets Scribe
     assert tr.stt_factory() == "fresh-stream"  # a fresh STT stream per call
     assert ctx.connect_kwargs == {"auto_subscribe": AutoSubscribe.AUDIO_ONLY}
     client.script["tick"] = [view("awaiting_hr")]
@@ -570,7 +570,7 @@ async def test_quan_sat_language_defaults_to_vi(monkeypatch):
     ctx.room.remote_participants[CAND] = person(CAND)
     task = run(ctx, {"session_id": SID})
     await until(lambda: FakeTranscriber.instances)
-    assert ("stt", "vi") in built
+    assert ("stt", "vi", False) in built
     client.script["tick"] = [view("awaiting_hr")]
     await finish(task)
 

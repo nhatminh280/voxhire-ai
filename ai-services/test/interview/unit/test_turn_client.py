@@ -102,7 +102,8 @@ def test_the_default_http_client_keeps_connections_alive():
 
 def test_builder_picks_the_session_stt_endpoint():
     s = SimpleNamespace(language="vi", stt_vi_base_url="https://vi.test/v1", stt_vi_api_key="", stt_vi_model="vi-m",
-                        stt_base_url="https://en.test/v1", stt_api_key="en-k", stt_model="en-m")
+                        stt_base_url="https://en.test/v1", stt_api_key="en-k", stt_model="en-m",
+                        stt_vi_provider="", elevenlabs_api_key="")
     vi = build_whole_turn_client(s, "vi")
     assert (str(vi._client.base_url), vi._client.api_key, vi.model, vi.language) == (
         "https://vi.test/v1/", "local", "vi-m", "vi")

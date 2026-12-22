@@ -21,6 +21,7 @@ _DOTENV_SECRET_FIELDS = {
     "stt_fallback_api_key",
     "stt_vi_fallback_api_key",
     "assemblyai_api_key",
+    "elevenlabs_api_key",
     "kokoro_api_key",
     "tts_vi_api_key",
     "internal_service_key",
@@ -161,6 +162,12 @@ class Settings(BaseSettings):
     stt_vi_fallback_base_url: str = ""
     stt_vi_fallback_api_key: str = Field("", repr=False)
     stt_vi_fallback_model: str = ""
+
+    # Vietnamese STT provider: "elevenlabs" makes Scribe the primary (segments and whole turns), the Whisper endpoints
+    # above its failover; empty keeps Whisper as before. ELEVENLABS_API_KEY is env-only; without it the provider is off.
+    stt_vi_provider: Literal["", "elevenlabs"] = ""
+    elevenlabs_api_key: str = Field("", repr=False)
+    elevenlabs_stt_model: str = "scribe_v2"
 
     # Post-session report transcript: each candidate turn's audio is re-transcribed in the background with AssemblyAI
     # (batch). ASSEMBLYAI_API_KEY is env-only. Off by default; the live transcript is used when off or on failure.

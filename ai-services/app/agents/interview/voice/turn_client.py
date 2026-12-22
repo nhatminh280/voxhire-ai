@@ -10,7 +10,8 @@ import openai
 from livekit.agents import LanguageCode
 
 from app.config import Settings
-from app.infra.stt import stt_endpoint
+from app.infra.stt import elevenlabs_on, stt_endpoint
+from app.infra.stt.elevenlabs import ElevenLabsTurnClient
 
 # the plugin's per-request timeout with APIConnectOptions(max_retry=0): 30 s overall, connect 10 s
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
@@ -54,8 +55,11 @@ class WholeTurnClient:
         await self._client.close()
 
 
-def build_whole_turn_client(settings: Settings, language: str | None) -> WholeTurnClient:
-    """The whole-turn client of a session: the same endpoint, key, model and language as its segment STT."""
+def build_whole_turn_client(settings: Settings, language: str | None) -> "WholeTurnClient | ElevenLabsTurnClient":
+    """The whole-turn client of a session: the same endpoint, key, model and language as its segment STT (Scribe when
+    it is the session's primary; a failed turn already falls back to the segment words)."""
+    if elevenlabs_on(settings, language):
+        return ElevenLabsTurnClient(api_key=settings.elevenlabs_api_key, language="vi", model=settings.elevenlabs_stt_model)
     endpoint = stt_endpoint(settings, language)
     return WholeTurnClient(base_url=endpoint.base_url, api_key=endpoint.api_key, model=endpoint.model,
                            language=endpoint.language)
