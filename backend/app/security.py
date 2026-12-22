@@ -61,8 +61,8 @@ def events_ticket(user_id: str, password_hash: str) -> str:
     return encode({"scope": "events", "sub": user_id, "pwf": pw_fingerprint(password_hash)}, 60 * 12)
 
 
-def candidate_token(session_id: str, case_id: str, version: int) -> str:
-    return encode({"scope": "candidate", "sub": session_id, "cid": case_id, "v": version}, 60 * 24 * 45)
+def candidate_token(session_id: str, case_id: str, version: int, minutes: int = 60 * 24 * 45) -> str:
+    return encode({"scope": "candidate", "sub": session_id, "cid": case_id, "v": version}, minutes)
 
 
 def interviewer_token(session_id: str, participant_id: str, name: str) -> str:

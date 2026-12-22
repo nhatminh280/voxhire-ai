@@ -1,6 +1,7 @@
 """VoxHire — three-phase hiring pipeline API."""
 import asyncio
 import logging
+import re
 import threading
 from contextlib import asynccontextmanager
 
@@ -15,6 +16,17 @@ from .security import hash_password, verify_password
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("main")
+
+
+def hide_tokens(record: logging.LogRecord) -> bool:
+    """Links and streams carry their token in the query: keep it out of uvicorn's access log."""
+    if isinstance(record.args, tuple):
+        record.args = tuple(re.sub(r"([?&](?:t|i|token)=)[^&\s]+", r"\1***", a) if isinstance(a, str) else a
+                            for a in record.args)
+    return True
+
+
+logging.getLogger("uvicorn.access").addFilter(hide_tokens)
 
 
 def ensure_hr():
