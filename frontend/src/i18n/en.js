@@ -214,7 +214,6 @@ export default {
     time_over: 'Time is over.',
     token_expired: 'Your session expired. Please sign in again.',
     token_revoked: 'Your session was revoked. Please sign in again.',
-    too_many_attempts: 'Too many attempts. Wait a few minutes and try again.',
     too_many_parts: 'Too many recording parts.',
     too_many_requests: 'Too many requests. Wait a few seconds and try again.',
     unknown_kind: 'Unknown event kind.',

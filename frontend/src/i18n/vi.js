@@ -214,7 +214,6 @@ export default {
     time_over: 'Đã hết thời gian.',
     token_expired: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
     token_revoked: 'Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.',
-    too_many_attempts: 'Thử quá nhiều lần. Hãy đợi vài phút rồi thử lại.',
     too_many_parts: 'Quá nhiều phần ghi hình.',
     too_many_requests: 'Bạn thao tác quá nhanh. Hãy đợi vài giây rồi thử lại.',
     unknown_kind: 'Loại sự kiện không xác định.',
