@@ -55,6 +55,8 @@ class Settings:
     # Phase 2 (screening) is proctored like Phase 1/3 (browser detectors, server video check, the worker's marks): SOW Q2
     # changed on 29/11 (#28). 0 = Phase 2 is never proctored, as before. services.proctored() is the one reader.
     P2_PROCTORING: bool = _env("P2_PROCTORING", "1") == "1"
+    # 1 = a mailed link asks for a one-time code sent to the same address before it opens anything (entry_code.py)
+    LINK_OTP: bool = _env("LINK_OTP", "0") == "1"
     # storage + bank
     MEDIA_DIR: str = _env("MEDIA_DIR", "/data/media")
     # recordings in an S3-compatible bucket (Backblaze B2, Cloudflare R2, MinIO): the browser uploads and HR's player

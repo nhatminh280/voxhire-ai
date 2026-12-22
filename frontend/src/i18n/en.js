@@ -85,6 +85,12 @@ export default {
     },
   },
   errors: {
+    code_expired: 'This code no longer works. Ask for a new one.',
+    code_limit: 'Too many codes requested. Try again in an hour, or ask HR for a code.',
+    code_mail_failed: 'The email could not be sent. Try again, or ask HR for a code.',
+    code_wait: 'A code was just sent. Wait a minute and try again.',
+    code_wrong: 'Wrong code. After 5 wrong tries you need a new one.',
+    device_replaced: 'This session moved to another device.',
     file_too_large: 'The file is larger than 10 MB.',
     file_type: 'Only PDF, DOCX and TXT files can be attached, and the file must really be one.',
     files_unavailable: 'The file storage cannot be reached right now. Try again in a moment.',
@@ -213,6 +219,8 @@ export default {
     too_many_requests: 'Too many requests. Wait a few seconds and try again.',
     unknown_kind: 'Unknown event kind.',
     unknown_user: 'This account no longer exists.',
+    verify_off: 'This link needs no code.',
+    verify_required: 'Enter the verification code first.',
     video_processing: 'The video is still processing. Try again in a minute.',
     voice_mode: 'This phase runs as a voice call. Reload the page.',
     window_not_open: 'The session is not open yet. Come back at the scheduled time.',
@@ -398,6 +406,8 @@ export default {
       pick: 'Pick a time', notePrompt: 'Note to the candidate (optional)', kept: 'Kept the time — candidate mailed', keep: 'Keep the time',
     },
     people: {
+      verified: 'verified', notVerified: 'not verified', devices: 'device no. {n}', getCode: 'get entry code',
+      codeTitle: 'Entry code', codeBody: 'Read this code to the right person over the phone. It works once within {n} minutes and replaces any code sent by email.',
       links: 'Links', candidate: 'Candidate', minted: 'minted on “Done & Send invite”', observers: 'Observers', interviewers: 'Interviewers',
       hiddenOa: 'OA: hidden, watch only', hiddenAi: 'AI mode: hidden, watch only', join: 'Join as interviewer ↗', openLink: 'open link',
       joined: '{name} joined', resend: 'resend', resent: 'New link sent; the old one stopped working', revoke: 'revoke',
@@ -458,6 +468,14 @@ export default {
     },
   },
 
+  verify: {
+    title: 'Verify to continue', body: 'To protect this interview, we will send a 6-digit code to {email}.',
+    sent: 'We sent a code to {email}. It is valid for 10 minutes. If you cannot see it, check your spam folder.',
+    send: 'Send code', again: 'Send a new code', wait: 'Send again in {n} s', label: '6-digit code', submit: 'Confirm',
+    help: 'No email? Contact HR and they can read you a code over the phone.',
+    replacedTitle: 'Moved to another device', replacedBody: 'This link was just opened on another device. If that was not you, continue on this device and tell HR.',
+    useThis: 'Use this device',
+  },
   candidate: {
     incomplete: { title: 'This link is incomplete', body: 'Open the link exactly as it appears in your email.' },
     replaced: {

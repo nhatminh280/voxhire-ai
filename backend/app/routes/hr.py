@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
-from .. import bank, case_files, config, evaluator, events, media_store, normalize, security
+from .. import bank, case_files, config, entry_code, evaluator, events, media_store, normalize, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
@@ -701,17 +701,38 @@ def evaluation(sid: str, body: EvaluationIn, db=Depends(get_db)):
 def links_dict(s: PhaseSession) -> dict:
     return {"candidate_url": sv.candidate_url(s) if s.status not in ("draft", "skipped") else None,
             "candidate_mail_status": s.candidate_mail_status, "candidate_mail_at": sv.iso(s.candidate_mail_at),
+            "candidate_entry": entry_code.entry_dict(s, entry_code.CANDIDATE, s.case.candidate_email),
             "limit": config.MAX_INTERVIEWERS, "observer_limit": config.MAX_OBSERVERS,
             "interviewers": [{"id": p.id, "email": p.email, "label": p.label, "hidden": p.hidden, "is_hr": p.is_hr,
                               "url": sv.interviewer_url(p) if p.token_nonce else None,
                               "display_name": p.display_name, "joined_at": sv.iso(p.joined_at),
-                              "last_mail_status": p.last_mail_status, "last_mail_at": sv.iso(p.last_mail_at)}
+                              "last_mail_status": p.last_mail_status, "last_mail_at": sv.iso(p.last_mail_at),
+                              "entry": entry_code.entry_dict(s, p.id, p.email)}
                              for p in s.participants if not p.revoked_at and not p.is_hr]}
 
 
 @router.get("/sessions/{sid}/links")
 def get_links(sid: str, db=Depends(get_db)):
     return links_dict(get_session(db, sid))
+
+
+class EntryCodeIn(BaseModel):
+    participant_id: str | None = None  # None = the candidate
+
+
+@router.post("/sessions/{sid}/entry-code")
+def entry_code_for_hr(sid: str, body: EntryCodeIn, db=Depends(get_db)):
+    """The mail did not arrive: a code for HR to read out over the phone (shown once, logged)."""
+    s = get_session(db, sid)
+    who, email = entry_code.CANDIDATE, s.case.candidate_email
+    if body.participant_id:
+        p = db.get(Participant, body.participant_id)
+        if not p or p.session_id != sid or p.revoked_at:
+            raise HTTPException(404, "not_found")
+        who, email = p.id, p.email
+    if not entry_code.applies(email):
+        raise HTTPException(409, "verify_off")
+    return {"code": entry_code.new_code(db, sid, who, email, by_hr=True), "minutes": entry_code.TTL_S // 60}
 
 
 class InterviewersIn(BaseModel):

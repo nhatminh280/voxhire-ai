@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 
-from .. import bank, config, events, livekit, media_store, security
+from .. import bank, config, entry_code, events, livekit, media_store, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
@@ -48,10 +48,13 @@ def load(sid: str, a: Actor, db, allow=("hr", "interviewer", "candidate")) -> Ph
         raise HTTPException(404, "not_found")
     if a.scope == "candidate" and a.claims.get("v") != s.link_version:
         raise HTTPException(410, "link_replaced")
+    if a.scope == "candidate":
+        entry_code.require(s, entry_code.CANDIDATE, s.case.candidate_email, a.claims.get("d"))
     if a.scope == "interviewer":
         p = db.get(Participant, a.claims.get("pid"))
         if not p or p.revoked_at:
             raise HTTPException(403, "link_revoked")
+        entry_code.require(s, p.id, p.email, a.claims.get("d"))
     return s
 
 
@@ -69,15 +72,35 @@ def who(a: Actor, db) -> tuple[str, str, str]:
 
 class JoinPreview(BaseModel):
     invite_token: str | None = None
+    device: str | None = None  # the secret /verify/check gave this browser (LINK_OTP)
 
 
 @router.post("/{sid}/invite-info")
 def invite_info(sid: str, body: JoinPreview, db=Depends(get_db)):
     p = _invite_row(sid, body.invite_token, db)
     s = db.get(PhaseSession, sid)
+    if entry_code.applies(p.email) and not entry_code.verified(s, p.id, p.email, body.device):
+        return {"verify_required": True, "email": entry_code.mask(p.email)}
     return {"email": p.email, "label": p.label, "hidden": p.hidden, "last_name": p.display_name,
             "candidate_name": s.case.candidate_name, "position": s.case.position, "type": s.type, "mode": s.mode,
             "scheduled_at": sv.iso(s.scheduled_at), "status": s.status}
+
+
+@router.post("/{sid}/verify/send")
+def verify_send(sid: str, body: JoinPreview, db=Depends(get_db)):
+    p = _invite_row(sid, body.invite_token, db)
+    return entry_code.send(db, db.get(PhaseSession, sid), p.id, p.email, p.display_name or p.email)
+
+
+class CodeCheckIn(BaseModel):
+    invite_token: str
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+@router.post("/{sid}/verify/check")
+def verify_check(sid: str, body: CodeCheckIn, db=Depends(get_db)):
+    p = _invite_row(sid, body.invite_token, db)
+    return {"device": entry_code.check(db, sid, p.id, p.email, body.code)}
 
 
 def _invite_row(sid: str, token: str | None, db) -> Participant:
@@ -96,6 +119,7 @@ def _invite_row(sid: str, token: str | None, db) -> Participant:
 class JoinIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     invite_token: str | None = None
+    device: str | None = None
     hidden: bool = False  # HR only
 
 
@@ -107,6 +131,8 @@ def join(sid: str, body: JoinIn, request: Request, db=Depends(get_db)):
     auth = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     if body.invite_token:
         p = _invite_row(sid, body.invite_token, db)
+        if entry_code.applies(p.email) and not entry_code.verified(s, p.id, p.email, body.device):
+            raise HTTPException(403, "verify_required")
     elif auth and security.decode(auth).get("scope") == "hr":
         hidden = body.hidden or s.type == "oa" or s.mode == "ai_led"
         p = next((x for x in s.participants if x.is_hr and x.hidden == hidden and not x.revoked_at), None)
@@ -127,7 +153,7 @@ def join(sid: str, body: JoinIn, request: Request, db=Depends(get_db)):
     p.joined_at = p.joined_at or now()
     log(db, "interviewer_joined", s.case_id, sid, actor=p.display_name, participant=p.id, email=p.email)
     db.commit()
-    return {"token": security.interviewer_token(sid, p.id, p.display_name), "participant_id": p.id,
+    return {"token": security.interviewer_token(sid, p.id, p.display_name, body.device), "participant_id": p.id,
             "hidden": p.hidden, "name": p.display_name}
 
 

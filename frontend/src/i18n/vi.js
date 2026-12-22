@@ -85,6 +85,12 @@ export default {
     },
   },
   errors: {
+    code_expired: 'Mã đã hết hiệu lực. Hãy bấm gửi mã mới.',
+    code_limit: 'Bạn đã yêu cầu quá nhiều mã. Hãy thử lại sau một giờ, hoặc liên hệ Phòng Nhân sự để lấy mã.',
+    code_mail_failed: 'Chưa gửi được email. Hãy thử lại, hoặc liên hệ Phòng Nhân sự để lấy mã.',
+    code_wait: 'Mã vừa được gửi. Hãy đợi một phút rồi thử lại.',
+    code_wrong: 'Mã chưa đúng. Sau 5 lần sai, bạn cần lấy mã mới.',
+    device_replaced: 'Phiên này đã chuyển sang thiết bị khác.',
     file_too_large: 'File lớn hơn 10 MB.',
     file_type: 'Chỉ đính kèm được file PDF, DOCX hoặc TXT, và nội dung phải đúng loại file đó.',
     files_unavailable: 'Hiện chưa kết nối được kho lưu file. Hãy thử lại sau ít phút.',
@@ -213,6 +219,8 @@ export default {
     too_many_requests: 'Bạn thao tác quá nhanh. Hãy đợi vài giây rồi thử lại.',
     unknown_kind: 'Loại sự kiện không xác định.',
     unknown_user: 'Tài khoản này không còn tồn tại.',
+    verify_off: 'Liên kết này không cần mã.',
+    verify_required: 'Hãy nhập mã xác thực trước.',
     video_processing: 'Video đang được xử lý. Hãy thử lại sau một phút.',
     voice_mode: 'Giai đoạn này diễn ra bằng cuộc gọi giọng nói. Hãy tải lại trang.',
     window_not_open: 'Phiên chưa mở. Hãy quay lại đúng giờ đã hẹn.',
@@ -400,6 +408,8 @@ export default {
       keep: 'Giữ nguyên giờ',
     },
     people: {
+      verified: 'đã xác thực', notVerified: 'chưa xác thực', devices: 'thiết bị thứ {n}', getCode: 'lấy mã vào phòng',
+      codeTitle: 'Mã vào phòng', codeBody: 'Hãy đọc mã này qua điện thoại cho đúng người. Mã dùng được một lần trong {n} phút và thay cho mã đã gửi qua email.',
       links: 'Liên kết', candidate: 'Ứng viên', minted: 'được tạo khi bấm “Xong & gửi lời mời”', observers: 'Người quan sát',
       interviewers: 'Người phỏng vấn', hiddenOa: 'Bài đánh giá: ẩn, chỉ xem', hiddenAi: 'Chế độ AI: ẩn, chỉ xem', join: 'Tham gia với tư cách người phỏng vấn ↗',
       openLink: 'liên kết mở', joined: '{name} đã vào', resend: 'gửi lại', resent: 'Đã gửi liên kết mới; liên kết cũ không còn dùng được',
@@ -459,6 +469,14 @@ export default {
     },
   },
 
+  verify: {
+    title: 'Xác thực để tiếp tục', body: 'Để bảo vệ buổi phỏng vấn, chúng tôi sẽ gửi mã 6 số đến {email}.',
+    sent: 'Mã đã được gửi đến {email} và có hiệu lực trong 10 phút. Nếu chưa thấy, bạn hãy xem cả mục thư rác.',
+    send: 'Gửi mã', again: 'Gửi mã mới', wait: 'Gửi lại sau {n} giây', label: 'Mã 6 số', submit: 'Xác nhận',
+    help: 'Không nhận được email? Hãy liên hệ Phòng Nhân sự để được đọc mã qua điện thoại.',
+    replacedTitle: 'Đã chuyển sang thiết bị khác', replacedBody: 'Liên kết này vừa được mở trên một thiết bị khác. Nếu đó không phải là bạn, hãy tiếp tục trên thiết bị này và báo cho Phòng Nhân sự.',
+    useThis: 'Dùng thiết bị này',
+  },
   candidate: {
     incomplete: { title: 'Liên kết chưa đầy đủ', body: 'Bạn hãy mở đường dẫn đúng như trong email đã nhận.' },
     replaced: {
