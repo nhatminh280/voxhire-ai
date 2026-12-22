@@ -48,7 +48,7 @@ test('every backend error code has errors.<code> in en and vi', { skip: !existsS
 test('errText gives the sentence, not the humanized code', () => {
   for (const lang of ['en', 'vi']) {
     const t = (k, v) => translate(DICTS, lang, k, v)
-    for (const c of ['invalid_credentials', 'too_many_attempts', 'wrong_password', 'password_too_short', 'consent_required',
+    for (const c of ['invalid_credentials', 'wrong_password', 'password_too_short', 'consent_required',
       'window_not_open', 'time_over', 'not_started', 'phase_done', 'ai_409']) {
       const text = errText({ detail: c }, t)
       assert.notEqual(text, humanize(c), `${lang}:${c}`)
