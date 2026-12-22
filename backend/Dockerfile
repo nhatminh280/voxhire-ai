@@ -8,6 +8,9 @@ RUN --mount=type=cache,target=/root/.cache/pip env -u PIP_NO_CACHE_DIR pip insta
 COPY backend/app ./app
 COPY backend/scripts ./scripts
 COPY data/bank ./data/bank
+COPY backend/entrypoint.sh /entrypoint.sh
+RUN useradd --create-home --uid 1000 app
 EXPOSE 8000
+ENTRYPOINT ["/entrypoint.sh"]
 # ONE process: orchestrator.phase_guard and the server-check / post-session jobs are in-process (never set WEB_CONCURRENCY)
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips=*"]

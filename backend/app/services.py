@@ -53,6 +53,7 @@ PREPARE = {
 }
 JOIN_EARLY = timedelta(minutes=15)
 OA_WINDOW = timedelta(hours=24)
+LINK_GRACE = timedelta(days=1)  # a candidate link outlives its phase by this: late uploads, the closing page
 
 
 # ─── time helpers ────────────────────────────────────────────────────────────
@@ -138,10 +139,11 @@ def open_request(db, sid: str) -> RescheduleRequest | None:
 
 
 def window_closed(s: PhaseSession) -> bool:
-    if not s.scheduled_at:
-        return False
-    end = aware(s.scheduled_at) + (OA_WINDOW if s.type == "oa" else timedelta(minutes=s.duration_min + 60))
-    return now() > end
+    return bool(s.scheduled_at) and now() > window_end(s)
+
+
+def window_end(s: PhaseSession) -> datetime:
+    return aware(s.scheduled_at) + (OA_WINDOW if s.type == "oa" else timedelta(minutes=s.duration_min + 60))
 
 
 def phase_state(db, s: PhaseSession) -> str:
@@ -193,12 +195,20 @@ def interviewer_url(p: Participant) -> str:
     return f"{config.PUBLIC_URL}/join/{p.session_id}?i={invite_token(p)}"
 
 
+def _candidate_token(s: PhaseSession) -> str:
+    """Ends after the phase could (a start at the window's last minute) plus LINK_GRACE; no time yet = the default."""
+    if not s.scheduled_at:
+        return security.candidate_token(s.id, s.case_id, s.link_version)
+    left = window_end(s) + timedelta(minutes=s.duration_min) + LINK_GRACE - now()
+    return security.candidate_token(s.id, s.case_id, s.link_version, int(left.total_seconds() // 60))
+
+
 def candidate_url(s: PhaseSession) -> str:
-    return f"{config.PUBLIC_URL}/interview/{s.id}?t={security.candidate_token(s.id, s.case_id, s.link_version)}"
+    return f"{config.PUBLIC_URL}/interview/{s.id}?t={_candidate_token(s)}"
 
 
 def reschedule_url(s: PhaseSession) -> str:
-    return f"{config.PUBLIC_URL}/interview/{s.id}/reschedule?t={security.candidate_token(s.id, s.case_id, s.link_version)}"
+    return f"{config.PUBLIC_URL}/interview/{s.id}/reschedule?t={_candidate_token(s)}"
 
 
 def visible_interviewers(s: PhaseSession) -> list[Participant]:
@@ -1220,7 +1230,7 @@ def _server_thumbnails(sid: str, items: list[tuple[str, list[float]]], parts: li
             try:
                 os.makedirs(d, exist_ok=True)
                 ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{max(0.0, t - part['started_at']):.2f}",
-                                     "-i", src, "-frames:v", "1", out], capture_output=True, timeout=60).returncode == 0
+                                     *_input_args(src), "-i", src, "-frames:v", "1", out], capture_output=True, timeout=60).returncode == 0
             except Exception:  # noqa: BLE001 — a failed still is skipped
                 ok = False
             if ok and os.path.exists(out) and os.path.getsize(out) > 0:
@@ -2022,12 +2032,20 @@ def _finalize_part(rid: str):
                     if os.path.exists(cp):
                         with open(cp, "rb") as c:
                             shutil.copyfileobj(c, f)
-        ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-c", "copy", out],
+        ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *_input_args(raw), "-i", raw, "-c", "copy", out],
                             capture_output=True, timeout=600).returncode == 0
         if not ok:
             shutil.copy(raw, out)  # still plays from the start
         if bucket and ok:  # the bucket already holds the plain copy when ffmpeg failed
             media_store.upload(sid, rid, out)
+    except NotAVideo:
+        _remove_quietly(raw)
+        with db_session() as db:
+            p = db.get(RecordingPart, rid)
+            if p is not None and p.status == "processing":
+                p.status = "failed"
+        logger.warning("recordings: part %s is not a video; given up", rid)
+        return
     except (subprocess.TimeoutExpired, OSError, media_store.StoreError):
         _remove_quietly(raw, out)  # half-written: a retry writes both again from the chunks, which are kept
         with _JOBS_LOCK:
@@ -2060,6 +2078,23 @@ def _finalize_part(rid: str):
         start_server_proctor(sid)
     elif risk:  # no check to refresh the report: the brain reads the part's final end itself
         start_risk(sid)
+
+
+class NotAVideo(Exception):
+    pass
+
+
+def _input_args(path: str) -> list[str]:
+    """The candidate's browser made this file: ffmpeg gets its format (never guesses a playlist) and may open files only."""
+    with open(path, "rb") as f:
+        head = f.read(12)
+    if head.startswith(b"\x1aE\xdf\xa3"):
+        fmt = "matroska"  # webm: Chrome, Edge, Firefox
+    elif head[4:8] == b"ftyp":
+        fmt = "mov"  # mp4: Safari
+    else:
+        raise NotAVideo(path)
+    return ["-protocol_whitelist", "file", "-f", fmt]
 
 
 def _remove_quietly(*paths: str):
