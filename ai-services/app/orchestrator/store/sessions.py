@@ -27,6 +27,7 @@ from typing import Any, Literal
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel, Field, ValidationError
 
+from app import tracing
 from app.asr_fix.vocab import build_vocabulary
 from app.contracts import (
     ASR_MAX_SEGMENTS,
@@ -416,6 +417,19 @@ class SessionStore(SweepMixin):
     async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
                    action_filter: ActionFilter | None = None,
                    caller: Literal["backend", "worker", "sweeper", "job"] | None = None) -> SessionView:
+        """`_send` plus one tracing span per event (``app/tracing.py``; a no-op unless TRACING_ENABLED)."""
+        started = time.time()
+        try:
+            view = await self._send(interview_id, event, follow_up=follow_up, action_filter=action_filter, caller=caller)
+        except BaseException as exc:
+            tracing.record_event(interview_id, event, caller, started, time.time(), error=type(exc).__name__)
+            raise
+        tracing.record_event(interview_id, event, caller, started, time.time(), view=view)
+        return view
+
+    async def _send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
+                    action_filter: ActionFilter | None = None,
+                    caller: Literal["backend", "worker", "sweeper", "job"] | None = None) -> SessionView:
         """Apply one external event (stamped with the server clock) and return the actions.
 
         ``caller`` says who sends. ``None`` is the v1 rule: a backend event (``BACKEND_EVENTS``) by its type.

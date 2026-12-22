@@ -4,6 +4,7 @@ import logging
 import threading
 from pathlib import Path
 
+from app import tracing
 from app.contracts import LlmCallLog
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ class CallLogger:
                 if not self._warned:  # once, so a full disk cannot flood logs
                     self._warned = True
                     logger.warning("LLM call log write failed: %s", exc)
+        tracing.record_llm_call(entry)  # same privacy as the line above; a no-op unless TRACING_ENABLED
 
     def _rotate_if_needed(self, incoming: int) -> None:
         """Shift `.k` to `.k+1` and the live file to `.1` when it would overflow.
