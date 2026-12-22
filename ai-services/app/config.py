@@ -303,8 +303,8 @@ class Settings(BaseSettings):
     # trace only when the LLM call log keeps them too (LLM_CONFIG log_content).
     tracing_enabled: bool = False
     tracing_endpoint: str = "http://localhost:3000/api/public/otel/v1/traces"
-    tracing_public_key: str = ""
-    tracing_secret_key: str = ""
+    tracing_public_key: str = Field("", repr=False)
+    tracing_secret_key: str = Field("", repr=False)
 
     @field_validator("orchestrator_languages")
     @classmethod
