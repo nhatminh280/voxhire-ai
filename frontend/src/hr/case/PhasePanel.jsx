@@ -140,14 +140,26 @@ function RequestCard({ s, links, reload }) {
   )
 }
 
+function EntryStatus({ entry }) {
+  const { t } = useT()
+  if (!entry) return null
+  return <>
+    <Pill tone={entry.verified ? 'ok' : 'dim'} dot={entry.verified}>{t(entry.verified ? 'hr.people.verified' : 'hr.people.notVerified')}</Pill>
+    {entry.devices > 1 && <Pill tone="human">{t('hr.people.devices', { n: entry.devices })}</Pill>}
+  </>
+}
+
 function People({ s, links, reload, completed }) {
   const toast = useToast()
   const { t } = useT()
   const ask = useConfirm()
   const [emails, setEmails] = useState('')
+  const [entry, setEntry] = useState(null) // { code, minutes, name }: a code to read out
   const hidden = s.type === 'oa' || s.mode === 'ai_led'
   const rows = (links?.interviewers || []).filter((i) => i.hidden === hidden)
   const limit = hidden ? links?.observer_limit : links?.limit
+  const canCode = ['invited', 'in_progress'].includes(s.state)
+  const getCode = async (participant_id, name) => { try { setEntry({ ...await hr.post(`/sessions/${s.id}/entry-code`, { participant_id }), name }) } catch (e) { toast(errText(e, t), true) } }
   const call = async (fn, msg) => { try { await fn(); if (msg) toast(msg); reload() } catch (e) { toast(errText(e, t), true) } }
   return (
     <div className="col gap-12">
@@ -156,6 +168,8 @@ function People({ s, links, reload, completed }) {
         <span className="label-mono-sm muted" style={{ width: 96 }}>{t('hr.people.candidate')}</span>
         {links?.candidate_url ? <CopyPill value={links.candidate_url} /> : <span className="muted-2 small">{t('hr.people.minted')}</span>}
         {links?.candidate_mail_status && <MailStatus status={links.candidate_mail_status} at={links.candidate_mail_at} />}
+        <EntryStatus entry={links?.candidate_entry} />
+        {links?.candidate_entry && canCode && <Button size="sm" variant="ghost" onClick={() => getCode(null, t('hr.people.candidate'))}>{t('hr.people.getCode')}</Button>}
       </div>
       <div className="row">
         <span className="label-mono-sm muted" style={{ width: 96 }}>{hidden ? t('hr.people.observers') : t('hr.people.interviewers')}</span>
@@ -172,6 +186,8 @@ function People({ s, links, reload, completed }) {
           {p.url && <span style={{ maxWidth: 320 }}><CopyPill value={p.url} /></span>}
           {p.joined_at ? <Pill tone="ok" dot>{t('hr.people.joined', { name: p.display_name })}</Pill> : null}
           {p.last_mail_status && <MailStatus status={p.last_mail_status} at={p.last_mail_at} />}
+          <EntryStatus entry={p.entry} />
+          {p.entry && (canCode || s.state === 'evaluating') && <Button size="sm" variant="ghost" onClick={() => getCode(p.id, p.email)}>{t('hr.people.getCode')}</Button>}
           {!completed && <>
             <Button size="sm" variant="ghost" onClick={() => call(() => hr.post(`/sessions/${s.id}/interviewers/${p.id}/resend`), t('hr.people.resent'))}>{t('hr.people.resend')}</Button>
             <Button size="sm" variant="ghost" onClick={async () => await ask({ title: t('hr.people.confirmRevoke'), confirmLabel: t('hr.people.revoke'), tone: 'danger' }) && call(() => hr.del(`/sessions/${s.id}/interviewers/${p.id}`), t('hr.people.revoked'))}>{t('hr.people.revoke')}</Button>
@@ -185,7 +201,18 @@ function People({ s, links, reload, completed }) {
           <Button size="sm" variant="ghost" disabled={rows.length >= limit} onClick={async () => { const label = await ask({ title: t('hr.people.addOpen'), input: { label: t('hr.people.labelPrompt'), required: true }, confirmLabel: t('hr.people.addOpen') }); if (label?.trim()) call(() => hr.post(`/sessions/${s.id}/open-links`, { label: label.trim() })) }}>{t('hr.people.addOpen')}</Button>
         </div>
       )}
+      {entry && <EntryCodeDialog entry={entry} onClose={() => setEntry(null)} />}
     </div>
+  )
+}
+
+function EntryCodeDialog({ entry, onClose }) {
+  const { t } = useT()
+  return (
+    <Modal caps={entry.name} title={t('hr.people.codeTitle')} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>{t('common.close')}</Button>}>
+      <div className="mono center" style={{ fontSize: 36, letterSpacing: '.3em', padding: '8px 0 16px' }}>{entry.code}</div>
+      <p className="muted">{t('hr.people.codeBody', { n: entry.minutes })}</p>
+    </Modal>
   )
 }
 

@@ -2,6 +2,7 @@
 //   hr          → localStorage 'vx_hr'      (the one HR login)
 //   candidate   → the ?t= of the phase link (kept in sessionStorage per session)
 //   interviewer → JWT returned by /room/:sid/join (sessionStorage per session)
+import { announceRefused } from './entryCode.js'
 import { humanize } from './i18n.js'
 
 export class ApiError extends Error {
@@ -31,6 +32,7 @@ export async function request(method, path, { body, token, raw } = {}) {
   try { data = text ? JSON.parse(text) : null } catch { data = text }
   if (!r.ok) {
     if (r.status === 401 && token && token === hrToken.get()) { hrToken.set(null); if (!location.pathname.startsWith('/login')) location.assign('/login') }
+    announceRefused(data?.detail, token)
     throw new ApiError(r.status, data?.detail ?? data)
   }
   return data

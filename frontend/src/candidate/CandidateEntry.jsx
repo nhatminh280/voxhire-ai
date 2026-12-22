@@ -2,11 +2,13 @@
 import '../rooms.css'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { client, errText, scopedToken } from '../lib/api.js'
+import { ApiError, client, errText, scopedToken } from '../lib/api.js'
+import { candidateDevice, onRefused, pickToken } from '../lib/entryCode.js'
 import { fmtTime } from '../lib/format.js'
 import { getCamMic, isPhone, mediaErrorText, useMicLevel } from '../lib/media.js'
 import { screenCheckable } from '../lib/integrity.js'
 import { Button, Card, Logo, Pill, Spinner } from '../components/ui.jsx'
+import VerifyGate from '../components/VerifyGate.jsx'
 import { CandidateLangToggle, useCaseLang, useT } from '../i18n/I18nProvider.jsx'
 
 const OATest = lazy(() => import('./OATest.jsx'))
@@ -14,13 +16,15 @@ const ScreeningAI = lazy(() => import('./ScreeningAI.jsx'))
 const ScreeningVoice = lazy(() => import('./ScreeningVoice.jsx'))
 const CallRoom = lazy(() => import('./CallRoom.jsx'))
 
-export function useCandidateToken(sid) {
+// The mailed link itself (for the address bar), and the token to call the API with: this browser's own one after its code.
+export function useCandidateLink(sid) {
   const [params] = useSearchParams()
   const store = scopedToken('cand', sid)
   const t = params.get('t')
   if (t && store.get() !== t) store.set(t)
   return t || store.get()
 }
+export const useCandidateToken = (sid) => pickToken(useCandidateLink(sid), candidateDevice(sid).get())
 
 export function StatusPage({ tone = 'ok', icon = '✓', title, children, actions }) {
   return (
@@ -112,7 +116,7 @@ function ConsentText({ info }) {
   )
 }
 
-function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
+function Lobby({ sid, token, link, info, reload, onStart, stream, setStream }) {
   const { t, lang } = useT()
   const [agree, setAgree] = useState(info.consented)
   const [busy, setBusy] = useState(false)
@@ -185,7 +189,7 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
               )}
               {w.closed && !resume && <div className="alert danger mt-16"><span>{t('candidate.lobby.windowClosed')}</span></div>}
               {info.can_reschedule && (
-                <Link className="small mt-16" style={{ display: 'inline-block' }} to={`/interview/${sid}/reschedule?t=${encodeURIComponent(token)}`}>{t('candidate.lobby.cantMake')}</Link>
+                <Link className="small mt-16" style={{ display: 'inline-block' }} to={`/interview/${sid}/reschedule?t=${encodeURIComponent(link)}`}>{t('candidate.lobby.cantMake')}</Link>
               )}
             </Card>
             <Card caps={t('candidate.lobby.before')}>
@@ -208,7 +212,9 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
 export default function CandidateEntry() {
   const { sid } = useParams()
   const { t } = useT()
-  const token = useCandidateToken(sid)
+  const link = useCandidateLink(sid)
+  const [device, setDevice] = useState(() => candidateDevice(sid).get())
+  const token = pickToken(link, device)
   const [info, setInfo] = useState(null)
   const [err, setErr] = useState(null)
   const [stage, setStage] = useState('lobby') // lobby | run | thanks
@@ -220,10 +226,18 @@ export default function CandidateEntry() {
     try { setInfo(await client(token).get(`/c/${sid}`)); setErr(null) } catch (e) { setErr(e) }
   }, [sid, token])
   useEffect(() => { if (token) load() }, [load, token])
+  // Back to the lobby with a fresh camera: `tok` = this browser's new token, null = ask for a code.
+  const takeDevice = useCallback((tok) => { candidateDevice(sid).set(tok); setStream(null); setInfo(null); setErr(null); setStage('lobby'); setDevice(tok) }, [sid])
+  useEffect(() => onRefused(token, (why) => {
+    const stored = candidateDevice(sid).get()
+    if (stored && stored !== device && pickToken(link, stored) !== token) takeDevice(stored) // another tab typed the code
+    else if (why === 'device_replaced') { setStream(null); setErr(new ApiError(409, why)) }
+    else { setStream(null); setStage('lobby'); if (stage !== 'lobby') load() }
+  }), [token, device, link, sid, stage, load, takeDevice])
   useEffect(() => () => stream?.getTracks().forEach((tr) => tr.stop()), [stream])
   // Re-check the window every 30 s while waiting in the lobby.
   useEffect(() => {
-    if (stage !== 'lobby' || !info || info.window.open) return
+    if (stage !== 'lobby' || !info?.window || info.window.open) return
     const id = setInterval(load, 30_000)
     return () => clearInterval(id)
   }, [stage, info, load])
@@ -232,6 +246,9 @@ export default function CandidateEntry() {
 
   if (!token) return <StatusPage tone="danger" icon="!" title={t('candidate.incomplete.title')}>{t('candidate.incomplete.body')}</StatusPage>
   if (err) {
+    if (err.detail === 'device_replaced') {
+      return <StatusPage tone="warn" icon="⇄" title={t('verify.replacedTitle')} actions={<Button onClick={() => takeDevice(null)}>{t('verify.useThis')}</Button>}>{t('verify.replacedBody')}</StatusPage>
+    }
     if (err.status === 410) return <StatusPage tone="warn" icon="↻" title={t('candidate.replaced.title')}>{t('candidate.replaced.body')}</StatusPage>
     if (err.status === 401 || err.status === 403) return <StatusPage tone="danger" icon="!" title={t('candidate.invalid.title')}>{t('candidate.invalid.body')}</StatusPage>
     if (err.status === 404) return <StatusPage tone="danger" icon="?" title={t('candidate.notFound.title')}>{t('candidate.notFound.body')}</StatusPage>
@@ -246,7 +263,13 @@ export default function CandidateEntry() {
   if (info.status === 'skipped') return <StatusPage tone="dim" icon="→" title={t('candidate.skipped.title')}>{t('candidate.skipped.body')}</StatusPage>
   if (info.state === 'expired') return <StatusPage tone="warn" icon="⏱" title={t('candidate.expired.title')}>{t('candidate.expired.body')}</StatusPage>
 
-  if (stage === 'lobby') return <Lobby sid={sid} token={token} info={info} reload={load} onStart={() => { setInfo({ ...info, consented: true }); setStage('run') }} stream={stream} setStream={setStream} />
+  if (info.verify_required) {
+    const api = client(link)
+    return <VerifyGate email={info.email} company={info.company} send={() => api.post(`/c/${sid}/verify/send`)}
+      check={async (code) => takeDevice((await api.post(`/c/${sid}/verify/check`, { code })).token)} />
+  }
+
+  if (stage === 'lobby') return <Lobby sid={sid} token={token} link={link || token} info={info} reload={load} onStart={() => { setInfo({ ...info, consented: true }); setStage('run') }} stream={stream} setStream={setStream} />
 
   const props = { sid, token, info, stream, onDone: done }
   return (

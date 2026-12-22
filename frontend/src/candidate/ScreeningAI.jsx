@@ -3,6 +3,7 @@
 // says so (info.proctoring, #29).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { client, errText } from '../lib/api.js'
+import { isOver } from '../lib/entryCode.js'
 import { mmss } from '../lib/format.js'
 import { speechLang, useMicLevel } from '../lib/media.js'
 import { proctoringOn } from '../lib/phase.js'
@@ -65,7 +66,7 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
     listening: tFor(lang, 'screening.listening'), speaking: tFor(lang, 'screening.speaking'), type: tFor(lang, 'screening.type'),
   }
 
-  useEffect(() => { alive.current = true; return () => { alive.current = false; window.speechSynthesis?.cancel(); ctl.current.rec?.abort() } }, [])
+  useEffect(() => { alive.current = true; return () => { alive.current = false; window.speechSynthesis?.cancel(); ctl.current.rec?.abort(); ctl.current.end?.() } }, [])
   useEffect(() => { api.post(`/c/${sid}/screening/start`).then(setScript).catch(setErr) }, [api, sid])
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
   useEffect(() => { window.speechSynthesis?.getVoices() }, [])
@@ -152,6 +153,7 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
         const ask = () => say(q.text)
         await ask()
         const a = await capture(ask)
+        if (!alive.current) return
         setQuestion({ label: tFor(lang, 'screening.question', { i: idx, n }), text: q.text, saving: true })
         const r = await api.post(`/c/${sid}/screening/answer`, { question_id: q.id, ...a })
         if (r.followup) {
@@ -160,15 +162,16 @@ export default function ScreeningAI({ sid, token, info, stream, onDone }) {
           const askF = () => say(r.followup)
           await askF()
           const f = await capture(askF)
+          if (!alive.current) return
           await api.post(`/c/${sid}/screening/answer`, { question_id: `${q.id}#f1`, ...f })
         }
       }
       setQuestion(null)
       await say(L.closing)
-      await api.post(`/c/${sid}/screening/end`).catch((e) => { if (e.status !== 409) throw e })
+      await api.post(`/c/${sid}/screening/end`).catch((e) => { if (!isOver(e)) throw e })
       onDone()
     } catch (e) {
-      if (e?.status === 409) { onDone(); return }
+      if (isOver(e)) { onDone(); return }
       setErr(e)
     }
   }

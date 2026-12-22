@@ -1,0 +1,11 @@
+Subject: Mã vào phỏng vấn của bạn
+Chào {{ name }},
+
+Mã vào phỏng vấn vị trí {{ position }} tại {{ company }}:
+
+{{ code }}
+
+Mã có hiệu lực trong {{ minutes }} phút. Vui lòng không chia sẻ mã này với bất kỳ ai.
+Nếu bạn không yêu cầu mã, có người khác đang giữ đường dẫn của bạn. Hãy báo cho chúng tôi.
+
+Phòng Nhân sự {{ company }}

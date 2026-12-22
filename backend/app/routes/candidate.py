@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from .. import bank, config, evaluator, events, runner
+from .. import bank, config, entry_code, evaluator, events, runner, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
@@ -46,7 +46,8 @@ LINES = {
 }
 
 
-def candidate_session(sid: str, a: Actor, db) -> PhaseSession:
+def candidate_session(sid: str, a: Actor, db, device: bool = True) -> PhaseSession:
+    """device=False: the few routes the mailed link may use before its code was typed (LINK_OTP)."""
     if a.scope != "candidate":
         raise HTTPException(403, "candidate_only")
     s = db.get(PhaseSession, sid)
@@ -55,15 +56,22 @@ def candidate_session(sid: str, a: Actor, db) -> PhaseSession:
     if a.sub != sid:
         # Case-wide tokens are never issued; a link opens its own phase only (T6).
         raise HTTPException(403, "wrong_phase")
-    check_link(a, s)
+    check_link(a, s, device)
     return s
 
 
-def check_link(a: Actor, s: PhaseSession):
+def check_link(a: Actor, s: PhaseSession, device: bool = True):
     """410 when the link was replaced (a reschedule bumps link_version). Checked again after a start locks the row: a
     reschedule committed in between is seen (#25)."""
     if a.claims.get("v") != s.link_version:
         raise HTTPException(410, "link_replaced")
+    if device:
+        entry_code.require(s, entry_code.CANDIDATE, s.case.candidate_email, a.claims.get("d"))
+
+
+def _let_in(a: Actor, s: PhaseSession) -> bool:
+    return (not entry_code.applies(s.case.candidate_email)
+            or entry_code.verified(s, entry_code.CANDIDATE, s.case.candidate_email, a.claims.get("d")))
 
 
 def lock_start(db, sid: str, a: Actor) -> PhaseSession:
@@ -86,8 +94,12 @@ def window(s: PhaseSession) -> dict:
 
 @router.get("/{sid}")
 def entry(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
+    s = candidate_session(sid, a, db, device=bool(a.claims.get("d")))
     c = s.case
+    if not _let_in(a, s):  # the link alone: no name, no position
+        return {"verify_required": s.status in entry_code.OPEN, "email": entry_code.mask(c.candidate_email),
+                "status": s.status, "state": sv.phase_state(db, s), "language": c.language, "company": config.COMPANY_NAME,
+                "case_completed": bool(c.completed_at)}
     proctoring = (s.structure or {}).get("proctoring", "standard") if sv.proctored(s) else "off"
     return {"session_id": s.id, "type": s.type, "mode": s.mode, "status": s.status, "state": sv.phase_state(db, s),
             "candidate_name": c.candidate_name, "position": c.position, "language": c.language, "company": config.COMPANY_NAME,
@@ -95,6 +107,24 @@ def entry(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
             "proctoring": proctoring, "ai_vision": proctoring != "off" and sv.ai_assist(s), "retention_days": config.RETENTION_DAYS,
             "can_reschedule": reschedule_allowed(db, s)[0], "case_completed": bool(c.completed_at),
             "voice": orch.is_voice(s)}
+
+
+@router.post("/{sid}/verify/send")
+def verify_send(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
+    s = candidate_session(sid, a, db, device=False)
+    return entry_code.send(db, s, entry_code.CANDIDATE, s.case.candidate_email, s.case.candidate_name)
+
+
+class CodeCheckIn(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+@router.post("/{sid}/verify/check")
+def verify_check(sid: str, body: CodeCheckIn, a: Actor = Depends(actor), db=Depends(get_db)):
+    s = candidate_session(sid, a, db, device=False)
+    device = entry_code.check(db, sid, entry_code.CANDIDATE, s.case.candidate_email, body.code)
+    minutes = int((a.claims["exp"] - now().timestamp()) // 60) + 1  # ends with the link
+    return {"token": security.candidate_token(sid, s.case_id, a.claims["v"], minutes, device)}
 
 
 class ConsentIn(BaseModel):
@@ -461,13 +491,15 @@ def reschedule_allowed(db, s: PhaseSession) -> tuple[bool, str | None]:
 
 @router.get("/{sid}/reschedule")
 def reschedule_get(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
+    s = candidate_session(sid, a, db, device=False)
+    let_in = _let_in(a, s)
     ok, why = reschedule_allowed(db, s)
     r = sv.open_request(db, s.id)
     return {"scheduled_at": sv.iso(s.scheduled_at), "allowed": ok, "reason": why, "type": s.type,
-            "position": s.case.position, "candidate_name": s.case.candidate_name, "language": s.case.language,
-            "open_request": r and {"id": r.id, "reason": r.reason, "proposed": r.proposed,
-                                   "availability_text": r.availability_text, "created_at": sv.iso(r.created_at)}}
+            "position": s.case.position if let_in else "", "candidate_name": s.case.candidate_name if let_in else "",
+            "language": s.case.language,
+            "open_request": r and {"id": r.id, "reason": r.reason if let_in else "", "proposed": r.proposed if let_in else [],
+                                   "availability_text": r.availability_text if let_in else None, "created_at": sv.iso(r.created_at)}}
 
 
 class RequestIn(BaseModel):
@@ -478,7 +510,7 @@ class RequestIn(BaseModel):
 
 @router.post("/{sid}/reschedule-requests")
 def reschedule_create(sid: str, body: RequestIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
+    s = candidate_session(sid, a, db, device=False)
     ok, why = reschedule_allowed(db, s)
     if not ok:
         raise HTTPException(409, why)
@@ -507,7 +539,7 @@ def reschedule_create(sid: str, body: RequestIn, a: Actor = Depends(actor), db=D
 
 @router.delete("/{sid}/reschedule-requests/{rid}")
 def reschedule_withdraw(sid: str, rid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
+    s = candidate_session(sid, a, db, device=False)
     r = db.get(RescheduleRequest, rid)
     if not r or r.session_id != sid or r.status != "open":
         raise HTTPException(404, "not_found")

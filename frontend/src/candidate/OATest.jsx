@@ -5,6 +5,7 @@ import Editor from '@monaco-editor/react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { client, errText } from '../lib/api.js'
+import { isOver } from '../lib/entryCode.js'
 import { LANG_LABEL, mmss } from '../lib/format.js'
 import { createOnce } from '../lib/once.js'
 import { MONACO_LANG } from '../lib/monaco.js'
@@ -105,7 +106,7 @@ export default function OATest({ sid, token, info, stream, onDone }) {
   }, [api, sid, openRef])
 
   const fail = useCallback((e) => {
-    if (e?.status === 409 && !finished.current) { finished.current = true; onDone() }
+    if (isOver(e) && !finished.current) { finished.current = true; onDone() }
   }, [onDone])
 
   const flush = useCallback(async () => {
@@ -123,7 +124,7 @@ export default function OATest({ sid, token, info, stream, onDone }) {
       setSubmitting(true)
       try { await flush() } catch { /* best effort */ }
       try { await api.post(`/c/${sid}/oa/submit`) } catch (e) {
-        if (e.status !== 409) { setSubmitting(false); toast(errText(e, t), true); once.current.reset(); return }
+        if (!isOver(e)) { setSubmitting(false); toast(errText(e, t), true); once.current.reset(); return }
       }
       finished.current = true
       if (auto) toast(t('candidate.oa.timeUp'))

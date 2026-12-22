@@ -61,12 +61,16 @@ def events_ticket(user_id: str, password_hash: str) -> str:
     return encode({"scope": "events", "sub": user_id, "pwf": pw_fingerprint(password_hash)}, 60 * 12)
 
 
-def candidate_token(session_id: str, case_id: str, version: int, minutes: int = 60 * 24 * 45) -> str:
-    return encode({"scope": "candidate", "sub": session_id, "cid": case_id, "v": version}, minutes)
+def candidate_token(session_id: str, case_id: str, version: int, minutes: int = 60 * 24 * 45,
+                    device: str | None = None) -> str:
+    """With `device`: the token of the device that typed the code (entry_code.py); without: the mailed link."""
+    p = {"scope": "candidate", "sub": session_id, "cid": case_id, "v": version}
+    return encode(p | ({"d": device} if device else {}), minutes)
 
 
-def interviewer_token(session_id: str, participant_id: str, name: str) -> str:
-    return encode({"scope": "interviewer", "sub": session_id, "pid": participant_id, "name": name}, 60 * 24 * 2)
+def interviewer_token(session_id: str, participant_id: str, name: str, device: str | None = None) -> str:
+    p = {"scope": "interviewer", "sub": session_id, "pid": participant_id, "name": name}
+    return encode(p | ({"d": device} if device else {}), 60 * 24 * 2)
 
 
 def media_token(kind: str, ref: str) -> str:

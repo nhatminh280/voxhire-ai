@@ -85,6 +85,7 @@
 
 /* interviewer side */
 .join-card { width: min(480px, 100%); padding: 28px; }
+.code-input { font-size: 24px; letter-spacing: .4em; text-align: center; }
 .stations { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .stations li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r); border: 1px solid transparent; }
 .stations li.on { background: var(--raised); border-color: var(--line-2); }
