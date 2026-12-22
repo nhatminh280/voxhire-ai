@@ -1,5 +1,5 @@
-// The AI interviewer's face (experiment, behind `?avatar=2d`). `AgentFace` is what the voice screen mounts: with the flag
-// off it renders the page's own orb and does nothing else. `AiFace` is the pure drawing part (the demo page uses it).
+// The AI interviewer's face (the 2D robot; `?avatar=orb` switches to the orb). `AgentFace` is what the voice screen mounts:
+// in orb mode it renders the page's own orb and does nothing else. `AiFace` is the pure drawing part (the demo page uses it).
 import Face2D from './Face2D.jsx'
 import { avatarMode } from './mode.js'
 import { useAgentMeter } from './useAgentMeter.js'
