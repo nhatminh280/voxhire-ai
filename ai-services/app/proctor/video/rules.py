@@ -65,9 +65,9 @@ class VideoRules:
     #                               again only by a face back at its last place (a poster the candidate leaned in front of)
     track_relink_rel: float = 0.1  # (Claude chọn) "its last place": within this x the track's median face height
     # phone
-    phone_min_score: float = 0.6  # D-FINE-S (30/11): OEP 1.24 false events/10 min, 11/15 phone intervals (README)
-    phone_k: int = 3  # (chỉnh theo OEP 27/11, in-sample) at least k of the last n detector results above phone_min_score. Was 2: false phone
-    #                  events on OEP 10 -> 3, but 7 intervals that only the phone caught were lost (README, vòng 1b)
+    phone_min_score: float = 0.5  # D-FINE-S (30/11) began at 0.6 (OEP 1.24 false events/10 min, 11/15 phone intervals, README); 0.5 since 23/12 to catch a phone that is only partly in view
+    phone_k: int = 2  # at least k of the last n detector results above phone_min_score. 3 from OEP 27/11 (false phone events on OEP 10 -> 3,
+    #                  but 7 intervals that only the phone caught were lost, README vòng 1b); back to 2 on 23/12 to catch those
     phone_n: int = 3  # (Claude chọn)
     # gaze
     gaze_baseline_s: float = 60.0  # (Claude chọn) median pose over the first this-many seconds with a face = straight

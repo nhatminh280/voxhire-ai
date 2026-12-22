@@ -382,7 +382,7 @@ def test_rules_are_tunable_and_frozen():
     assert (r.face_min_h, r.face_min_score, r.multi_face_min_s, r.static_face_s, r.static_face_move_rel) == (
         0.08, 0.6, 5.0, 30.0, 0.05)
     assert (r.track_link_rel, r.track_link_gap_rel, r.track_gap_s) == (0.5, 1.0, 2.0)
-    assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.6, 3, 3)  # phone_k 2 -> 3 (OEP 27/11); 0.6: D-FINE-S (30/11)
+    assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.5, 2, 3)  # phone_k 3 on 27/11, 2 on 23/12; 0.5: D-FINE-S (0.6 on 30/11, 0.5 on 23/12)
     assert (r.gaze_baseline_s, r.gaze_yaw_deg, r.gaze_pitch_deg, r.eye_h_thresh, r.eye_v_thresh) == (
         60.0, 28.0, 22.0, 0.4, 0.4)  # eyes 0.35 -> 0.4 (OEP 27/11)
     assert (r.gaze_enter_s, r.gaze_exit_s, r.face_absent_s, r.low_light_mean) == (5.0, 1.0, 5.0, 40.0)  # entry 3 -> 5
@@ -409,21 +409,24 @@ def test_shipped_defaults_gaze_needs_5s_and_eyes_past_04():
     assert only(_detect(eyes.frames), "gaze_away").details["direction"] == "right"
 
 
-def test_shipped_defaults_phone_needs_3_of_3():
+def test_shipped_defaults_phone_needs_2_of_3():
     s = Stream().warm(4.0)
-    for sc in (0.7, 0.7, 0.2, 0.7, 0.7, 0.2):  # 2 of every 3: an event at phone_k 2, nothing at 3
+    for sc in (0.7, 0.2, 0.2, 0.7, 0.2, 0.2):  # 1 of every 3: nothing at phone_k 2
         s.add(DT, phone_score=sc).add(0.75)
     assert kinds(_detect(s.add(2.0).frames)) == []
-    assert kinds(detect(s.frames)) == ["phone_detected"]  # (PRE_OEP: phone_k 2)
+    s = Stream().warm(4.0)
+    for sc in (0.7, 0.7, 0.2, 0.7, 0.7, 0.2):  # 2 of every 3: an event at phone_k 2
+        s.add(DT, phone_score=sc).add(0.75)
+    assert kinds(_detect(s.add(2.0).frames)) == ["phone_detected"]
     s = Stream().warm(4.0)
     for sc in (0.7, 0.7, 0.7):
         s.add(DT, phone_score=sc).add(0.75)
     assert only(_detect(s.add(2.0).frames), "phone_detected").counted is True
 
 
-def test_shipped_defaults_phone_score_060():
-    # D-FINE-S (30/11): 0.6 chosen on OEP and our own clips (README, "Đổi model điện thoại")
-    for sc, want in ((0.58, []), (0.6, ["phone_detected"])):
+def test_shipped_defaults_phone_score_050():
+    # D-FINE-S: 0.6 on 30/11 (OEP and our own clips, README "Đổi model điện thoại"), 0.5 on 23/12
+    for sc, want in ((0.48, []), (0.5, ["phone_detected"])):
         s = Stream().warm(4.0)
         for _ in range(3):
             s.add(DT, phone_score=sc).add(0.75)
