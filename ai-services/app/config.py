@@ -26,6 +26,7 @@ _DOTENV_SECRET_FIELDS = {
     "internal_service_key",
     "orch_key_worker",
     "ai_bridge_key",
+    "tracing_secret_key",
 }
 
 
@@ -297,6 +298,13 @@ class Settings(BaseSettings):
     otel_otlp_endpoint: str = "http://localhost:6006/v1/traces"  # Phoenix OTLP HTTP
     otel_console: bool = False                            # in span ra console (debug)
     otel_sensitive: bool = True   # also log prompt/response content (dev only)
+
+    # Tracing of the AI layer to Langfuse over OTLP (app/tracing.py). Off by default; prompts and answers appear in a
+    # trace only when the LLM call log keeps them too (LLM_CONFIG log_content).
+    tracing_enabled: bool = False
+    tracing_endpoint: str = "http://localhost:3000/api/public/otel/v1/traces"
+    tracing_public_key: str = Field("", repr=False)
+    tracing_secret_key: str = Field("", repr=False)
 
     @field_validator("orchestrator_languages")
     @classmethod
