@@ -51,7 +51,7 @@ HAND_WARNINGS = {
     "sample": "**Cỡ mẫu nhỏ, khoảng tin cậy rộng**: cỡ mẫu của mỗi bộ nhỏ, nên chênh lệch nhỏ hơn khoảng tin cậy không có ý nghĩa và thứ hạng sát nhau có thể đảo khi đổi mẫu.",
     "fleurs": "**FLEURS có thể đã nằm trong dữ liệu huấn luyện hoặc đánh giá** của Whisper hoặc PhoWhisper; điều này chưa kiểm chứng được, nên số FLEURS có thể lạc quan.",
     "techtest": "**Transcript tech-test chưa kiểm chứng**: nhãn chuẩn có thể sai. Số câu mà mọi lượt plain chạy đủ đều sai nhiều là dấu hiệu nhãn sai, không phải bằng chứng.",
-    "license": "**License**: tech-test là BY-NC, dùng cho đồ án thì được, nhưng nếu the company dùng thương mại thì cần pháp lý xem xét trước.",
+    "license": "**License**: tech-test là BY-NC, dùng cho đồ án thì được, nhưng nếu công ty dùng thương mại thì cần pháp lý xem xét trước.",
     "digits": "**Chữ số và số đọc thành chữ**: Whisper có thể viết số bằng chữ trong khi bản chuẩn viết bằng chữ số (hoặc ngược lại), và chuẩn hoá giữ nguyên chữ số, nên câu có số bị tính lỗi dù đọc đúng.",
     "clean": "**Chỉ clean, chưa đo nhiễu**: hai bộ mới chỉ clean (âm thanh sạch), không có điều kiện nhiễu; chịu nhiễu chỉ có ở lượt ViMedCSS cũ.",
     "ascii": "**Quy tắc từ ASCII là heuristic**: từ tiếng Anh trùng với âm tiết tiếng Việt bị bỏ, và từ ASCII tiếng Việt không dấu hiếm gặp có thể bị giữ nhầm; độ đúng từ ASCII chỉ là chỉ báo thô.",
@@ -65,7 +65,7 @@ SELECT_NOTES = [
     "Khoảng cách chưa rõ nghĩa là hai model chưa tách được trên bộ đó với cỡ mẫu hiện có, không phải hai model bằng nhau.",
     "Cột ViMedCSS thuộc miền y khoa và lấy từ lượt chạy cũ; cột tech-test thuộc miền kỹ thuật nhưng transcript chưa kiểm chứng; cột FLEURS có thể lạc quan (xem cảnh báo).",
     "Groq API: không cần dựng hạ tầng và trả tiền theo lượng âm thanh nên chi phí tăng theo số giờ phỏng vấn; có luật tối thiểu cho mỗi request nên clip ngắn đắt hơn giá niêm yết; "
-    "âm thanh phỏng vấn rời hệ thống của the company sang bên thứ ba; độ trễ phụ thuộc mạng và giới hạn tốc độ của gói; nhà cung cấp có thể đổi checkpoint sau tên model mà không báo.",
+    "âm thanh phỏng vấn rời hệ thống của công ty sang bên thứ ba; độ trễ phụ thuộc mạng và giới hạn tốc độ của gói; nhà cung cấp có thể đổi checkpoint sau tên model mà không báo.",
     "Tự chạy trên GPU (faster-whisper): không tốn phí API theo lượt gọi nhưng cần máy chủ GPU, vận hành, giám sát và mở rộng khi có nhiều phỏng vấn song song; ghim được phiên bản model; "
     "âm thanh ở lại hạ tầng của mình. Số đo ở đây chạy trên GPU miễn phí của Kaggle nên độ trễ chưa phản ánh máy chủ thật.",
     "Cùng một model Whisper chạy ở hai nơi (qua Groq và tự chạy) có thể cho số khác nhau vì bản model, lượng tử hoá và tham số giải mã khác nhau.",

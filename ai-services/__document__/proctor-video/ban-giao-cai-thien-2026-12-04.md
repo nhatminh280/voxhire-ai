@@ -122,7 +122,7 @@ Tài liệu đã có trong `ai-services/__document__/proctor-video/`:
   `cd ai-services && ulimit -v 8000000; nice ~/Desktop/VoxHire/ai-services/.venv/bin/python -m pytest -q evaluation/proctor_video/tests`
 - Việc nặng chạy với `nice`; việc dài chạy nền, ghi kết quả ra `~/datasets/oep-cache/`.
 - Commit bằng:
-  `git -c user.name="<author-name>" -c user.email=<email> commit`
+  `git -c user.name="<author-name>" -c user.email=<author-email> commit`
   Nội dung kết thúc bằng dòng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Chỉ stage đúng các file đã sửa.
 - Người dùng quyết mọi thay đổi trong sản phẩm. Báo cáo bằng tiếng Việt, dễ hiểu, có bảng.
 - Nguyên tắc sản phẩm: AI không tự loại ứng viên; mốc gian lận chỉ để cảnh báo và HR duyệt; Phase 2 không tính các mốc nhìn ra ngoài.

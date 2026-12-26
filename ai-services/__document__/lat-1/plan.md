@@ -29,7 +29,7 @@
   - Kịch bản: `.venv/bin/python -m app.orchestrator.run --all --quiet` → 19 dòng `ĐẠT`.
 - Code AI theo quy ước đồ án: chú thích ngắn như file xung quanh, `(Claude chọn)` cạnh lựa chọn của Claude.
 - Key chỉ ở `.env` gốc repo; không in, không log, không commit key; không log DSN Postgres.
-- Commit: `git -c user.name="<author-name>" -c user.email=<email> commit -m "..."`, cuối message có `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit: `git -c user.name="<author-name>" -c user.email=<author-email> commit -m "..."`, cuối message có `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prompt Interview **v7**, biến thể **V3**.
 - Dừng và báo người dùng sau mỗi phần (A, B, C, D).
 

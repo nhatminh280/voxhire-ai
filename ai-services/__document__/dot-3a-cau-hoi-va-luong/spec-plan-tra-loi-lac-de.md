@@ -53,7 +53,7 @@ Có hai lần agent chuyển câu trong khi ứng viên chưa trả lời gì:
 - Chạy trong `ai-services/`. Baseline: **1817 passed, 4 deselected**; **24 ĐẠT** (`.venv/bin/python -m app.orchestrator.run --all --quiet`).
 - Giữ D1–D3 và R1–R7 của Đợt 3a. `answer_reask` vào `QA_SIDE_MOVES` (contracts). `no_answer` thì tính như `admits_unknown`.
 - Log không chứa lời ứng viên hay bản nháp của model.
-- Commit: `git -c user.name="<author-name>" -c user.email=<email> commit … -- <paths>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit: `git -c user.name="<author-name>" -c user.email=<author-email> commit … -- <paths>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Comment theo giọng của file đang sửa.
 
 ## Review Focus

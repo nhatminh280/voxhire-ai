@@ -32,7 +32,7 @@ push on close). The Orchestrator only loses `WarnCandidate`. Backend/frontend ch
   their field comments.
 - Tests: `(ulimit -v 4000000; timeout 1500 .venv/bin/python -m pytest -q)` from `ai-services/`, 0 failures; orchestrator
   scenarios `.venv/bin/python -m app.orchestrator.run --all --quiet` all ĐẠT.
-- Commits: `git -c user.name="<author-name>" -c user.email=<email> commit`, trailer
+- Commits: `git -c user.name="<author-name>" -c user.email=<author-email> commit`, trailer
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; stage only the task's files; no push.
 
 ## Review Focus

@@ -15,7 +15,7 @@
 - D1: ứng viên không được tự xin chuyển câu. Agent không bao giờ chuyển câu vì lời xin đó, kể cả qua LLM.
 - Log không chứa lời ứng viên hay bản nháp của model, chỉ độ dài và số đo.
 - Không sửa BE, FE, `docker-compose.yml`. Không commit `.env*`.
-- Commit: `git -c user.name="<author-name>" -c user.email=<email> commit`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Chỉ `git add` file của mình.
+- Commit: `git -c user.name="<author-name>" -c user.email=<author-email> commit`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Chỉ `git add` file của mình.
 - Comment code viết tiếng Việt hoặc tiếng Anh, theo đúng giọng của file đang sửa.
 
 ## Review Focus

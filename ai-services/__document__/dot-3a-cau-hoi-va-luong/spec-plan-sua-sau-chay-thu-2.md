@@ -31,7 +31,7 @@
   - `.venv/bin/python -m app.orchestrator.run`: **27 ĐẠT**.
 - Không sửa BE, FE, `docker-compose*.yml`, `configs/*`. Không commit `.env*`. Chỉ `git add` file của mình. Không push.
 - Log chỉ có độ dài và số đếm, không có chữ ứng viên.
-- Commit dùng `git -c user.name="<author-name>" -c user.email=<email> commit`, kèm trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit dùng `git -c user.name="<author-name>" -c user.email=<author-email> commit`, kèm trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Chú thích ngắn theo giọng của file. Ghi `(Claude chọn)` cạnh giá trị Claude đặt.
 - Mỗi thay đổi có test đỏ trước. Không gọi LLM thật trong test.
 

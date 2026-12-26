@@ -103,7 +103,7 @@ Giới hạn: các từ tiếng Anh trùng với âm tiết tiếng Việt như 
 - Thứ hạng chỉ có nghĩa trong một cột (một bộ, một chế độ). Không cộng hay lấy trung bình thứ hạng giữa các cột.
 - Khoảng cách chưa rõ nghĩa là hai model chưa tách được trên bộ đó với cỡ mẫu hiện có, không phải hai model bằng nhau.
 - Cột ViMedCSS thuộc miền y khoa và lấy từ lượt chạy cũ; cột tech-test thuộc miền kỹ thuật nhưng transcript chưa kiểm chứng; cột FLEURS có thể lạc quan (xem cảnh báo).
-- Groq API: không cần dựng hạ tầng và trả tiền theo lượng âm thanh nên chi phí tăng theo số giờ phỏng vấn; có luật tối thiểu cho mỗi request nên clip ngắn đắt hơn giá niêm yết; âm thanh phỏng vấn rời hệ thống của the company sang bên thứ ba; độ trễ phụ thuộc mạng và giới hạn tốc độ của gói; nhà cung cấp có thể đổi checkpoint sau tên model mà không báo.
+- Groq API: không cần dựng hạ tầng và trả tiền theo lượng âm thanh nên chi phí tăng theo số giờ phỏng vấn; có luật tối thiểu cho mỗi request nên clip ngắn đắt hơn giá niêm yết; âm thanh phỏng vấn rời hệ thống của công ty sang bên thứ ba; độ trễ phụ thuộc mạng và giới hạn tốc độ của gói; nhà cung cấp có thể đổi checkpoint sau tên model mà không báo.
 - Tự chạy trên GPU (faster-whisper): không tốn phí API theo lượt gọi nhưng cần máy chủ GPU, vận hành, giám sát và mở rộng khi có nhiều phỏng vấn song song; ghim được phiên bản model; âm thanh ở lại hạ tầng của mình. Số đo ở đây chạy trên GPU miễn phí của Kaggle nên độ trễ chưa phản ánh máy chủ thật.
 - Cùng một model Whisper chạy ở hai nơi (qua Groq và tự chạy) có thể cho số khác nhau vì bản model, lượng tử hoá và tham số giải mã khác nhau.
 
@@ -165,7 +165,7 @@ USD thực tính của Groq cao hơn giá niêm yết khi clip ngắn, vì luậ
    Số liệu: FLEURS 300 câu.
 - **Transcript tech-test chưa kiểm chứng**: nhãn chuẩn có thể sai. Số câu mà mọi lượt plain chạy đủ đều sai nhiều là dấu hiệu nhãn sai, không phải bằng chứng.
    Số liệu: 42/508 câu có WER lớn hơn 50% ở cả 4 lượt plain chạy đủ (ngưỡng do Claude chọn); chỉ là dấu hiệu nhãn sai.
-- **License**: tech-test là BY-NC, dùng cho đồ án thì được, nhưng nếu the company dùng thương mại thì cần pháp lý xem xét trước.
+- **License**: tech-test là BY-NC, dùng cho đồ án thì được, nhưng nếu công ty dùng thương mại thì cần pháp lý xem xét trước.
    Số liệu: FLEURS: CC-BY-4.0; tech-test: CC BY-NC 4.0.
 - **Chữ số và số đọc thành chữ**: Whisper có thể viết số bằng chữ trong khi bản chuẩn viết bằng chữ số (hoặc ngược lại), và chuẩn hoá giữ nguyên chữ số, nên câu có số bị tính lỗi dù đọc đúng.
    Số liệu: FLEURS: 1,1% số từ của bản chuẩn có chữ số; tech-test: 0,1% số từ của bản chuẩn có chữ số.

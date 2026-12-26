@@ -31,7 +31,7 @@ Lỗi có từ first commit 7431e80. Đã ghi parked ở Đợt 3a-4.
 - Mọi pytest: `(ulimit -v 4000000; timeout 1500 .venv/bin/python -m pytest -q ...)`. Mỗi lần chỉ một subagent.
 - Không sửa BE, FE, `docker-compose*.yml`, `configs/*`, `prompt_files/`, `.env*`. Chỉ `git add` file của mình. Không push.
 - Log chỉ mã và số đếm, không có chữ ứng viên.
-- Commit: `git -c user.name="<author-name>" -c user.email=<email> commit`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit: `git -c user.name="<author-name>" -c user.email=<author-email> commit`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - TDD, không gọi LLM hay LiveKit thật trong test.
 
 ## Review Focus

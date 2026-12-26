@@ -30,7 +30,7 @@
 - Không sửa BE, FE, `docker-compose*.yml`, `configs/*`, `app/agents/interview/agent.py`, `prompt_files/`. Không commit `.env*`. Chỉ `git add` file của mình. Không push.
 - Không ghi vào `evaluation/stt/` hay `__document__/stt-benchmark/`.
 - Log chỉ có mã, số đếm và nhánh; không có chữ ứng viên, bản nháp hay câu agent.
-- Commit dùng `git -c user.name="<author-name>" -c user.email=<email> commit`, kèm trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit dùng `git -c user.name="<author-name>" -c user.email=<author-email> commit`, kèm trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Chú thích ngắn theo giọng của file. Ghi `(Claude chọn)` cạnh giá trị Claude đặt.
 - Mỗi thay đổi có test đỏ trước. Không gọi LLM thật trong test.
 

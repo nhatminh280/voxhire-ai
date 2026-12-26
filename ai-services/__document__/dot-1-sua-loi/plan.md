@@ -30,7 +30,7 @@
   - Toàn bộ: `.venv/bin/python -m pytest -q` → **962 passed, 4 deselected**, không dòng đỏ nào; sau mỗi task vẫn 0 đỏ.
   - Kịch bản: `.venv/bin/python -m app.orchestrator.run --all --quiet` → **19 dòng `ĐẠT`**.
 - Commit từ gốc repo, mỗi task một commit:
-  `git -c user.name="<author-name>" -c user.email=<email> commit -m "<tiêu đề>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`.
+  `git -c user.name="<author-name>" -c user.email=<author-email> commit -m "<tiêu đề>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`.
 
 ## Review Focus
 

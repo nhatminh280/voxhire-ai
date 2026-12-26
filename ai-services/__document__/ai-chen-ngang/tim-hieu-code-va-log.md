@@ -1,6 +1,6 @@
 # Turn-taking in VoxHire AI screening: code and log research (21/11)
 
-Repo: `/home/<user>/Desktop/VoxHire/ai-services`, branch `feat/ai-orchestrator` (HEAD 6ccb8c8).
+Repo: `<repo-path>`, branch `feat/ai-orchestrator` (HEAD 6ccb8c8).
 Installed: `livekit-agents 1.6.9`, `livekit-plugins-silero 1.6.9`, `livekit-plugins-turn-detector 1.6.9`.
 
 **About the evidence.** The raw logs (`/tmp/v2check/logs/*.log`, `stt5|stt6/evidence.json`) are gone. My process

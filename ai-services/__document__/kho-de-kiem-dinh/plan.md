@@ -41,7 +41,7 @@ OpenJDK 17, Docker Compose (overlay riêng), pytest.
   marker `judge_docker`, tự skip khi không có `JUDGE_URL`.
 - Docker: chỉ project compose riêng `voxhire-judge` (`judge/compose.judge.yml`), cổng chỉ `127.0.0.1`. Không đụng stack của team.
 - Git: `git status` trước commit, chỉ `git add` file của task; không `add -A` / `stash` / `checkout --` / `reset`. Commit
-  `git -c user.name="<author-name>" -c user.email=<email> commit`, dòng cuối
+  `git -c user.name="<author-name>" -c user.email=<author-email> commit`, dòng cuối
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; sau commit `codegraph sync ~/Desktop/VoxHire`. Không push.
 - Model: Sonnet viết code mọi task; **Opus review** Task 2, 3, 4 (cô lập), Task 1 và 7 (chấm điểm / ngưỡng), và review cuối nhánh.
   Một subagent một lúc. Ledger: `.superpowers/sdd/kho-de/progress.md`.

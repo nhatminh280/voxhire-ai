@@ -32,7 +32,7 @@
   - Bộ đo: `.venv/bin/python -m pytest evaluation/asr_fix/tests -q` (không nằm trong `testpaths`).
   - Kịch bản: `.venv/bin/python -m app.orchestrator.run --all --quiet` → **20 dòng `ĐẠT`**, không đổi.
 - Sau mỗi task: `codegraph sync ~/Desktop/VoxHire`. Commit từ gốc repo, mỗi task một commit:
-  `git -c user.name="<author-name>" -c user.email=<email> commit -m "<tiêu đề>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`.
+  `git -c user.name="<author-name>" -c user.email=<author-email> commit -m "<tiêu đề>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`.
 
 ## Review Focus
 

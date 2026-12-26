@@ -44,7 +44,7 @@ The data loader exists in `prepare.py` but the rest of the toolkit cannot run Gi
 - `run_groq.build_items` runs only the `clean` condition for every set other than ViMedCSS (no `noisy`, no `badmic`).
 - `run_groq.build_prompts` reads only ViMedCSS rows, and `run_groq.py` overwrites `runs/prompts.json` on every run from the manifest it was given.
 - Each run reads a single manifest (`manifest.jsonl`); GigaSpeech 2 writes its own `manifest.gigaspeech2.jsonl`.
-- The licence is **non-commercial research and education only** and the company is a for-profit company: confirm that an internal benchmark is allowed before downloading.
+- The licence is **non-commercial research and education only** and the company is for-profit: confirm that an internal benchmark is allowed before downloading.
 - The download path has never been run: it assumes `test.tsv` is `<id>\t<text>` and the tar holds `<id>.wav`.
 
 To access the data (once the points above are fixed): accept the terms at https://huggingface.co/datasets/speechcolab/gigaspeech2, create a read token,

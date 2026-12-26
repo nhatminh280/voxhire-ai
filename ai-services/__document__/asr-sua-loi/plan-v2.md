@@ -66,7 +66,7 @@ cuối). Bộ ghi âm: `ai-services/evaluation/asr_fix/kit/` + `recorder/`. Bộ
   - Bộ live: `.venv/bin/python -m pytest evaluation/live_session/tests -q` → **46 passed**.
   - Kịch bản: `.venv/bin/python -m app.orchestrator.run --all --quiet` → **28 dòng `ĐẠT`**, không đổi.
 - Sau mỗi task: `codegraph sync ~/Desktop/VoxHire`. Commit từ gốc repo, mỗi task một commit:
-  `git -c user.name="<author-name>" -c user.email=<email> commit -m "<tiêu đề>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`.
+  `git -c user.name="<author-name>" -c user.email=<author-email> commit -m "<tiêu đề>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`.
 - **Model khi thực thi (người dùng chốt 10/11):** Sonnet viết code mọi task. Opus review các task đụng thời gian lượt hoặc nhiều
   thành phần: Task 3, 6, 7, 8, 12, 13 (ghi ở dòng **Model** của từng task). Task khác: Sonnet tự soát theo checklist của task.
 

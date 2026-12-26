@@ -12,7 +12,7 @@
 
 ## Global Constraints
 - Repo ~/Desktop/VoxHire, nhánh `feat/ai-orchestrator`. Không push, merge, checkout, reset, stash; chỉ `git add <file của mình>`.
-- Commit: `git -c user.name="<author-name>" -c user.email=<email> commit ... -- <files>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit: `git -c user.name="<author-name>" -c user.email=<author-email> commit ... -- <files>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Không sửa `backend/`, `frontend/`, `docker-compose*.yml`.
 - Log không chứa lời ứng viên hay bản nháp của model (chỉ độ dài, nhãn).
 - Câu cố định đúng nguyên văn spec:
