@@ -1,0 +1,11 @@
+Subject: Your interview code
+Hello {{ name }},
+
+Your code for the {{ position }} interview at {{ company }}:
+
+{{ code }}
+
+It is valid for {{ minutes }} minutes. Please do not share it with anyone.
+If you did not ask for a code, someone else has your link. Please let us know.
+
+{{ company }} HR team

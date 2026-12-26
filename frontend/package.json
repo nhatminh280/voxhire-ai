@@ -1,0 +1,32 @@
+{
+  "name": "voxhire-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/vendor_assets.mjs && vite build",
+    "test": "node --test src/lib/*.test.js src/hr/*.test.js src/hr/dashboard/*.test.js",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.18",
+    "@monaco-editor/react": "4.7.0",
+    "livekit-client": "2.15.8",
+    "mammoth": "1.13.0",
+    "monaco-editor": "0.52.2",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-markdown": "10.1.0",
+    "react-router-dom": "7.6.2",
+    "remark-gfm": "4.0.1",
+    "y-monaco": "0.1.6",
+    "y-protocols": "1.0.6",
+    "yjs": "13.6.27"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "4.5.2",
+    "vite": "6.3.5"
+  }
+}

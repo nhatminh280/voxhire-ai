@@ -1,0 +1,8 @@
+Subject: The time stays: {{ phase_name }}
+Hello {{ name }},
+
+Thank you for letting us know. Unfortunately we have to keep the current time: {{ when }}.
+{% if note %}
+Note from HR: {{ note }}
+{% endif %}
+{{ company }} HR team

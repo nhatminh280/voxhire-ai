@@ -1,0 +1,14 @@
+Subject: Interview panel: {{ candidate }} — {{ phase_name }} ({{ when }})
+Hello,
+
+You are invited as {{ 'an observer' if hidden else 'an interviewer' }} for:
+
+Candidate: {{ candidate }}
+Position: {{ position }}
+Phase: {{ phase_name }} ({{ mode }})
+When: {{ when }} · {{ minutes }} minutes
+
+Your personal link (type your name when you open it):
+{{ link }}
+
+{{ company }} HR team
