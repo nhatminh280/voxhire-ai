@@ -59,6 +59,12 @@ Case ─ P1 Online assessment ─▶ P2 Screening ─▶ P3 Panel interview ─�
   choice ([`ai-services/__document__`](ai-services/__document__)): speech-to-text, guard, planning, inspector,
   question suggestion and proctoring benchmarks.
 
+## Documentation
+
+- [`docs/architecture.md`](docs/architecture.md): system overview, the three-phase pipeline, the voice path, one candidate turn, the session lifecycle and how the AI chooses what to say (Mermaid diagrams).
+- [`docs/agents.md`](docs/agents.md): each agent (interview, Guard, CV analysis, question suggestion, Inspector, speech recognition, proctoring): what it does, how it runs, which model it uses.
+- [`docs/benchmarks.md`](docs/benchmarks.md): the numbers behind every model choice, with test data and confidence intervals.
+
 ## Running the parts
 
 The deployment files (container orchestration and CI) are not part of this repository, so each part is run on its own.
