@@ -10,7 +10,6 @@ from app.contracts import (
     CodingProblem,
     Difficulty,
     GuardResult,
-    PartSubmitted,
     QaQuestion,
     QuestionDraft,
     QuestionSource,

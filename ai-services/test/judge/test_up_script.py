@@ -1,5 +1,4 @@
 """scripts/up.sh: gọi đúng `docker compose -p voxhire-judge -f ...` cho cả prod / pipeline / down (docker giả ghi lại đối số)."""
-import os
 import subprocess
 from pathlib import Path
 

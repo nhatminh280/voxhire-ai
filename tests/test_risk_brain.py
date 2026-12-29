@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from test_server_proctor import T0, T0S, Reply, env  # noqa: F401 — the fixture
 from backend.app import config, evaluator, security, services as sv
-from backend.app.entities import Case, IntegrityEvent, PhaseSession, RecordingPart, Segment, User
+from backend.app.entities import Case, IntegrityEvent, PhaseSession, Segment, User
 from backend.app.routes import candidate, hr, reports
 
 
@@ -260,7 +260,7 @@ def test_report_gives_each_finding_a_jump_also_without_events(env):
 def test_bulk_dismiss_keeps_confirmed_rows_and_records_the_reviewer(env):
     sid, _ = env.make()
     a = env.add_event(sid, "gaze_away", "a", 10, 20, review_status="confirmed")
-    b = env.add_event(sid, "gaze_away", "b", 30, 40)
+    env.add_event(sid, "gaze_away", "b", 30, 40)
     with env.db_session() as d:
         u = User(email="hr@voxhire.local", password_hash="x")
         d.add(u)

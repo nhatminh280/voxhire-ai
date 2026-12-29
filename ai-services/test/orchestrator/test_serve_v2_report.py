@@ -5,7 +5,6 @@ the store (plan đợt 3 Task 7; spec 8.2, 5.1, 5.3). A fake clock and the mock 
 import asyncio
 
 import httpx
-import pytest
 
 from app.contracts import ProctorCheckpoint
 from app.orchestrator.adapters.mock.inspector import MockInspector

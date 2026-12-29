@@ -15,7 +15,6 @@ from pathlib import Path
 
 import httpx
 
-import prepare
 import run_groq
 
 STT_DIR = Path(__file__).resolve().parent

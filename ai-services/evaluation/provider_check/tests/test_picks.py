@@ -1,4 +1,3 @@
-import json
 
 from evaluation.followup_replay.tests.helpers import MAIN, default_turns, log_line, make_context
 from evaluation.provider_check import picks

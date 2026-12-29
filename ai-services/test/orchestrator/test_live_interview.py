@@ -1,7 +1,6 @@
 """LiveInterview: policy + generation + guard + safe lines (fake HTTP, no network)."""
 
 import json
-import logging
 
 import httpx
 import pytest

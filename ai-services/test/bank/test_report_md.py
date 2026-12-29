@@ -138,7 +138,7 @@ def test_bao_cao_has_a_totals_row_with_pooled_counts(verified_env, tmp_path):
     other.dir.joinpath("report.json").write_text(json.dumps(report), encoding="utf-8")
     text = render(env, tmp_path)
     first = read_json(env.dir / "report.json")
-    a, b = first["kill"], k
+    a = first["kill"]
 
     kill = table(section(text, "Kill rate"))
     assert list(by_id(kill)) == [TOY_ID, "p-9003", "Tổng"]

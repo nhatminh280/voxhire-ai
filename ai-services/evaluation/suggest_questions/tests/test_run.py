@@ -1,13 +1,10 @@
 """The suggest-questions evaluation on a fake client (no network, no .env)."""
 import json
-from pathlib import Path
 
-import pytest
 
 from app.agents.planning.cv_analysis import CvGrounding
 from app.agents.planning.suggest import SuggestedQuestion
 from app.contracts import PlanContract, ScoreColumn
-from evaluation.suggest_questions import run
 from evaluation.suggest_questions.run import (
     check_case,
     duplicates,

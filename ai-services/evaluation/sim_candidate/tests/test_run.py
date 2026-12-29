@@ -221,7 +221,7 @@ def test_a_crash_inside_a_session_still_writes_a_record_with_the_money_spent(tmp
 
 
 def test_dry_fake_candidate_passes_the_type_check_for_every_type():
-    from evaluation.sim_candidate.candidate import answer, build_messages, type_ok
+    from evaluation.sim_candidate.candidate import answer, type_ok
     from evaluation.sim_candidate.run import dry_call
 
     for kind in INSTRUCTIONS:

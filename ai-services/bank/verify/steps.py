@@ -881,7 +881,7 @@ def _ensure_stress(ctx: VerifyContext) -> StressData:
     brute quá hạn ở BẤT KỲ input stress nhỏ nào → StepFailed ("stress_small phải đủ nhỏ cho brute"): bỏ input đó thì chân lý chỉ còn ref_a, không còn là bằng chứng độc lập."""
     if ctx.stress is not None:
         return ctx.stress
-    cfg, problem = ctx.config, ctx.problem
+    cfg = ctx.config
     small, large = _gen_stress_inputs(ctx)
     small_names = [_stress_name("small", k) for k in range(len(small))]
     large_names = [_stress_name("large", k) for k in range(len(large))]
@@ -916,7 +916,6 @@ def step24_cross_check(ctx: VerifyContext, tests: "list[Test]") -> StressReport:
     """Bước 2 + 4. (1) Mọi test: ref_b (stdin qua adapter) ≡ ref_a (`expected`). (2) Test sample|basic|edge: brute ≡ ref_a (brute quá hạn: bỏ test đó, đếm). (3) `stress_small` input nhỏ
     (`generator.stress_small(Random(f"{id}:stress-small"))`, validator mọi input): ref_a, ref_b, brute không lệch. (4) `stress_large` input lớn: ref_a ≡ ref_b. Lệch → StepFailed
     kèm mã test / mã input. Đặt `ctx.stress` và `ctx.brute_values` cho bước 5 / 6."""
-    cfg = ctx.config
     if ctx.ref_b is None:
         raise StepFailed("ref_b: the source has no correct C++ solution to serve as ref_b (source.lock.json: ref_b is null)")
     limit = stdin_time_limit_ms(ctx)

@@ -6,7 +6,7 @@ The spoken line, the logged moves and the evidence ``questions`` (``answer_recor
 
 import json
 
-from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN, MOVE_ON_CHECK, QA_NUDGES, UNKNOWN_ACK
+from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN, QA_NUDGES, UNKNOWN_ACK
 from app.contracts import CandidateJoined, CandidateSpoke, PrecheckResult, Tick
 from app.orchestrator.adapters.live import scripted_live_interview
 from app.orchestrator.adapters.mock import mock_ports

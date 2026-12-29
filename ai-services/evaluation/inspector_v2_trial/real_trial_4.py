@@ -9,7 +9,7 @@ from app.llm.client import LlmClient
 from app.llm.settings import load_settings
 
 from real_trial import QA, session as ai_session
-from real_trial_2 import human_session, run
+from real_trial_2 import run
 
 
 def main() -> None:

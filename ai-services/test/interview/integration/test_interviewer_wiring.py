@@ -866,7 +866,6 @@ async def test_flag_off_transcript_stays_untagged():
     # driver=None (flag off): turns flow exactly as before — no engine says,
     # no broadcasts, no tags on turns or flush bodies.
     session = _FakeSession()
-    room = _FakeRoom(session.calls)
     backend = _FakeBackend()
     transcript = TranscriptLog()
     clock = _StubClock(PacingSignal.ON_TRACK)

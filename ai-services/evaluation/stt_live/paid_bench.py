@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 ASR = HERE.parent / "asr_fix"
 sys.path[:0] = [str(ASR), str(HERE), str(HERE.parents[1])]
 from manifests import kit_rows, load_kit, vocab_for  # noqa: E402
-from metrics import normalize, scored_wer, term_counts, word_errors  # noqa: E402
+from metrics import scored_wer, term_counts  # noqa: E402
 from stt_call import transcribe  # noqa: E402
 
 from app.asr_fix.prompt import build_whisper_prompt  # noqa: E402

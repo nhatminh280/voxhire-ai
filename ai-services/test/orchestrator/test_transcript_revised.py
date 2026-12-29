@@ -225,7 +225,6 @@ def test_a_reschedule_resets_the_revisions_with_the_transcript():
 
 
 def test_a_reschedule_after_a_played_attempt_resets_the_revisions():
-    from app.contracts import HrChoice, HrDecision
     ctx = _step(_in_qa(), CandidateSpoke(ts=T0 + 140, text="A", parts=_parts(("a1", "A")))).ctx
     ctx = ctx.model_copy(update={"report_texts": {"a1": "A+"}})
     assert "report_texts" in LIVE_FIELDS

@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from .. import bank, config, entry_code, evaluator, events, runner, security
+from .. import config, entry_code, evaluator, events, runner, security
 from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db

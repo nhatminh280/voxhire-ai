@@ -5,7 +5,6 @@ The gated source (GigaSpeech 2) is skipped when no HF_TOKEN is available.
 """
 import argparse
 import csv
-import io
 import json
 import os
 import random

@@ -1,0 +1,18 @@
+# Lint baseline for the Python code (backend, ai-services, tests, code-runner).
+# Run: ruff check
+target-version = "py312"
+line-length = 140
+extend-exclude = [
+  "ai-services/bank/problems",  # coding-problem content (reference solutions and starters), not application code
+  "**/*.ipynb",                 # notebooks are analysis scratch; ruff would rewrite their JSON
+]
+
+[lint]
+select = ["F", "E9"]  # pyflakes (unused imports, names, variables) and syntax/IO errors
+
+[lint.per-file-ignores]
+"tests/**" = ["F811"]            # pytest fixtures are imported and re-declared as arguments
+"ai-services/test/**" = ["F811"]
+"ai-services/evaluation/**/tests/**" = ["F811"]
+"**/conftest.py" = ["F401", "F811"]
+"**/__init__.py" = ["F401"]      # re-exports

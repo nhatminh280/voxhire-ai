@@ -1070,6 +1070,7 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
         if ready:
             budget = evaluator.proctor_budget_s(sum(max(0.0, p["ended_at"] - p["started_at"]) for p in ready))
             payload["budget_s"] = budget  # the route uses the same budget, so both sides agree
+            detail = ""
             for wait in (0, *SERVER_PROCTOR_RETRY_S):  # one analysis at a time there: "busy" / "timeout" get a retry
                 if wait:
                     logger.info("server proctor: analysis %s, retry in %d s", detail, wait)
