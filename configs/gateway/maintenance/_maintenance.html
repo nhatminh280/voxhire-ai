@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>VoxHire đang bảo trì</title>
+<noscript><meta http-equiv="refresh" content="20"></noscript>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #5b6475;
+    --accent: #3b5bdb; --border: #e3e6ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151c; --card: #1b1f29; --text: #e8ebf2; --muted: #9aa3b5;
+      --accent: #7c95f5; --border: #2a3040;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    padding: 16px; background: var(--bg); color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    width: 100%; max-width: 440px; padding: 32px 28px; text-align: center;
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  }
+  .spinner {
+    width: 36px; height: 36px; margin: 0 auto 20px; border-radius: 50%;
+    border: 3px solid var(--border); border-top-color: var(--accent);
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  h1 { margin: 0 0 8px; font-size: 1.3rem; }
+  p { margin: 0 0 6px; color: var(--muted); }
+  .en { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .en h2 { margin: 0 0 6px; font-size: 1rem; color: var(--text); }
+  small { display: block; margin-top: 18px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="spinner" aria-hidden="true"></div>
+  <h1>VoxHire đang được cập nhật</h1>
+  <p>Hệ thống sẽ hoạt động lại sau khoảng một phút.</p>
+  <p>Trang này sẽ tự tải lại, bạn không cần làm gì.</p>
+  <div class="en" lang="en">
+    <h2>VoxHire is being updated</h2>
+    <p>It will be back in about a minute. This page reloads by itself.</p>
+  </div>
+  <small id="status" aria-live="polite"></small>
+</main>
+<script>
+  // Ask for this same URL every 10 s (the candidate's link keeps its token);
+  // reload once the gateway stops answering 503.
+  (function () {
+    var status = document.getElementById("status");
+    function check() {
+      fetch(location.href, { method: "HEAD", cache: "no-store" })
+        .then(function (r) {
+          if (r.status !== 503) { location.reload(); return; }
+          status.textContent = "Đang kiểm tra lại… / Checking again…";
+          setTimeout(check, 10000);
+        })
+        .catch(function () { setTimeout(check, 10000); });
+    }
+    setTimeout(check, 10000);
+  })();
+</script>
+</body>
+</html>

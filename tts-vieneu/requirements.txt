@@ -1,0 +1,16 @@
+# Direct runtime dependencies, pinned. `vieneu` itself is installed with
+# --no-deps in the Dockerfile: its metadata also requires gradio and librosa
+# (UI and voice cloning), which this service never imports, so they are left out.
+fastapi==0.136.3
+uvicorn[standard]==0.48.0
+numpy==2.5.4
+soxr==1.1.0
+# 1.24.x; the ONNX external-data check that broke 1.31.1 on a plain pip install
+# is also in 1.24, so the real fix is in the Dockerfile (real files, not symlinks).
+onnxruntime==1.24.4
+huggingface-hub==2.4.0
+tokenizers==0.23.3
+sea-g2p==0.10.0
+soundfile==0.14.0
+kaldi-native-fbank==1.23.0
+PyYAML==6.0.3
