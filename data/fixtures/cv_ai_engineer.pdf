@@ -1,0 +1,64 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 492 >>
+stream
+BT
+/F1 11 Tf
+72 720 Td
+14 TL
+(Nguyen Minh Tuan) Tj
+T*
+(tuan.nguyen@example.com) Tj
+T*
+(+84 912 345 678) Tj
+T*
+() Tj
+T*
+(Skills) Tj
+T*
+(Python, FastAPI, LLM APIs, RAG, Docker, PostgreSQL) Tj
+T*
+() Tj
+T*
+(Experience) Tj
+T*
+(AI Engineer at TechVision Vietnam (2022 - present)) Tj
+T*
+(Built LLM features end to end: prompts, tool calling,) Tj
+T*
+(structured outputs, and a RAG pipeline over internal docs.) Tj
+T*
+() Tj
+T*
+(Education) Tj
+T*
+(B.Sc. Computer Science, Bach Khoa University) Tj
+T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000783 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+853
+%%EOF

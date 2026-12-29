@@ -1,0 +1,664 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000031001",
+      "kind": "quiz",
+      "title": "Python: mutable default argument",
+      "question": "What does this code print?\n\n```python\ndef add(item, bucket=[]):\n    bucket.append(item)\n    return bucket\n\nadd(1)\nprint(add(2))\n```",
+      "options": [
+        "[2]",
+        "[1, 2]",
+        "[2, 1]",
+        "It raises a TypeError"
+      ],
+      "answer": 1,
+      "explanation": "Default values are evaluated once, when the function is defined, so both calls append to the same list.",
+      "topic": "python",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "python",
+        "functions"
+      ],
+      "est_seconds": 60
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031002",
+      "kind": "quiz",
+      "title": "Python: identity vs equality",
+      "question": "Which expression checks whether two variables refer to the very same object?",
+      "options": [
+        "a == b",
+        "a.equals(b)",
+        "a is b",
+        "id(a) == hash(b)"
+      ],
+      "answer": 2,
+      "explanation": "`is` compares identity (the same object); `==` compares values through `__eq__`.",
+      "topic": "python",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "python",
+        "operators"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031003",
+      "kind": "quiz",
+      "title": "Python: generator expressions",
+      "question": "What is the main advantage of the generator expression `(x * x for x in data)` over the list comprehension `[x * x for x in data]`?",
+      "options": [
+        "It runs on several CPU cores in parallel",
+        "It can be indexed like a list, e.g. `g[3]`",
+        "It caches every value, so iterating it twice is free",
+        "It yields values lazily, without building the whole list in memory"
+      ],
+      "answer": 3,
+      "explanation": "A generator produces one value at a time on demand; it cannot be indexed and is exhausted after one pass.",
+      "topic": "python",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "python",
+        "generators"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031004",
+      "kind": "quiz",
+      "title": "Algorithms: binary search complexity",
+      "question": "What is the worst-case time complexity of binary search on a sorted array of `n` elements?",
+      "options": [
+        "O(log n)",
+        "O(n)",
+        "O(n log n)",
+        "O(1)"
+      ],
+      "answer": 0,
+      "explanation": "Each comparison halves the remaining range, so at most about log2(n) steps are needed.",
+      "topic": "dsa",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "dsa",
+        "binary-search"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031005",
+      "kind": "quiz",
+      "title": "Algorithms: BFS frontier",
+      "question": "Breadth-first search (BFS) on a graph is normally implemented with which data structure for the frontier?",
+      "options": [
+        "A stack (LIFO)",
+        "A queue (FIFO)",
+        "A min-heap",
+        "A balanced binary search tree"
+      ],
+      "answer": 1,
+      "explanation": "A FIFO queue visits nodes in order of their distance from the start; a stack would give depth-first search.",
+      "topic": "dsa",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "dsa",
+        "graphs"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031006",
+      "kind": "quiz",
+      "title": "Algorithms: when Dijkstra fails",
+      "question": "Dijkstra's shortest-path algorithm can return wrong distances when the graph has…",
+      "options": [
+        "cycles",
+        "undirected edges",
+        "negative edge weights",
+        "more than 10,000 nodes"
+      ],
+      "answer": 2,
+      "explanation": "Dijkstra assumes a settled node can never get a shorter path later, which negative weights break; use Bellman-Ford instead.",
+      "topic": "dsa",
+      "difficulty": "hard",
+      "language": "en",
+      "tags": [
+        "dsa",
+        "graphs"
+      ],
+      "est_seconds": 120
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031007",
+      "kind": "quiz",
+      "title": "SQL: keeping unmatched rows",
+      "question": "Which join returns every row of the left table, with NULLs where the right table has no matching row?",
+      "options": [
+        "INNER JOIN",
+        "CROSS JOIN",
+        "RIGHT JOIN",
+        "LEFT JOIN"
+      ],
+      "answer": 3,
+      "explanation": "A LEFT (OUTER) JOIN keeps all left rows; an INNER JOIN drops the ones without a match.",
+      "topic": "sql",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "sql",
+        "joins"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031008",
+      "kind": "quiz",
+      "title": "SQL: what an index speeds up",
+      "question": "What does adding a B-tree index on `users(email)` mainly speed up?",
+      "options": [
+        "Lookups and range scans that filter on email",
+        "INSERTs into users",
+        "Counting every row of the table",
+        "Dropping the table"
+      ],
+      "answer": 0,
+      "explanation": "The index lets the database find matching emails without a full scan; it makes writes slightly slower, not faster.",
+      "topic": "sql",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "sql",
+        "indexes"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031009",
+      "kind": "quiz",
+      "title": "Databases: the lost update",
+      "question": "Two transactions read the same account row, both add 10 to the balance in application code and write it back. One update is lost. What prevents this?",
+      "options": [
+        "A covering index on balance",
+        "Row locking (`SELECT … FOR UPDATE`) or an atomic `UPDATE … SET balance = balance + 10`",
+        "A larger connection pool",
+        "Running `VACUUM ANALYZE`"
+      ],
+      "answer": 1,
+      "explanation": "The read-modify-write must be serialised: lock the row first, or let the database do the increment in one statement.",
+      "topic": "sql",
+      "difficulty": "hard",
+      "language": "en",
+      "tags": [
+        "sql",
+        "transactions"
+      ],
+      "est_seconds": 120
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031010",
+      "kind": "quiz",
+      "title": "HTTP: missing credentials",
+      "question": "Which HTTP status code tells the client it must authenticate (no or invalid credentials)?",
+      "options": [
+        "403 Forbidden",
+        "400 Bad Request",
+        "401 Unauthorized",
+        "404 Not Found"
+      ],
+      "answer": 2,
+      "explanation": "401 means \"who are you?\"; 403 means the server knows who you are but you are not allowed.",
+      "topic": "http",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "http",
+        "status-codes"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031011",
+      "kind": "quiz",
+      "title": "HTTP: idempotent methods",
+      "question": "Which HTTP method is NOT idempotent by definition?",
+      "options": [
+        "GET",
+        "PUT",
+        "DELETE",
+        "POST"
+      ],
+      "answer": 3,
+      "explanation": "Repeating a PUT or DELETE leaves the same state; repeating a POST may create a second resource.",
+      "topic": "http",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "http",
+        "idempotency"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031012",
+      "kind": "quiz",
+      "title": "Networking: TCP vs UDP",
+      "question": "Which statement about TCP compared with UDP is true?",
+      "options": [
+        "TCP provides ordered, reliable delivery; UDP does not",
+        "UDP retransmits lost packets automatically",
+        "TCP needs no connection setup",
+        "UDP is always slower than TCP"
+      ],
+      "answer": 0,
+      "explanation": "TCP adds a handshake, acknowledgements, retransmission and ordering; UDP sends datagrams with none of that.",
+      "topic": "http",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "http",
+        "networking"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031013",
+      "kind": "quiz",
+      "title": "Concurrency: unsynchronised counter",
+      "question": "Two threads each run `counter += 1` 1,000 times on a shared integer, without a lock. What can the final value be?",
+      "options": [
+        "Always exactly 2000",
+        "Possibly less than 2000, because the read-modify-write steps can interleave",
+        "Always exactly 1000",
+        "The interpreter always raises an error"
+      ],
+      "answer": 1,
+      "explanation": "`+=` is a read, an add and a write; a thread switch between them loses an increment. Use a lock.",
+      "topic": "concurrency",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "concurrency",
+        "race-conditions"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031014",
+      "kind": "quiz",
+      "title": "Concurrency: deadlock",
+      "question": "Which situation is a deadlock?",
+      "options": [
+        "Running more threads than there are CPU cores",
+        "A process using 100% of one CPU",
+        "Two threads each holding a lock while waiting for the lock the other one holds",
+        "Two processes reading the same file"
+      ],
+      "answer": 2,
+      "explanation": "A circular wait on held resources means neither thread can ever continue; acquiring locks in a fixed order avoids it.",
+      "topic": "concurrency",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "concurrency",
+        "deadlock"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031015",
+      "kind": "quiz",
+      "title": "OS: threads vs processes",
+      "question": "What do the threads of one process share that separate processes do not?",
+      "options": [
+        "Their program counter",
+        "Their call stack",
+        "Their CPU registers",
+        "The process's address space (heap and globals)"
+      ],
+      "answer": 3,
+      "explanation": "Each thread has its own stack, registers and program counter, but all threads see the same memory.",
+      "topic": "concurrency",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "concurrency",
+        "os"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031016",
+      "kind": "quiz",
+      "title": "Design: single responsibility",
+      "question": "The Single Responsibility Principle says that a class should…",
+      "options": [
+        "have exactly one public method",
+        "never inherit from another class",
+        "be instantiated only once",
+        "have one, and only one, reason to change"
+      ],
+      "answer": 3,
+      "explanation": "A class should serve one actor or concern, so a change in one requirement touches one class.",
+      "topic": "oop",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "oop",
+        "solid"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031017",
+      "kind": "quiz",
+      "title": "Design: square and rectangle",
+      "question": "A `Square` subclass of `Rectangle` breaks callers that set the width and the height independently. Which principle does it violate?",
+      "options": [
+        "Open/Closed",
+        "Interface Segregation",
+        "Liskov Substitution",
+        "Dependency Inversion"
+      ],
+      "answer": 2,
+      "explanation": "A subclass must be usable wherever its base class is expected without surprising the caller.",
+      "topic": "oop",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "oop",
+        "solid"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031018",
+      "kind": "quiz",
+      "title": "Design patterns: wrapping behaviour",
+      "question": "Which pattern adds behaviour to an object at run time by wrapping it in another object with the same interface?",
+      "options": [
+        "Decorator",
+        "Singleton",
+        "Factory Method",
+        "Observer"
+      ],
+      "answer": 0,
+      "explanation": "A decorator implements the same interface, holds the wrapped object and adds work before or after delegating to it.",
+      "topic": "oop",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "oop",
+        "design-patterns"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031019",
+      "kind": "quiz",
+      "title": "Git: what rebase does",
+      "question": "What does `git rebase main` do when run on a feature branch?",
+      "options": [
+        "Deletes the feature branch after merging it",
+        "Replays the branch's commits on top of main, giving them new hashes",
+        "Creates a merge commit with two parents",
+        "Pushes the branch to origin/main"
+      ],
+      "answer": 1,
+      "explanation": "Rebase rewrites the branch's history onto the new base; never rebase commits others already pulled.",
+      "topic": "git",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "git",
+        "rebase"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031020",
+      "kind": "quiz",
+      "title": "Git: undo the last local commit",
+      "question": "You committed to the wrong branch and have not pushed yet. Which command moves the branch back one commit and keeps that commit's changes staged?",
+      "options": [
+        "git reset --soft HEAD~1",
+        "git revert HEAD",
+        "git checkout -- .",
+        "git clean -fd"
+      ],
+      "answer": 0,
+      "explanation": "`reset --soft` only moves the branch pointer; `revert` adds a new commit, and the last two discard work.",
+      "topic": "git",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "git",
+        "reset"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031021",
+      "kind": "quiz",
+      "title": "Git: who changed this line",
+      "question": "Which command shows, for every line of a file, the commit that last changed it?",
+      "options": [
+        "git log --stat",
+        "git diff HEAD",
+        "git blame <file>",
+        "git show-branch"
+      ],
+      "answer": 2,
+      "explanation": "`git blame` annotates each line with the commit, author and date of its last change.",
+      "topic": "git",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "git",
+        "blame"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031022",
+      "kind": "quiz",
+      "title": "Testing: purpose of a mock",
+      "question": "What is the main purpose of a mock in a unit test?",
+      "options": [
+        "To run the test on several machines",
+        "To measure code coverage",
+        "To generate random inputs",
+        "To replace a dependency (e.g. an HTTP API) with a controllable stand-in"
+      ],
+      "answer": 3,
+      "explanation": "A mock isolates the unit under test and lets the test control and inspect its collaborators.",
+      "topic": "testing",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "testing",
+        "mocking"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031023",
+      "kind": "quiz",
+      "title": "Testing: random failures",
+      "question": "A test passes or fails at random without any change to the code. What is it called?",
+      "options": [
+        "A flaky test",
+        "A regression test",
+        "A smoke test",
+        "A golden test"
+      ],
+      "answer": 0,
+      "explanation": "Flaky tests usually depend on timing, ordering, shared state or the network; they erode trust in the suite.",
+      "topic": "testing",
+      "difficulty": "easy",
+      "language": "en",
+      "tags": [
+        "testing",
+        "flaky-tests"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031024",
+      "kind": "quiz",
+      "title": "Testing: the test pyramid",
+      "question": "In the test pyramid, which kind of test should a project have the MOST of?",
+      "options": [
+        "End-to-end UI tests",
+        "Unit tests",
+        "Manual exploratory tests",
+        "Load tests"
+      ],
+      "answer": 1,
+      "explanation": "Unit tests are fast, cheap and precise; slower integration and end-to-end tests sit on top in smaller numbers.",
+      "topic": "testing",
+      "difficulty": "medium",
+      "language": "en",
+      "tags": [
+        "testing",
+        "test-pyramid"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031025",
+      "kind": "quiz",
+      "title": "Python: kích thước của set",
+      "question": "Kết quả của `len({1, 2, 2, 3})` trong Python là gì?",
+      "options": [
+        "4",
+        "3",
+        "2",
+        "Lỗi: set không có len()"
+      ],
+      "answer": 1,
+      "explanation": "Set tự loại bỏ phần tử trùng lặp: {1, 2, 3} chỉ có 3 phần tử.",
+      "topic": "python",
+      "difficulty": "easy",
+      "language": "vi",
+      "tags": [
+        "python",
+        "sets"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031026",
+      "kind": "quiz",
+      "title": "Cấu trúc dữ liệu: LIFO",
+      "question": "Cấu trúc dữ liệu nào hoạt động theo nguyên tắc LIFO (vào sau, ra trước)?",
+      "options": [
+        "Ngăn xếp (stack)",
+        "Hàng đợi (queue)",
+        "Bảng băm (hash table)",
+        "Cây nhị phân tìm kiếm"
+      ],
+      "answer": 0,
+      "explanation": "Ngăn xếp lấy ra phần tử được đưa vào sau cùng; hàng đợi thì theo FIFO (vào trước, ra trước).",
+      "topic": "dsa",
+      "difficulty": "easy",
+      "language": "vi",
+      "tags": [
+        "dsa",
+        "stack"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031027",
+      "kind": "quiz",
+      "title": "SQL: lọc sau GROUP BY",
+      "question": "Mệnh đề SQL nào dùng để lọc các nhóm SAU khi đã gom nhóm bằng GROUP BY?",
+      "options": [
+        "WHERE",
+        "ORDER BY",
+        "HAVING",
+        "LIMIT"
+      ],
+      "answer": 2,
+      "explanation": "WHERE lọc từng dòng trước khi gom nhóm; HAVING lọc trên kết quả đã gom nhóm, ví dụ HAVING COUNT(*) > 5.",
+      "topic": "sql",
+      "difficulty": "medium",
+      "language": "vi",
+      "tags": [
+        "sql",
+        "group-by"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031028",
+      "kind": "quiz",
+      "title": "HTTP: tạo tài nguyên mới",
+      "question": "Mã trạng thái HTTP nào cho biết một tài nguyên mới đã được tạo thành công?",
+      "options": [
+        "200 OK",
+        "204 No Content",
+        "301 Moved Permanently",
+        "201 Created"
+      ],
+      "answer": 3,
+      "explanation": "201 Created thường kèm header Location trỏ tới tài nguyên vừa tạo.",
+      "topic": "http",
+      "difficulty": "easy",
+      "language": "vi",
+      "tags": [
+        "http",
+        "status-codes"
+      ],
+      "est_seconds": 45
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031029",
+      "kind": "quiz",
+      "title": "Đồng thời: GIL trong Python",
+      "question": "Trong CPython, vì sao đa luồng (threading) hầu như không tăng tốc các tác vụ nặng về CPU?",
+      "options": [
+        "Vì Python không hỗ trợ luồng",
+        "Vì GIL chỉ cho một luồng chạy bytecode Python tại một thời điểm",
+        "Vì mỗi luồng phải chạy trên một máy riêng",
+        "Vì luồng luôn chậm hơn tiến trình 10 lần"
+      ],
+      "answer": 1,
+      "explanation": "GIL tuần tự hoá việc chạy bytecode; với tác vụ CPU nên dùng multiprocessing, còn tác vụ I/O thì threading vẫn có lợi.",
+      "topic": "concurrency",
+      "difficulty": "medium",
+      "language": "vi",
+      "tags": [
+        "concurrency",
+        "gil"
+      ],
+      "est_seconds": 75
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000031030",
+      "kind": "quiz",
+      "title": "Git: hoàn tác mà không viết lại lịch sử",
+      "question": "Lệnh git nào tạo một commit mới để đảo ngược thay đổi của một commit cũ, mà không viết lại lịch sử?",
+      "options": [
+        "git reset --hard <commit>",
+        "git rebase -i <commit>",
+        "git revert <commit>",
+        "git stash"
+      ],
+      "answer": 2,
+      "explanation": "git revert thêm một commit ngược lại, an toàn cho nhánh đã push; reset và rebase viết lại lịch sử.",
+      "topic": "git",
+      "difficulty": "medium",
+      "language": "vi",
+      "tags": [
+        "git",
+        "revert"
+      ],
+      "est_seconds": 75
+    }
+  ]
+}

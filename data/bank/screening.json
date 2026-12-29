@@ -1,0 +1,318 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000033001",
+      "name": "Backend Engineer — screening",
+      "language": "en",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "Walk me through a backend service you built recently: what did it do, and which parts did you own?",
+          "tag": "behavioral",
+          "expected": "Names the service's purpose, scale and stack; is specific about what they personally owned versus the team; mentions one real trade-off or problem they solved.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q2",
+          "text": "How would you design a payment API so that a retried request never charges the customer twice?",
+          "tag": "qa",
+          "expected": "Idempotency keys stored with the result, unique constraint or dedup table, returning the stored response on retry; mentions transactions/atomicity and key expiry.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q3",
+          "text": "A database query that used to take 50 milliseconds now takes 5 seconds in production. How do you investigate it?",
+          "tag": "qa",
+          "expected": "Checks recent changes and data growth, reads EXPLAIN/query plan, looks for missing or unused indexes, locks or stats drift; measures before and after the fix.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q4",
+          "text": "When would you use threads, processes or asyncio in Python, and why?",
+          "tag": "qa",
+          "expected": "Threads/asyncio for I/O-bound work (asyncio for many concurrent connections), processes for CPU-bound work because of the GIL; notes the cost and complexity of each.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q5",
+          "text": "Tell me about a time you disagreed with a teammate on a technical decision. How did you resolve it?",
+          "tag": "behavioral",
+          "expected": "Concrete situation, how they argued with data or a prototype, listened to the other view, and how the decision was reached and committed to.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q6",
+          "text": "Describe a production incident you were involved in. What happened, and what did you change afterwards?",
+          "tag": "behavioral",
+          "expected": "Clear timeline: detection, mitigation, root cause; their own role; follow-up actions such as tests, alerts or process changes (blameless).",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q7",
+          "text": "How do you make sure your code is well tested before you merge it?",
+          "tag": "qa",
+          "expected": "Unit tests for logic, integration tests for boundaries, running CI locally, code review, covering edge cases and failure paths rather than chasing coverage numbers.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 2
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000033002",
+      "name": "Frontend / Full-stack Engineer — screening",
+      "language": "en",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "Tell me about a user-facing feature you shipped end to end. Which trade-offs did you make along the way?",
+          "tag": "behavioral",
+          "expected": "Describes the feature from design to release, their ownership, and at least one explicit trade-off (scope, performance, time) with the reason for it.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q2",
+          "text": "What happens in the browser between receiving an HTML page and drawing pixels on the screen?",
+          "tag": "qa",
+          "expected": "Parse HTML into the DOM and CSS into the CSSOM, build the render tree, layout, paint and composite; notes that scripts and styles can block rendering.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q3",
+          "text": "When do you keep state inside a React component, and when in a global store or on the server?",
+          "tag": "qa",
+          "expected": "Local state for UI-only concerns, lifted or global store for state shared across distant components, server state (cache/query libraries) for remote data; avoids duplicating sources of truth.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q4",
+          "text": "How do you keep a web application fast as it grows? Name a few concrete techniques you have used.",
+          "tag": "qa",
+          "expected": "Code splitting and lazy loading, caching, image optimisation, memoisation and list virtualisation, measuring with Lighthouse or Web Vitals before optimising.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q5",
+          "text": "Explain how cookies, CORS and CSRF protection relate to each other.",
+          "tag": "qa",
+          "expected": "Cookies are sent automatically, CORS controls which origins can read responses, CSRF abuses automatic cookies; defences such as SameSite cookies and CSRF tokens.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q6",
+          "text": "Tell me about a time you received critical feedback on your work. What did you do with it?",
+          "tag": "behavioral",
+          "expected": "A specific piece of feedback, initial reaction, what they changed as a result, and what they learned; shows openness rather than defensiveness.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q7",
+          "text": "How do you prioritise when several urgent tasks land on you before a fixed deadline?",
+          "tag": "behavioral",
+          "expected": "Clarifies impact and urgency with stakeholders, negotiates scope, communicates early about what will slip, and focuses on the highest-value task first.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000033003",
+      "name": "Kỹ sư phần mềm — vòng sơ loại",
+      "language": "vi",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "Bạn hãy giới thiệu ngắn gọn về bản thân và dự án gần đây nhất mà bạn tâm đắc nhất.",
+          "tag": "behavioral",
+          "expected": "Giới thiệu ngắn gọn kinh nghiệm và thế mạnh; mô tả dự án cụ thể, vai trò của bản thân và kết quả đạt được.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q2",
+          "text": "Hãy giải thích sự khác nhau giữa cơ sở dữ liệu SQL và NoSQL, và khi nào bạn chọn mỗi loại.",
+          "tag": "qa",
+          "expected": "SQL: lược đồ cố định, quan hệ, giao dịch ACID; NoSQL: lược đồ linh hoạt, dễ mở rộng ngang; chọn theo cấu trúc dữ liệu và yêu cầu nhất quán.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q3",
+          "text": "Bạn sẽ thiết kế API REST cho chức năng đặt lịch phỏng vấn như thế nào? Hãy nêu các endpoint chính.",
+          "tag": "qa",
+          "expected": "Các tài nguyên và endpoint rõ ràng (ví dụ POST /interviews, GET /interviews/{id}, PATCH để đổi lịch), mã trạng thái phù hợp, xử lý trùng lịch và múi giờ.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q4",
+          "text": "Khi một API chạy chậm trên môi trường production, bạn sẽ điều tra theo những bước nào?",
+          "tag": "qa",
+          "expected": "Đo đạc trước (log, metrics, tracing), khoanh vùng tầng chậm (DB, mạng, code), xem query plan và chỉ mục, kiểm chứng lại sau khi sửa.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q5",
+          "text": "Kể về một lần bạn mắc lỗi trong công việc. Bạn đã xử lý thế nào và rút ra bài học gì?",
+          "tag": "behavioral",
+          "expected": "Tình huống cụ thể, nhận trách nhiệm, cách khắc phục và thông báo cho người liên quan, thay đổi gì để tránh lặp lại.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q6",
+          "text": "Bạn làm gì khi bất đồng ý kiến với trưởng nhóm về cách triển khai một tính năng?",
+          "tag": "behavioral",
+          "expected": "Trình bày quan điểm bằng dữ liệu, lắng nghe lý do của trưởng nhóm, thống nhất cách quyết định và cam kết thực hiện khi đã chốt.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q7",
+          "text": "Vì sao bạn quan tâm đến vị trí này, và bạn muốn phát triển như thế nào trong hai năm tới?",
+          "tag": "behavioral",
+          "expected": "Lý do cụ thể gắn với công ty và vị trí; mục tiêu phát triển hai năm tới rõ ràng và thực tế.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 3
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000034001",
+      "name": "Introduction",
+      "language": "en",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "Please introduce yourself: your background and what you are working on now.",
+          "tag": "behavioral",
+          "expected": "A concise summary of education/experience, current role and main strengths, relevant to the job; stays within two minutes.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q2",
+          "text": "Tell me about a recent project you worked on. What was your role, and what was the result?",
+          "tag": "behavioral",
+          "expected": "The project's goal and context, their personal responsibilities, the technologies used and a concrete outcome or lesson.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q3",
+          "text": "Why are you interested in this role?",
+          "tag": "behavioral",
+          "expected": "Specific reasons linked to the role and company, and how their skills and goals fit; not just generic motivation.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q4",
+          "text": "What are you looking for in your next job?",
+          "tag": "behavioral",
+          "expected": "Clear expectations about work, team, growth and environment; realistic and consistent with the role.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 2
+        },
+        {
+          "id": "q5",
+          "text": "When could you start, and do you have any constraints on working hours or location?",
+          "tag": "behavioral",
+          "expected": "A start date or notice period, and any constraints on schedule, location or remote work.",
+          "must_ask": true,
+          "followup": "off",
+          "est_minutes": 1
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000034002",
+      "name": "Giới thiệu",
+      "language": "vi",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "Bạn hãy giới thiệu đôi nét về bản thân: quá trình học tập, kinh nghiệm và công việc hiện tại.",
+          "tag": "behavioral",
+          "expected": "Tóm tắt ngắn gọn học vấn, kinh nghiệm, công việc hiện tại và điểm mạnh liên quan đến vị trí; không quá hai phút.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q2",
+          "text": "Bạn kể về một dự án gần đây mà bạn đã tham gia nhé. Vai trò của bạn là gì và kết quả ra sao?",
+          "tag": "behavioral",
+          "expected": "Mục tiêu và bối cảnh dự án, phần việc bạn trực tiếp đảm nhận, công nghệ sử dụng và kết quả hoặc bài học cụ thể.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 4
+        },
+        {
+          "id": "q3",
+          "text": "Điều gì khiến bạn quan tâm đến vị trí này?",
+          "tag": "behavioral",
+          "expected": "Lý do cụ thể gắn với vị trí và công ty, kỹ năng và định hướng của bạn phù hợp ra sao; tránh câu trả lời chung chung.",
+          "must_ask": true,
+          "followup": "auto",
+          "est_minutes": 3
+        },
+        {
+          "id": "q4",
+          "text": "Bạn đang mong muốn điều gì ở công việc tiếp theo?",
+          "tag": "behavioral",
+          "expected": "Kỳ vọng rõ ràng về công việc, đội ngũ, cơ hội phát triển và môi trường; thực tế và phù hợp với vị trí.",
+          "must_ask": false,
+          "followup": "auto",
+          "est_minutes": 2
+        },
+        {
+          "id": "q5",
+          "text": "Khi nào bạn có thể bắt đầu đi làm, và bạn có ràng buộc gì về thời gian hay địa điểm làm việc không?",
+          "tag": "behavioral",
+          "expected": "Ngày có thể bắt đầu hoặc thời gian báo nghỉ, cùng các ràng buộc về lịch làm việc, địa điểm hoặc làm từ xa.",
+          "must_ask": true,
+          "followup": "off",
+          "est_minutes": 1
+        }
+      ]
+    }
+  ]
+}

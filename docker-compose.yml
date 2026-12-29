@@ -1,0 +1,499 @@
+# VoxHire: the one stack, as it runs on the server (pcserver: NVIDIA GPU, Tailscale Funnel).
+#   docker compose up -d --build                          core: postgres, backend, frontend, code-runner, mailpit
+#   COMPOSE_PROFILES=ai,funnel docker compose up -d       + the AI service (GPU speech) + public access (the server)
+# The server's deploy (scripts/deploy.sh, run by the CI deploy job) uses COMPOSE_PROFILES=ai,funnel.
+# Secrets / overrides live in the root .env (gitignored, see .env.example); backend/app/config.py reads the backend's.
+# Host ports are bound to 127.0.0.1 only: the public way in is Funnel -> gateway -> frontend.
+#
+# Speech on the GPU (RTX 2060, 6 GB; needs the NVIDIA driver + nvidia-container-toolkit), measured on the server:
+#   STT Whisper large-v3-turbo ~0.45 s for 9 s of speech (Groq is the worker's failover) · English TTS kokoro ~0.18 s
+#   for a 9 s sentence · Vietnamese TTS VieNeu first audio ~0.14 s (gTTS tts-vi is its fallback) · the proctor phone
+#   model (onnxruntime-gpu in the AI image). VRAM: whisper ~1.2 GB + kokoro ~0.8 GB + VieNeu ~1.6 GB + phone model.
+name: voxhire
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-gpu: &gpu
+  devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+# One image for the three AI services (ai-services/Dockerfile, built from the repo root, onnxruntime with CUDA).
+x-ai-image: &ai-image
+  image: voxhire-ai:local
+  build: { context: ., dockerfile: ai-services/Dockerfile }
+
+services:
+  # ─── core ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    logging: *logging
+    restart: unless-stopped
+    environment:
+      # Read when the volume is first created only: changing the password later also needs ALTER USER in the database.
+      POSTGRES_USER: ${POSTGRES_USER:?set it in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set it in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits: { memory: 512m }
+    networks: [app]
+
+  mailpit:  # catches the mails when SMTP_HOST is not set (CI smoke); the server sends through a real SMTP server
+    image: axllent/mailpit:v1.21
+    logging: *logging
+    restart: unless-stopped
+    ports: ["127.0.0.1:8025:8025"]
+    networks: [app]
+
+  code-runner:  # candidate code: internal network only, no internet, no secrets
+    build: ./code-runner
+    image: voxhire-runner
+    logging: *logging
+    restart: unless-stopped
+    networks: [runner-net]
+    tmpfs:
+      - /tmp/runs:exec,mode=711,size=256m
+    mem_limit: 2g
+    pids_limit: 512
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+
+  backend:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    logging: *logging
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set it in .env}
+      CODE_RUNNER_URL: http://code-runner:8080
+      # HR_EMAIL, HR_PASSWORD, JWT_SECRET come from .env (env_file); on an https PUBLIC_URL the backend refuses the
+      # shipped defaults (config.unsafe_public_defaults, main.py).
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5180}  # scripts/deploy.sh writes the Funnel URL
+      # Real mail when SMTP_HOST is set (587 = STARTTLS, 465 = SSL), else mailpit.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      MAIL_FROM: ${MAIL_FROM:-${SMTP_FROM:-VoxHire HR <hr@voxhire.local>}}
+      MEDIA_DIR: /data/media
+      # The AI bridge (ai-services /api/v1/bridge/*): off unless BOTH are set (AI_SERVICES_URL=http://ai-services:8001).
+      AI_SERVICES_URL: ${AI_SERVICES_URL:-}
+      AI_BRIDGE_KEY: ${AI_BRIDGE_KEY:-}
+      # Phase 2 AI-led by voice: the backend creates the Orchestrator session, dispatches the voice worker (same
+      # AGENT_NAME as interview-agent) and takes the Orchestrator's webhooks. Off unless VOICE_SCREENING=1 and
+      # ORCH_KEY_BACKEND + BACKEND_WEBHOOK_KEY + LiveKit are set (off = browser Web Speech).
+      VOICE_SCREENING: ${VOICE_SCREENING:-0}
+      ORCHESTRATOR_URL: ${ORCHESTRATOR_URL:-http://orchestrator:8002}
+      ORCH_KEY_BACKEND: ${ORCH_KEY_BACKEND:-}
+      BACKEND_WEBHOOK_KEY: ${BACKEND_WEBHOOK_KEY:-}
+      AGENT_NAME: ${AGENT_NAME:-interview-agent-${USER:-dev}}
+    volumes: [media:/data/media]
+    depends_on:
+      postgres: { condition: service_healthy }
+      code-runner: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5).read()"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { memory: 512m }
+    ports: ["127.0.0.1:8010:8000"]   # direct API access (debugging, CI smoke)
+    networks: [app, runner-net]
+
+  frontend:
+    build: ./frontend
+    logging: *logging
+    restart: unless-stopped
+    depends_on: [backend]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    ports: ["127.0.0.1:5180:80"]
+    networks: [app]
+
+  # ─── profile `funnel`: public access ────────────────────────────────────────────────────────────────────────────────
+  # Front door: Funnel -> gateway -> frontend. A deploy never restarts it, so the public URL answers with the
+  # maintenance page while the frontend is recreated (configs/gateway/default.conf).
+  gateway:
+    image: nginx:1.30.6-alpine
+    container_name: voxhire-gateway
+    profiles: ["funnel"]
+    logging: *logging
+    restart: unless-stopped
+    volumes:
+      - ./configs/gateway/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./configs/gateway/maintenance:/usr/share/nginx/maintenance:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/_gateway/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 32m }
+    networks: [app]
+
+  # The Tailscale node behind https://<TS_WEB_HOSTNAME>.<tailnet>.ts.net (port 443). Its state volume keeps the node's
+  # identity, so the hostname survives restarts and deploys. TS_AUTHKEY is needed on the first start only; Funnel must
+  # be allowed in the tailnet policy (configs/tailscale/serve-web.json).
+  ts-web:
+    image: tailscale/tailscale:v1.104.4
+    container_name: voxhire-ts-web
+    hostname: ${TS_WEB_HOSTNAME:-voxhire}
+    profiles: ["funnel"]
+    logging: *logging
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_WEB_HOSTNAME:-voxhire}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - ts_web_state:/var/lib/tailscale
+      - ./configs/tailscale/serve-web.json:/config/serve.json:ro
+    depends_on:
+      gateway: { condition: service_started }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128m }
+    networks: [app]
+
+  # ─── profile `ai`: the AI service ───────────────────────────────────────────────────────────────────────────────────
+  # Keys come from the root .env through ${VAR} interpolation, NOT env_file: the AI code reads only the names listed
+  # here. Empty defaults on purpose (compose interpolates inactive services too); a missing key shows up when the
+  # service starts, with its name.
+
+  # One-shot: gives the Orchestrator its own database inside postgres (same voxhire login, CREATE DATABASE if missing).
+  orchestrator-db:
+    profiles: ["ai"]
+    image: postgres:16-alpine
+    logging: *logging
+    restart: "no"
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      ORCHESTRATOR_DB: ${ORCHESTRATOR_DB:-orchestrator}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        psql -h postgres -U ${POSTGRES_USER} -d ${POSTGRES_DB} -tAc "SELECT 1 FROM pg_database WHERE datname = '$$ORCHESTRATOR_DB'" | grep -q 1
+        || psql -h postgres -U ${POSTGRES_USER} -d ${POSTGRES_DB} -c "CREATE DATABASE \"$$ORCHESTRATOR_DB\""
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [app]
+
+  # STT: OpenAI-compatible /v1/audio/transcriptions (speaches = faster-whisper) on the GPU. Models live in the
+  # whisper_hf volume and stay loaded (WHISPER__TTL=-1); whisper-models downloads and warms them.
+  whisper:
+    profiles: ["ai"]
+    image: ghcr.io/speaches-ai/speaches@sha256:6ec12ebf890a17e0d4b242a8ba9e0eb1fb836e60e8a3c857aea9838d541579ac  # latest-cuda
+    logging: *logging
+    restart: unless-stopped
+    environment:
+      WHISPER__COMPUTE_TYPE: int8_float16
+      WHISPER__TTL: "-1"
+      LOG_LEVEL: info
+    volumes:
+      - whisper_hf:/home/ubuntu/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { memory: 4g }
+        reservations: *gpu
+    networks: [app]
+
+  # Downloads the model (first deploy only; idempotent) and loads it with one second of silence, so the first interview
+  # after a deploy does not pay the load. It then stays up idle: `up --wait` counts an exited container as a failed
+  # service (rollback), and a failure here must never stop a deploy (the worker fails over to the .env STT).
+  whisper-models:
+    profiles: ["ai"]
+    image: ghcr.io/speaches-ai/speaches@sha256:6ec12ebf890a17e0d4b242a8ba9e0eb1fb836e60e8a3c857aea9838d541579ac
+    logging: *logging
+    restart: unless-stopped
+    stop_signal: SIGKILL
+    environment:
+      STT_MODELS: deepdml/faster-whisper-large-v3-turbo-ct2
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import io, os, time, uuid, wave, urllib.request
+        base = "http://whisper:8000"
+
+        def warm(model):
+            for attempt in range(5):
+                try:
+                    urllib.request.urlopen(urllib.request.Request(f"{base}/v1/models/{model}", method="POST"), timeout=1800).read()
+                    break
+                except Exception as exc:
+                    print(f"download {model}: {exc!r}, retry {attempt + 1}", flush=True)
+                    time.sleep(15)
+            else:
+                raise RuntimeError(f"could not download {model}")
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(32000))
+            b = uuid.uuid4().hex
+            body = (f"--{b}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n"
+                    f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"warm.wav\"\r\n"
+                    f"Content-Type: audio/wav\r\n\r\n").encode() + buf.getvalue() + f"\r\n--{b}--\r\n".encode()
+            req = urllib.request.Request(f"{base}/v1/audio/transcriptions", data=body,
+                                         headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+            urllib.request.urlopen(req, timeout=300).read()
+
+        for model in os.environ["STT_MODELS"].split(","):
+            try:
+                warm(model)
+                print(f"{model}: ready", flush=True)
+            except Exception as exc:
+                print(f"{model}: NOT ready ({exc!r}); the worker uses the failover STT until whisper loads it", flush=True)
+        while True:
+            time.sleep(86400)
+    depends_on:
+      whisper: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 64m }
+    networks: [app]
+
+  # English TTS: kokoro-fastapi on the GPU (pinned digest, so a deploy never pulls a different build).
+  kokoro:
+    profiles: ["ai"]
+    image: ghcr.io/remsky/kokoro-fastapi-gpu@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8880/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits: { cpus: "4", memory: 4g }
+        reservations: *gpu
+    networks: [app]
+
+  # Vietnamese TTS, main voice: VieNeu-TTS on the GPU (PyTorch fp16), streaming. Host port 8882 to hear a voice with curl.
+  tts-vieneu:
+    profiles: ["ai"]
+    build: ./tts-vieneu
+    image: voxhire-tts-vieneu-gpu:latest
+    logging: *logging
+    restart: unless-stopped
+    environment:
+      VIENEU_VOICE: ${VIENEU_VOICE:-Thiện Minh}
+    ports: ["127.0.0.1:8882:8882"]
+    healthcheck:
+      # /health is 503 until the model is loaded (and when the engine thread is wedged).
+      test: ["CMD-SHELL", "python -c \"import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8882/health', timeout=5))['ready']\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    deploy:
+      resources:
+        limits: { memory: 4g }
+        reservations: *gpu
+    networks: [app]
+
+  # Vietnamese TTS, fallback: a gTTS shim behind an OpenAI-compatible /v1/audio/speech (needs outbound internet to
+  # Google; see tts-vi/README.md). The worker uses it when tts-vieneu fails.
+  tts-vi:
+    profiles: ["ai"]
+    build: ./tts-vi
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8881/health', timeout=5).read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    networks: [app]
+
+  # The AI service's REST server: the backend's bridge (/api/v1/bridge/*) and the MCP toolbox the worker calls.
+  ai-services:
+    <<: *ai-image
+    profiles: ["ai"]
+    logging: *logging
+    restart: unless-stopped
+    environment:
+      VOXHIRE_REPO_ROOT: /app
+      BACKEND_URL: http://backend:8000
+      # The LLM: any OpenAI-compatible endpoint (OpenRouter by default, the same provider as configs/llm.toml). One
+      # model id for every agent (AI_LLM_MODEL); each purpose can still be set on its own.
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-${AI_LLM_MODEL:-google/gemma-4-31b-it}}
+      PLANNING_MODEL: ${PLANNING_MODEL:-${AI_LLM_MODEL:-google/gemma-4-31b-it}}
+      PLANNING_ANALYST_MODEL: ${PLANNING_ANALYST_MODEL:-${AI_LLM_MODEL:-google/gemma-4-31b-it}}
+      INSPECTOR_MODEL: ${INSPECTOR_MODEL:-${AI_LLM_MODEL:-google/gemma-4-31b-it}}
+      LLM_PROVIDER: ${AI_LLM_PROVIDER:-vllm}  # `mock`: no LLM call
+      # The backend's bridge: AI_BRIDGE_KEY is the shared key (empty: the routes answer 503).
+      AI_BRIDGE_KEY: ${AI_BRIDGE_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # The server video check (/api/v1/bridge/proctor/analyze) reads the backend's recordings, read-only, and runs the
+      # phone model on the GPU.
+      PROCTOR_MEDIA_ROOT: /data/media
+      PROCTOR_PHONE_DEVICE: cuda
+    volumes: [media:/data/media:ro, "ai-logs:/app/logs"]  # LLM call log (logs/llm-calls.jsonl)
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5).read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        # the CUDA libraries add ~1 GB to the video check's process (peak RSS 1.4 GB vs 0.45 GB on the CPU)
+        limits: { memory: 3g }
+        reservations: *gpu
+    networks: [app]
+
+  # The Orchestrator: the interview FSM, grading and the v2 report. Same image, another command. Host port 8002 to call
+  # it (/health, /docs). The backend uses it for phase 2 by voice (VOICE_SCREENING).
+  orchestrator:
+    <<: *ai-image
+    profiles: ["ai"]
+    logging: *logging
+    restart: unless-stopped
+    command: python -m app.orchestrator.serve
+    environment:
+      VOXHIRE_REPO_ROOT: /app
+      ORCHESTRATOR_PORT: "8002"
+      ORCHESTRATOR_CONTRACT: v2
+      # Two keys: the backend calls with ORCH_KEY_BACKEND, the voice worker with ORCH_KEY_WORKER. v2 needs both.
+      ORCH_KEY_BACKEND: ${ORCH_KEY_BACKEND:-}
+      ORCH_KEY_WORKER: ${ORCH_KEY_WORKER:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}  # the agents' + grader's LLM (configs/llm.toml)
+      # Webhooks to the backend (empty = queued, not sent): http://backend:8000/api/orchestrator/webhook + the same
+      # BACKEND_WEBHOOK_KEY as the backend.
+      BACKEND_WEBHOOK_URL: ${BACKEND_WEBHOOK_URL:-}
+      BACKEND_WEBHOOK_KEY: ${BACKEND_WEBHOOK_KEY:-}
+      # Sessions live in their own database (made by orchestrator-db) so a restart keeps them (psycopg URL). An EMPTY
+      # `ORCHESTRATOR_DSN=` in .env keeps them in memory instead (LOST on restart).
+      ORCHESTRATOR_DSN: ${ORCHESTRATOR_DSN-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${ORCHESTRATOR_DB:-orchestrator}}
+    ports: ["127.0.0.1:8002:8002"]
+    volumes:
+      - ai-logs:/app/logs  # LLM call log (logs/llm-calls.jsonl)
+    depends_on:
+      orchestrator-db: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=5).read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { memory: 512m }
+    networks: [app]
+
+  # The Interview Agent: the LiveKit voice worker (STT -> LLM -> TTS). It dials OUT to LiveKit, with the LIVEKIT_* keys
+  # of the root .env (the same ones the backend uses). No depends_on the Orchestrator: a down Orchestrator must not
+  # block the worker.
+  interview-agent:
+    <<: *ai-image
+    profiles: ["ai"]
+    logging: *logging
+    restart: unless-stopped
+    command: python -m app.agents.interview.agent start
+    environment:
+      VOXHIRE_REPO_ROOT: /app
+      # A LiveKit project is shared: the first worker with a matching name takes the job, so every machine needs its own
+      # AGENT_NAME (default: your login name).
+      AGENT_NAME: ${AGENT_NAME:-interview-agent-${USER:-dev}}
+      BACKEND_URL: http://backend:8000
+      MCP_SSE_URL: http://ai-services:8001/mcp/sse
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-${AI_LLM_MODEL:-google/gemma-4-31b-it}}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # STT: the local GPU Whisper first, then the STT of .env (Groq by default) as the failover, per language.
+      STT_BASE_URL: http://whisper:8000/v1
+      STT_MODEL: deepdml/faster-whisper-large-v3-turbo-ct2
+      STT_API_KEY: local
+      STT_VI_BASE_URL: http://whisper:8000/v1
+      STT_VI_MODEL: deepdml/faster-whisper-large-v3-turbo-ct2
+      STT_VI_API_KEY: local
+      STT_FALLBACK_BASE_URL: ${STT_BASE_URL:-https://api.groq.com/openai/v1}
+      STT_FALLBACK_MODEL: ${STT_MODEL:-whisper-large-v3-turbo}
+      STT_FALLBACK_API_KEY: ${STT_API_KEY:-}
+      STT_VI_FALLBACK_BASE_URL: ${STT_VI_BASE_URL:-https://api.groq.com/openai/v1}
+      STT_VI_FALLBACK_MODEL: ${STT_VI_MODEL:-whisper-large-v3}
+      STT_VI_FALLBACK_API_KEY: ${STT_VI_API_KEY:-}
+      ASSEMBLYAI_API_KEY: ${ASSEMBLYAI_API_KEY:-}  # optional: report re-transcription (off unless STT_REPORT_BATCH=true)
+      STT_REPORT_BATCH: ${STT_REPORT_BATCH:-false}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}  # optional: Scribe as the Vietnamese STT when STT_VI_PROVIDER=elevenlabs
+      STT_VI_PROVIDER: ${STT_VI_PROVIDER:-}
+      # TTS: English = kokoro; Vietnamese = VieNeu first, gTTS (tts-vi) when VieNeu fails.
+      TTS_BASE_URL: ${TTS_BASE_URL:-http://kokoro:8880/v1}
+      TTS_MODEL: ${TTS_MODEL:-tts-1}
+      TTS_VOICE: ${TTS_VOICE:-af_bella}
+      KOKORO_API_KEY: ${KOKORO_API_KEY:-local}
+      TTS_VI_BASE_URL: http://tts-vieneu:8882/v1
+      TTS_VI_FALLBACK_BASE_URL: http://tts-vi:8881/v1
+      TTS_VI_API_KEY: ${TTS_VI_API_KEY:-local}
+      # The Orchestrator (v2 contract). The worker authenticates with ORCH_KEY_WORKER.
+      ORCHESTRATOR_URL: http://orchestrator:8002
+      ORCHESTRATOR_CONTRACT: v2
+      ORCH_KEY_WORKER: ${ORCH_KEY_WORKER:-}
+      # The other-voice sensor stays off until it is calibrated (decision 26/11).
+      PROCTOR_VOICE_CHECK: ${PROCTOR_VOICE_CHECK:-false}
+    depends_on:
+      ai-services: { condition: service_healthy }
+      tts-vi: { condition: service_healthy }
+      # only started: the worker fails over (Groq, gTTS) while these load or if they break
+      whisper: { condition: service_started }
+      tts-vieneu: { condition: service_started }
+      kokoro: { condition: service_started }
+    volumes:
+      - ai-logs:/app/logs
+    healthcheck:
+      # The worker's health server (PORT, default 8080). Models load slowly: long start_period.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5).read()"]
+      interval: 30s
+      timeout: 6s
+      retries: 5
+      start_period: 240s
+    deploy:
+      resources:
+        limits: { memory: 2g }
+    networks: [app]
+
+volumes:
+  pgdata:
+  media:
+  ai-logs:
+  whisper_hf:
+  ts_web_state:
+
+networks:
+  app:
+  runner-net:
+    internal: true

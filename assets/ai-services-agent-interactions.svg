@@ -1,0 +1,155 @@
+<svg width="1200" height="900" viewBox="0 0 1200 900" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">High-level interaction of four VoxHire AI agents</title>
+  <desc id="desc">Diagram showing how Planning, Assignment, Interview, and Inspector agents interact with backend, MCP tools, LiveKit, candidate session state, and model providers.</desc>
+  <defs>
+    <filter id="shadow" x="-16%" y="-16%" width="132%" height="132%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="7" stdDeviation="10" flood-color="#0a1f17" flood-opacity="0.13"/>
+    </filter>
+    <marker id="arrowGray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#65746c"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#0f9960"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#3f6fb7"/>
+    </marker>
+    <style>
+      .page { fill: #f6faf8; }
+      .boundary { fill: #fbfffd; stroke: #c8e7d5; stroke-width: 1.6; }
+      .band { fill: #ffffff; stroke: #deeee6; stroke-width: 1.2; }
+      .band-alt { fill: #f2fbf6; stroke: #d1eadc; stroke-width: 1.2; }
+      .title { font: 800 30px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #0b1f16; }
+      .subtitle { font: 500 15px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #596b62; }
+      .layer { font: 800 12px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .1em; fill: #496458; }
+      .box { fill: #ffffff; stroke: #bdddc9; stroke-width: 1.5; filter: url(#shadow); }
+      .box-green { fill: #effdf6; stroke: #75c99c; stroke-width: 1.7; filter: url(#shadow); }
+      .box-purple { fill: #f7f4ff; stroke: #c8b7ef; stroke-width: 1.5; filter: url(#shadow); }
+      .box-amber { fill: #fff7eb; stroke: #edc68a; stroke-width: 1.5; filter: url(#shadow); }
+      .box-blue { fill: #f5f8ff; stroke: #adc6ed; stroke-width: 1.5; filter: url(#shadow); }
+      .box-gray { fill: #fbfcfc; stroke: #cbd8d2; stroke-width: 1.5; filter: url(#shadow); }
+      .h { font: 800 17px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #10261b; }
+      .sub { font: 700 12px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #0f7c50; }
+      .txt { font: 500 12.4px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #52635a; }
+      .label { fill: #ffffff; stroke: #d9e9e1; stroke-width: 1; }
+      .label-text { font: 800 11px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #405248; }
+      .legend { font: 700 12px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #405248; }
+      .arrow { stroke: #65746c; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrowGray); }
+      .arrow-green { stroke: #0f9960; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrowGreen); }
+      .arrow-blue { stroke: #3f6fb7; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrowBlue); }
+      .arrow-dash { stroke: #7b8d84; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 8 8; marker-end: url(#arrowGray); }
+    </style>
+  </defs>
+
+  <rect class="page" width="1200" height="900" rx="28"/>
+  <text class="title" x="600" y="48" text-anchor="middle">AI Services - Four-Agent Interaction</text>
+  <text class="subtitle" x="600" y="76" text-anchor="middle">Four agents coordinate planning, assignment, live interview, and evaluation.</text>
+
+  <rect class="boundary" x="50" y="112" width="1100" height="690" rx="26"/>
+  <text class="layer" x="80" y="145">AI-SERVICES RUNTIME BOUNDARY</text>
+
+  <rect class="band" x="82" y="170" width="1036" height="104" rx="16"/>
+  <text class="layer" x="108" y="198">INBOUND / OUTBOUND CONTRACTS</text>
+
+  <rect class="band-alt" x="82" y="312" width="1036" height="250" rx="16"/>
+  <text class="layer" x="108" y="340">CORE AGENTS</text>
+
+  <rect class="band" x="82" y="602" width="1036" height="170" rx="16"/>
+  <text class="layer" x="108" y="630">SHARED TOOLS, STATE, AND PROVIDERS</text>
+
+  <!-- Contracts -->
+  <rect class="box-green" x="150" y="212" width="260" height="44" rx="14"/>
+  <text class="h" x="174" y="240">Backend REST Caller</text>
+
+  <rect class="box-blue" x="790" y="212" width="260" height="44" rx="14"/>
+  <text class="h" x="814" y="240">LiveKit Room Runtime</text>
+
+  <!-- Agents -->
+  <rect class="box-purple" x="135" y="374" width="230" height="112" rx="18"/>
+  <text class="h" x="162" y="405">Planning Agent</text>
+  <text class="sub" x="162" y="427">CV + JD -> plan briefs</text>
+  <text class="txt" x="162" y="450">Interview brief</text>
+  <text class="txt" x="162" y="471">Evaluation brief</text>
+
+  <rect class="box-purple" x="375" y="374" width="230" height="112" rx="18"/>
+  <text class="h" x="402" y="405">Assignment Agent</text>
+  <text class="sub" x="402" y="427">Role-specific task</text>
+  <text class="txt" x="402" y="450">Coding challenge</text>
+  <text class="txt" x="402" y="471">or cognitive test</text>
+
+  <rect class="box-amber" x="615" y="374" width="230" height="112" rx="18"/>
+  <text class="h" x="642" y="405">Interview Agent</text>
+  <text class="sub" x="642" y="427">Live voice conductor</text>
+  <text class="txt" x="642" y="450">Fetch context via MCP</text>
+  <text class="txt" x="642" y="471">Ask, pace, switch mode</text>
+
+  <rect class="box-purple" x="855" y="374" width="230" height="112" rx="18"/>
+  <text class="h" x="882" y="405">Inspector Agent</text>
+  <text class="sub" x="882" y="427">Evaluation report</text>
+  <text class="txt" x="882" y="450">Transcript + assignment</text>
+  <text class="txt" x="882" y="471">Scorecard + PDF</text>
+
+  <!-- Shared layer -->
+  <rect class="box-gray" x="135" y="664" width="220" height="52" rx="15"/>
+  <text class="h" x="162" y="686">Grounding Skills</text>
+  <text class="txt" x="162" y="706">JD analysis, skill match</text>
+
+  <rect class="box-gray" x="395" y="664" width="220" height="52" rx="15"/>
+  <text class="h" x="422" y="686">MCP Tools</text>
+  <text class="txt" x="422" y="706">Context, transcript, mode</text>
+
+  <rect class="box-gray" x="655" y="664" width="220" height="52" rx="15"/>
+  <text class="h" x="682" y="686">Backend State</text>
+  <text class="txt" x="682" y="706">Plan, code, logs, results</text>
+
+  <rect class="box-gray" x="915" y="664" width="170" height="52" rx="15"/>
+  <text class="h" x="942" y="686">LLM APIs</text>
+  <text class="txt" x="942" y="706">OpenAI-compatible</text>
+
+  <!-- Lifecycle arrows -->
+  <path class="arrow-green" d="M280 256V367"/>
+  <rect class="label" x="227" y="296" width="106" height="23" rx="8"/>
+  <text class="label-text" x="280" y="312" text-anchor="middle">/planning</text>
+
+  <path class="arrow-green" d="M365 430H368"/>
+  <rect class="label" x="310" y="493" width="120" height="23" rx="8"/>
+  <text class="label-text" x="370" y="509" text-anchor="middle">plan context</text>
+  <path class="arrow-green" d="M250 486C290 525 430 525 490 493"/>
+
+  <path class="arrow" d="M490 486C550 535 900 535 970 493"/>
+  <rect class="label" x="660" y="517" width="124" height="23" rx="8"/>
+  <text class="label-text" x="722" y="533" text-anchor="middle">assignment result</text>
+
+  <path class="arrow-blue" d="M920 256C880 315 795 352 750 368"/>
+  <rect class="label" x="828" y="304" width="104" height="23" rx="8"/>
+  <text class="label-text" x="880" y="320" text-anchor="middle">LiveKit job</text>
+
+  <path class="arrow-dash" d="M730 486C710 555 565 630 505 657"/>
+  <rect class="label" x="579" y="566" width="92" height="23" rx="8"/>
+  <text class="label-text" x="625" y="582" text-anchor="middle">MCP/SSE</text>
+
+  <path class="arrow" d="M970 486V657"/>
+  <rect class="label" x="918" y="560" width="104" height="23" rx="8"/>
+  <text class="label-text" x="970" y="576" text-anchor="middle">model calls</text>
+
+  <path class="arrow" d="M250 486V657"/>
+  <rect class="label" x="198" y="560" width="104" height="23" rx="8"/>
+  <text class="label-text" x="250" y="576" text-anchor="middle">grounding</text>
+
+  <path class="arrow" d="M730 486V657"/>
+  <rect class="label" x="678" y="560" width="104" height="23" rx="8"/>
+  <text class="label-text" x="730" y="576" text-anchor="middle">live state</text>
+
+  <path class="arrow" d="M280 212C395 164 825 164 920 212"/>
+  <rect class="label" x="520" y="154" width="160" height="23" rx="8"/>
+  <text class="label-text" x="600" y="170" text-anchor="middle">same interview id</text>
+
+  <!-- Legend -->
+  <rect x="140" y="824" width="920" height="46" rx="16" fill="#ffffff" stroke="#d5e7de"/>
+  <line x1="178" y1="846" x2="228" y2="846" class="arrow-green"/>
+  <text class="legend" x="244" y="851">REST lifecycle handoff</text>
+  <line x1="492" y1="846" x2="542" y2="846" class="arrow-blue"/>
+  <text class="legend" x="558" y="851">LiveKit dispatch/runtime</text>
+  <line x1="822" y1="846" x2="872" y2="846" class="arrow-dash"/>
+  <text class="legend" x="888" y="851">MCP tool channel</text>
+</svg>

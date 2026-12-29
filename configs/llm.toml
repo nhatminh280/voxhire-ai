@@ -1,0 +1,156 @@
+# Per-agent LLM settings (OpenAI-compatible API, OpenRouter for now).
+# The [prices] table is the conservative upper bound in USD per 1M tokens.
+# It is used to cap spending when the provider does not return a cost.
+# Switching provider (VNG Cloud, self-hosted vLLM) = edit base_url, api_key_env, model, prices.
+# API keys are never stored here: api_key_env names an environment variable (or .env entry).
+
+[defaults]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model = "google/gemma-4-31b-it"  # đã kiểm trên openrouter.ai/api/v1/models (2026-10-22)
+temperature = 0.3
+max_tokens = 512
+timeout_s = 60
+json_mode = "schema"
+
+[agents.planning]
+max_tokens = 2048
+
+[agents.assignment]
+max_tokens = 2048
+
+[agents.interview]
+model = "google/gemma-4-31b-it"  # người dùng chốt 2026-10-22 sau benchmark vòng 1 (evaluation/benchmark/vong-1); dự phòng minimax/minimax-m3, qwen/qwen3.8-27b
+timeout_s = 10
+first_token_timeout_s = 4  # chưa có chữ nào sau 4 s -> cắt, runner thử lại / dự phòng
+max_tokens = 512
+# Không ghim nhà cung cấp (người dùng chốt 07/12): gộp 4 đêm đo, ghim Friendli/CoreWeave chậm hơn để OpenRouter tự chọn
+# +0,58 s [+0,26; +0,91] (ai-services/__document__/do-tre-phan-hoi/ghim-nha-cung-cap-2026-12-07.md). Muốn ghim lại thì thêm vào extra_body
+#   provider = { order = ["<tên nhà cung cấp>"], allow_fallbacks = true }
+# (khi có `order`, lần thử lại sau khi kẹt sẽ xoay thứ tự và tránh nơi vừa kẹt; không ghim thì thử lại theo OpenRouter tự chọn).
+# Tắt reasoning để Interview trả lời nhanh (đã dùng đúng tham số này trong benchmark vòng 1)
+extra_body = { reasoning = { enabled = false } }
+
+[agents.interview_fallback]
+model = "minimax/minimax-m3"  # dự phòng khi Interview chính lỗi / quá chậm
+timeout_s = 10
+first_token_timeout_s = 4
+max_tokens = 512
+extra_body = { reasoning = { enabled = false } }
+
+[agents.guard]
+model = "google/gemma-4-31b-it"
+temperature = 0
+max_tokens = 200
+timeout_s = 6
+first_token_timeout_s = 3
+extra_body = { reasoning = { enabled = false } }  # không ghim nhà cung cấp, xem ghi chú ở [agents.interview]
+
+[agents.cv_analysis]
+# Planning đọc CV so với JD một lần khi tạo buổi v2 (chạy ngầm).
+# Người dùng chốt 2026-12-02 sau vòng đo 3 (ai-services/__document__/planning-cv/README.md): bằng điểm Sonnet 5.5, rẻ hơn ~50 lần.
+model = "google/gemma-4-31b-it"
+temperature = 0
+max_tokens = 1200
+timeout_s = 12  # p90 vòng 3 là 6.2 s, cộng 5 s, làm tròn lên
+extra_body = { reasoning = { enabled = false } }
+
+[agents.suggest_questions]
+# Nút "AI gợi ý câu hỏi" ở màn soạn câu hỏi P2 (docs/orchestrator/thiet-ke-goi-y-cau-hoi.md): 3 câu kỹ thuật + 2 câu hành vi.
+# Người dùng chốt 2026-12-02: gemma, kiểm nhanh trên 8 cặp CV/JD của bộ planning-cv, không đo nhiều model.
+model = "google/gemma-4-31b-it"
+temperature = 0.4  # HR bấm lại thì muốn câu khác
+max_tokens = 1500
+first_token_timeout_s = 10  # gemma tắt suy nghĩ trả token đầu trong vài giây; cắt kết nối treo sớm
+timeout_s = 20  # HR đang chờ; route cầu nối giới hạn cả yêu cầu ở 30 s (DeadlineClient cắt từng lần gọi theo thời gian còn lại)
+extra_body = { reasoning = { enabled = false } }
+
+[agents.rank_school]
+# provider.sort = throughput: đo 20/12 trên lô 12 người, trung vị 3,3 s so với 4,6 s (h1) và 4,0 s so với 5,6 s (k1); sort = latency chậm hơn.
+# Xếp hạng ứng viên (docs/orchestrator/thiet-ke-xep-hang-ung-vien.md): tìm trường trong CV để che trước khi chấm.
+model = "google/gemma-4-31b-it"
+temperature = 0
+max_tokens = 400
+timeout_s = 12
+# Đo 19/12: Inworld trả lan man tới hết max_tokens (89/118 lần hỏng ở bước này, 22/230 ở [agents.rank]); ModelRun trả "không có trường" 6/6 lần dù CV ghi rõ (bỏ nó: 0/24); Modal lan man tới hết max_tokens 61/118 lần (19/12, lần đo 2); NextBit cụt 7 lần; CoreWeave như ở [agents.inspector].
+first_token_timeout_s = 5  # gemma trả token đầu sau ~1 s (p90); một cuộc gọi kẹt bị cắt sớm và thử lại, thay vì giữ cả lô chờ
+extra_body = { reasoning = { enabled = false }, provider = { sort = "throughput", ignore = ["inworld", "modal", "modelrun", "nextbit", "coreweave"] } }
+
+[agents.rank]
+# Xếp hạng ứng viên: độ khớp CV (đã che trường) và bằng chứng kỹ năng / tiêu chí HR. Mã tính điểm, model chỉ đọc.
+model = "google/gemma-4-31b-it"
+temperature = 0
+max_tokens = 700
+timeout_s = 15
+first_token_timeout_s = 6  # gemma trả token đầu sau ~1 s (p90); một cuộc gọi kẹt bị cắt sớm và thử lại, thay vì giữ cả lô chờ
+extra_body = { reasoning = { enabled = false }, provider = { sort = "throughput", ignore = ["inworld", "modal", "modelrun", "nextbit", "coreweave"] } }
+
+[agents.rank_pair]
+# Xếp hạng ứng viên: so từng cặp CV trong nhóm đầu (hai chiều) khi điểm CV sát nhau; mã đổi thành điểm.
+model = "google/gemma-4-31b-it"
+temperature = 0
+max_tokens = 300
+timeout_s = 15
+first_token_timeout_s = 5  # gemma trả token đầu sau ~1 s (p90); một cuộc gọi kẹt bị cắt sớm và thử lại, thay vì giữ cả lô chờ
+extra_body = { reasoning = { enabled = false }, provider = { sort = "throughput", ignore = ["inworld", "modal", "modelrun", "nextbit", "coreweave"] } }
+
+[agents.rank_jd]
+# Xếp hạng ứng viên: đọc kỹ năng bắt buộc từ JD khi nơi gọi không gửi (một lần cho mỗi vị trí, mã kiểm kỹ năng có trong JD).
+model = "google/gemma-4-31b-it"
+temperature = 0
+max_tokens = 400
+timeout_s = 15
+first_token_timeout_s = 6  # gemma trả token đầu sau ~1 s (p90); một cuộc gọi kẹt bị cắt sớm và thử lại, thay vì giữ cả lô chờ
+extra_body = { reasoning = { enabled = false }, provider = { sort = "throughput", ignore = ["inworld", "modal", "modelrun", "nextbit", "coreweave"] } }
+
+[agents.inspector]
+# Chấm buổi v2: một lần gọi trả điểm 5 cột và điểm từng câu (tới 40 câu), nên cần nhiều token hơn 2048.
+max_tokens = 8192
+# Tổng thời gian một lần gọi (watchdog); phải nhỏ hơn 300 s (GRADER_ATTEMPT_TIMEOUT_S).
+timeout_s = 180
+# Chấm lại cùng nội dung phải ra cùng điểm.
+temperature = 0
+# Tắt reasoning để đầu ra ngắn và đúng độ dài tính trước.
+# Bỏ NextBit: nhiều lần trả về không có điểm từng câu, nên cột không tính được từ câu hỏi (kiểm 03/12).
+# Bỏ CoreWeave: 06/12 lượt chấm đầu hỏng 26/159; cả 32 lần gọi hỏng (kể cả thử lại) đều từ CoreWeave, cụt ở 8.192 token (tang-co-mau-2026-12-06.md).
+extra_body = { reasoning = { enabled = false }, provider = { ignore = ["nextbit", "coreweave"] } }
+
+[agents.coding_assistant]
+max_tokens = 512
+
+[prices."qwen/qwen3-30b-a3b-instruct-2507"]
+input_per_m = 0.09
+output_per_m = 0.30
+
+[prices."google/gemma-4-31b-it"]
+input_per_m = 0.20
+output_per_m = 0.40
+
+[prices."minimax/minimax-m3"]
+input_per_m = 0.30
+output_per_m = 1.20
+
+[prices."google/gemini-3.1-flash-lite"]
+input_per_m = 0.25
+output_per_m = 1.50
+
+# Thêm 02/12 cho vòng đo phân tích CV (giá OpenRouter /api/v1/models ngày 01/12).
+[prices."anthropic/claude-haiku-5.5"]
+input_per_m = 0.10
+output_per_m = 0.50
+
+[prices."google/gemini-3.8-flash"]
+input_per_m = 0.825
+output_per_m = 4.125
+
+[prices."anthropic/claude-sonnet-5.5"]
+input_per_m = 2.00
+output_per_m = 10.00
+
+[run]
+budget_usd = 5.0
+log_path = "logs/llm-calls.jsonl"
+# Prompts and answers carry candidate data: turn on only in a local LLM_CONFIG file.
+log_content = false
+log_max_bytes = 20_000_000
+log_backups = 2

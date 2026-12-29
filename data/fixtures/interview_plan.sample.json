@@ -1,0 +1,64 @@
+{
+  "interview_brief": "# Interview Brief — AI Engineer\n\n**Candidate snapshot:** Applicant for the AI Engineer role. Core skills on file: Python, LLM APIs, RAG, evaluation.\n\n## Competencies to assess (by priority)\n- **LLM application engineering** (high): prompting, tool/function calling, structured output, evaluation.\n- **RAG & retrieval** (medium): chunking, embeddings, retrieval quality and grounding.\n- **Production awareness** (medium): serving, monitoring, cost/latency trade-offs.\n- **Communication** (medium): clarity of reasoning and trade-off explanations.\n\n## Topics & questions\n### LLM application design\n- Walk me through an LLM-powered feature you built end to end.\n- How did you make tool calling and structured outputs reliable?\n\n### RAG quality\n- How do you choose a chunking and embedding strategy?\n- Retrieval returns irrelevant context — how do you diagnose and fix it?\n\n### Production & evaluation\n- How do you evaluate an LLM system before and after shipping?\n",
+  "evaluation_brief": "# Evaluation Brief — AI Engineer\n\nScore the candidate on these observable criteria:\n- **Hands-on depth** (high): real LLM/RAG experience versus surface familiarity.\n- **Evaluation rigor** (high): grounds claims in measurements and concrete examples.\n- **Production awareness** (medium): latency, cost and monitoring trade-offs.\n- **Communication** (medium): clear, structured explanations.\n",
+  "assignment_brief": "ASSIGNMENT DIRECTIVE → type: coding · mode: dsa · ai_assistant: disabled · difficulty: medium\n\nImplement an LRU cache with get/put in O(1) per operation.",
+  "phases": [
+    {
+      "id": "phase-1",
+      "kind": "intro",
+      "title": "Opening",
+      "questions": [
+        {
+          "id": "intro-1",
+          "text": "Walk me through the LLM-powered feature you are proudest of, end to end."
+        }
+      ]
+    },
+    {
+      "id": "phase-2",
+      "kind": "qa",
+      "title": "Core competency Q&A",
+      "questions": [
+        {
+          "id": "qa-1",
+          "text": "How did you make tool calling and structured outputs reliable?",
+          "competency": "LLM application engineering"
+        },
+        {
+          "id": "qa-2",
+          "text": "How do you choose a chunking and embedding strategy — and what makes you change it?",
+          "competency": "RAG & retrieval"
+        },
+        {
+          "id": "qa-3",
+          "text": "How do you evaluate an LLM system before and after shipping?",
+          "competency": "Production awareness"
+        }
+      ]
+    },
+    {
+      "id": "phase-3",
+      "kind": "coding",
+      "title": "Assignment walkthrough",
+      "questions": [
+        {
+          "id": "coding-1",
+          "text": "Before you start, restate the assignment in your own words and talk me through your approach."
+        }
+      ]
+    },
+    {
+      "id": "phase-4",
+      "kind": "wrapup",
+      "title": "Closing",
+      "questions": [
+        {
+          "id": "wrapup-1",
+          "text": "What questions do you have about the role or the team?"
+        }
+      ]
+    }
+  ],
+  "duration_minutes": 15,
+  "source": "planning-agent"
+}
