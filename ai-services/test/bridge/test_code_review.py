@@ -1,4 +1,4 @@
-"""Bridge /code-review (#78): the backend's OA tasks reviewed by the Inspector's review step (fake LLM), 204 / 503 / 422,
+"""Bridge /code-review: the backend's OA tasks reviewed by the Inspector's review step (fake LLM), 204 / 503 / 422,
 and nothing in the reply that could carry a score."""
 
 from __future__ import annotations

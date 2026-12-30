@@ -1,4 +1,4 @@
-"""Checkpoint saver split into shards, each with its own lock (final review I3, Task 10 load concern).
+"""Checkpoint saver split into shards, each with its own lock.
 
 ``PostgresSaver`` holds one ``threading.Lock`` for the whole of every read and write, (de)serialising the ctx
 included, so with one saver the checkpoint I/O of every session of the process runs one call at a time: when about 100

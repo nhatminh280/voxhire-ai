@@ -200,7 +200,7 @@ def livekit_token(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     pid, name, role = who(a, db)
     if a.scope == "candidate":
         if s.status == "invited":  # a plain read; the start re-reads under the lock: a cancel / reschedule that
-            from .candidate import lock_start  # commits first is seen and refused, never overwritten (#25)
+            from .candidate import lock_start  # commits first is seen and refused, never overwritten
             s = lock_start(db, sid, a)
         if s.consent_at is None:
             raise HTTPException(409, "consent_required")
@@ -235,7 +235,7 @@ def _voice_token_guarded(sid: str, a: Actor, db) -> dict:
         raise HTTPException(404, "not_found")
     if a.scope == "candidate":
         from .candidate import check_link
-        check_link(a, s)  # a reschedule committed before the lock replaced this link (#25)
+        check_link(a, s)  # a reschedule committed before the lock replaced this link
         if s.consent_at is None:
             raise HTTPException(409, "consent_required")
         if s.status == "invited":
@@ -478,7 +478,7 @@ def put_scorecard(sid: str, body: ScorecardIn, a: Actor = Depends(actor), db=Dep
         raise HTTPException(422, "ratings_1_to_5")
     pid, name, _ = who(a, db)
     # case row, then session row (SESSION_LOCK): the status is read where the grading writes it, so a scorecard is never
-    # missed between "evaluating" and "done" (#23)
+    # missed between "evaluating" and "done"
     s = sv.lock_session(db, sid)
     c = db.scalars(select(Scorecard).where(Scorecard.session_id == sid, Scorecard.participant_id == pid)).first()
     if not c:
@@ -526,7 +526,7 @@ class ProctorIn(BaseModel):
 
 
 # details only the backend writes (server check, review, dedup): a page that sends them is ignored for those keys, so it
-# can neither take an event out of the counts nor of the risk brain's findings (#33)
+# can neither take an event out of the counts nor of the risk brain's findings
 SERVER_OWNED = ("source", "server_check", "server_static", "server_confidence", "server_counted", "stale", "duplicate_of",
                 "superseded_by", "provisional", "reviewed_by", "static", "confidence")
 # the final reasons the page may send when an eyes-only look-away ends (the head turned / the face left in the episode)
@@ -569,7 +569,7 @@ def proctor_event(sid: str, body: ProctorIn, a: Actor = Depends(actor), db=Depen
         return {"ignored": True}
     db.commit()
     events.publish("integrity", case_id=s.case_id, session_id=sid, event=sv.event_dict(e))
-    if body.phase == "end" and s.report is not None and sv.risk_enabled(s):  # a late end of a graded phase (#33)
+    if body.phase == "end" and s.report is not None and sv.risk_enabled(s):  # a late end of a graded phase
         sv.start_risk(sid)
     elif e.counted and sv.live_risk_on(s):  # a counted event began or ended: live HR alert (phases 1 and 3)
         sv.poke_live_risk(sid)

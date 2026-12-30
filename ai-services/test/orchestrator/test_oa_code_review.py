@@ -1,4 +1,4 @@
-"""OA code review (#78) on the Orchestrator path: ``LiveInspector.evaluate_session`` adds ``code_reviews`` (fake LLM),
+"""OA code review on the Orchestrator path: ``LiveInspector.evaluate_session`` adds ``code_reviews`` (fake LLM),
 the switch, failures, and the v2 report's ``ai_review`` next to each problem; no score, overall or verdict moves."""
 
 from __future__ import annotations

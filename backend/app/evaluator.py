@@ -33,7 +33,7 @@ KIND_LABEL = {
     "speech_during_oa": "speech during the test", "other_voice": "other voice", "gaze_down_sustained": "long look-down",
     "gaze_down": "look-down", "low_light": "low light",
 }
-# Personal topics a follow-up must never raise (#19). Whole words only: "age" must not catch "page", "manage",
+# Personal topics a follow-up must never raise. Whole words only: "age" must not catch "page", "manage",
 # "language"; "health" must not catch a "health check" / "health probe" / "health endpoint".
 FORBIDDEN = re.compile(
     r"\b(?:age|aged|married|marriage|family|religion|religious|salary|salaries|pregnan\w*|how old"
@@ -481,7 +481,7 @@ def rollup(phases: list[dict], language: str) -> dict:
             risks.append(f"Phase {p['order']} ({p['type']}) scored {p['score']}/100")
     if confirmed:
         risks.insert(0, f"{confirmed} integrity flag(s) confirmed by HR")
-    # the risk brain (#33): highest level across the phases and the unreviewed moments a high finding points at; it
+    # the risk brain: highest level across the phases and the unreviewed moments a high finding points at; it
     # never changes the recommendation below (HR decides)
     levels = [p["risk_level"] for p in phases if p.get("risk_level") in RISK_LEVELS]
     risk_level = max(levels, key=RISK_LEVELS.index) if levels else None

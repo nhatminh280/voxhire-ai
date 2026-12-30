@@ -1,4 +1,4 @@
-"""The checkpoint saver split into shards (final review I3): ``ORCH_SAVER_SHARDS`` savers over one pool, a session's
+"""The checkpoint saver split into shards: ``ORCH_SAVER_SHARDS`` savers over one pool, a session's
 calls always on the same one, so one session's checkpoint I/O never waits for another's lock.
 
 Memory shards for the routing; with ``-m postgres`` the server's own saver (``postgres_checkpointer``) on the

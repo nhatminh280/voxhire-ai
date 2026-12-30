@@ -158,7 +158,7 @@ def cv_analysis_enabled(env: Mapping[str, str]) -> bool:
 
 
 def code_review_enabled(env: Mapping[str, str]) -> bool:
-    """``ORCH_CODE_REVIEW`` (#78): whether the Inspector writes a per-problem review of an online assessment's code
+    """``ORCH_CODE_REVIEW``: whether the Inspector writes a per-problem review of an online assessment's code
     (the review never changes a score). ON BY DEFAULT, and it costs one extra LLM call (the ``inspector`` model) per OA
     problem that has code, on both paths: the Orchestrator's grade and the backend's ``/bridge/code-review``. Empty,
     ``1``, ``true`` or ``on`` is on; ``0``, ``false`` or ``off`` is off, any case. Any other value is a ``ValueError``
@@ -176,7 +176,7 @@ CODE_REVIEW_BUDGET_S = 45.0  # ORCH_CODE_REVIEW_BUDGET_S default
 
 
 def code_review_budget_s(env: Mapping[str, str]) -> float:
-    """``ORCH_CODE_REVIEW_BUDGET_S`` (#78): how long the Orchestrator's grade may wait for the code reviews of one OA,
+    """``ORCH_CODE_REVIEW_BUDGET_S``: how long the Orchestrator's grade may wait for the code reviews of one OA,
     all problems together (they run at once); the review is skipped when less time is left. ``CODE_REVIEW_BUDGET_S``
     (45) when empty or blank; a bad value (not seconds > 0) is a ``ValueError`` that names the variable."""
     raw = env.get("ORCH_CODE_REVIEW_BUDGET_S", "").strip()
@@ -254,7 +254,7 @@ def retention_days(env: Mapping[str, str]) -> int:
     return days
 
 
-SAVER_SHARDS = 8  # ORCH_SAVER_SHARDS default: one checkpoint lock per shard (final review I3)
+SAVER_SHARDS = 8  # ORCH_SAVER_SHARDS default: one checkpoint lock per shard
 
 
 def saver_shards(env: Mapping[str, str]) -> int:

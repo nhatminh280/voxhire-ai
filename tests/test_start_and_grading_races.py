@@ -1,4 +1,4 @@
-"""Races found in the review of feat/proctor-video (#23, #24, #25), each replayed on sqlite by committing the other side's
+"""Races found in the review of feat/proctor-video, each replayed on sqlite by committing the other side's
 write right before the route's own row lock (on Postgres that write would have committed while the route waited)."""
 from datetime import timedelta
 

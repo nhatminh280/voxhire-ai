@@ -304,7 +304,7 @@ class SessionStore(SweepMixin):
         self._queued: dict[str, str] = {}
         self._ungraded: set[str] = set()
         # The job ``_queue_grading`` failed to put, per id, with its failed tries in a row: the sweep fails the grading
-        # once they reach ``ENQUEUE_MAX_FAILURES`` (final review C1), so a job that can never be queued ends.
+        # once they reach ``ENQUEUE_MAX_FAILURES``, so a job that can never be queued ends.
         self._enqueue_failures: dict[str, tuple[SlowJob, int]] = {}
         self.grading_wake: asyncio.Event | None = None
         # v2 CV analysis (spec 4.2): ``create_v2`` starts it in the background for a screening / ai session with a CV; the
@@ -728,8 +728,8 @@ class SessionStore(SweepMixin):
             moved.set()
 
     def _remove_report(self, interview_id: str) -> int:
-        """Delete the v1 report file ``_write_report`` wrote for this id, if there is one (a v2 session finished
-        before final review M4 may have one); how many files went."""
+        """Delete the v1 report file ``_write_report`` wrote for this id, if there is one (an older v2 session
+        may have one); how many files went."""
         if self._report_dir is None:
             return 0
         path = self._report_dir / f"{interview_id}.json"

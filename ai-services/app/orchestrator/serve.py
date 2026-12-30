@@ -242,8 +242,7 @@ def postgres_checkpointer(dsn: str, shards: int = SAVER_SHARDS) -> tuple[BaseChe
     """Saver on Postgres in schema ``orchestrator``; returns it with its pool (close the pool at shutdown).
 
     ``shards`` (``ORCH_SAVER_SHARDS``) ``PostgresSaver``s share the pool, each with its own lock, a session's calls on
-    one of them (``ShardedSaver``): one saver's lock would make every session's checkpoint I/O wait in one line
-    (final review I3). The pool holds at least one connection per shard (4 at least, the library's default); with one
+    one of them (``ShardedSaver``): one saver's lock would make every session's checkpoint I/O wait in one line. The pool holds at least one connection per shard (4 at least, the library's default); with one
     shard it is the plain ``PostgresSaver``."""
     import psycopg
     from langgraph.checkpoint.postgres import PostgresSaver

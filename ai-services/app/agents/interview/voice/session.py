@@ -420,7 +420,7 @@ async def _run_orchestrator_session(
         voice.clear_undelivered()
         closed.set()  # reload / leave: R13a, handled after the loop
 
-    # R13b (controller ruling, corrected): a network drop while the AgentSession is still open.
+    # R13b: a network drop while the AgentSession is still open.
     # A clean leave/reload (client-initiated) also fires participant_disconnected, just BEFORE
     # RoomIO closes the session: that one belongs to the close path, so it is ignored here.
     # The frontend SDK reconnects with its old token without calling join-token, so no new agent

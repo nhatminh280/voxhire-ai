@@ -651,7 +651,7 @@ def catch_up(sid: str):
         logger.exception("catch-up failed for %s", sid)
 
 
-# ─── report v2 → the team's report shape (#17) ───────────────────────────────
+# ─── report v2 → the team's report shape ───────────────────────────────
 
 def _half(score_5) -> int | None:
     return None if score_5 is None else min(10, max(0, round(float(score_5) * 2)))

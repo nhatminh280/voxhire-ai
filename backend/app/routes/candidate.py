@@ -62,7 +62,7 @@ def candidate_session(sid: str, a: Actor, db, device: bool = True) -> PhaseSessi
 
 def check_link(a: Actor, s: PhaseSession, device: bool = True):
     """410 when the link was replaced (a reschedule bumps link_version). Checked again after a start locks the row: a
-    reschedule committed in between is seen (#25)."""
+    reschedule committed in between is seen."""
     if a.claims.get("v") != s.link_version:
         raise HTTPException(410, "link_replaced")
     if device:
@@ -76,7 +76,7 @@ def _let_in(a: Actor, s: PhaseSession) -> bool:
 
 def lock_start(db, sid: str, a: Actor) -> PhaseSession:
     """The session row locked alone (services.SESSION_LOCK) and re-read before a start checks the status and writes
-    in_progress: an HR cancel / reschedule that commits first is seen and refused, never overwritten (#25)."""
+    in_progress: an HR cancel / reschedule that commits first is seen and refused, never overwritten."""
     s = sv.lock_session(db, sid, case=False)
     if s is None:
         raise HTTPException(404, "not_found")

@@ -86,7 +86,7 @@ _INTERVIEWER_ID = re.compile(INTERVIEWER_ID_PATTERN)
 
 
 def mergeable(actions: list[dict]) -> bool:
-    """R4 (final review I1): only a plain reply, says plus at most a timer warning, may be cut into a
+    """R4: only a plain reply, says plus at most a timer warning, may be cut into a
     continuation. A response that also changes the part or the screen (switch_mode, ui:problem, end, ...)
     plays on after a cut, as before R4: the coding intro must not be dropped."""
     return all("say" in a or (a.get("ui") or {}).get("type") == "ui:timer_warning" for a in actions)
@@ -320,7 +320,7 @@ class OrchestratorDriver:
         # after the VAD end with the text it has; a FINAL that arrives right after forms a second turn. While it
         # waits there the answer is not complete, even though the first turn already closed ``_turn_has_text``.
         self._undelivered_finals = undelivered_finals
-        # R4c (final review I2): the STT stream's own VAD segment is open (the voice agent's view). The session's VAD
+        # R4c: the STT stream's own VAD segment is open (the voice agent's view). The session's VAD
         # can end first, and the STT request only starts at the stream's END: in between only this shows the speech.
         self._speech_open = speech_open
         self._clock = clock

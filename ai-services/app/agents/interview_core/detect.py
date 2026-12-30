@@ -47,7 +47,7 @@ NO_EXPERIENCE = ("chưa dùng", "chưa từng dùng", "chưa sử dụng", "chư
                  "chưa làm phần này", "chưa từng làm", "chưa có kinh nghiệm", "chưa được làm", "chưa dùng bao giờ")
 # A1: a use word or a degree word OUTSIDE the matched phrase means the reply carries content ("em dùng rồi, chưa dùng
 # cluster thôi", "chưa dùng nhiều lắm", "chưa dùng Redis, em dùng Memcached"): the normal path reads it (review 26/11)
-# Final review M4: "đọc / tìm hiểu / học" outside the phrase is partial knowledge a follow-up can use ("em chưa dùng, em có
+# "đọc / tìm hiểu / học" outside the phrase is partial knowledge a follow-up can use ("em chưa dùng, em có
 # đọc qua"), so the normal path reads it too
 NO_EXPERIENCE_CONTENT = ("dùng", "sử dụng", "làm", "có kinh nghiệm", "rồi", "nhiều", "lắm", "chỉ", "toàn",
                          "đọc", "tìm hiểu", "học")
@@ -59,7 +59,7 @@ SHORT_MAX_WORDS = 8
 # I1: "không biết" about the question itself, or hedged / carrying content, is not an admission: the model rephrases
 UNKNOWN_ABOUT_QUESTION = ("câu hỏi", "hỏi gì", "hỏi phần nào", "hỏi về", "ý anh", "ý chị", "ý bạn",
                           "anh hỏi", "chị hỏi", "bạn hỏi",
-                          # final review I2: an audio complaint is about hearing the question
+                          # an audio complaint is about hearing the question
                           "nghe không rõ", "nghe chưa rõ", "không nghe", "nghe không kịp", "nghe không được")
 UNKNOWN_HEDGES = ("nhưng", "chắc", "có lẽ", "có thể", "hình như", "nghĩ là")
 

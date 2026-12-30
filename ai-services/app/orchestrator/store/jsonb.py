@@ -1,4 +1,4 @@
-"""Make JSON safe for a Postgres ``jsonb`` column (final review C1).
+"""Make JSON safe for a Postgres ``jsonb`` column.
 
 ``jsonb`` refuses the NUL character (``\\u0000``) and a lone UTF-16 surrogate, though both are valid in a Python ``str``
 and in JSON text. One of them in a JD or HR notes extracted from a PDF, a candidate's code or a transcript line would

@@ -1,4 +1,4 @@
-"""OA code review (#78): the Inspector reads each problem's final code with its test result and writes a short review.
+"""OA code review: the Inspector reads each problem's final code with its test result and writes a short review.
 
 The test runner's score stays the number of record: the review carries no score, and nothing here reads or writes a
 column, the overall or the verdict. One LLM call per problem that has code (a problem with no code gets no call), on the

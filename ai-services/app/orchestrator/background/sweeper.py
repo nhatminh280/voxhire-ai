@@ -24,8 +24,8 @@ from app.orchestrator.fsm.common import ENDED
 logger = logging.getLogger("app.orchestrator.sweeper")
 
 RETENTION_BATCH = 100  # finished sessions looked at per query of the retention sweep
-# Failed tries in a row to put one grading job in the queue before its grading fails (``enqueue_failed``, final review
-# C1): about 10 s of sweeps. A queue that is down for longer fails the session; HR rescores it.
+# Failed tries in a row to put one grading job in the queue before its grading fails (``enqueue_failed``):
+# about 10 s of sweeps. A queue that is down for longer fails the session; HR rescores it.
 ENQUEUE_MAX_FAILURES = 3
 
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})

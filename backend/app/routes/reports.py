@@ -58,10 +58,10 @@ def final_report(cid: str, db=Depends(get_db)):
     for s in c.sessions:
         parts = list(db.scalars(select(RecordingPart).where(RecordingPart.session_id == s.id).order_by(RecordingPart.started_at)))
         evs = []
-        if sv.integrity_shown(s):  # Phase 1/3, and Phase 2 when proctored (#28)
+        if sv.integrity_shown(s):  # Phase 1/3, and Phase 2 when proctored
             for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id).order_by(IntegrityEvent.started_at)):
                 if (e.details or {}).get("superseded_by"):
-                    continue  # merged into another checkpoint (#18)
+                    continue  # merged into another checkpoint
                 d = sv.event_dict(e)
                 d["jump"] = jump(parts, sv.ts(e.started_at), 5)
                 d["frame_urls"] = [f"/api/media/frames/{e.id}/{i}?token={security.media_token('frame', e.id)}" for i in range(e.frames)]
@@ -83,7 +83,7 @@ def final_report(cid: str, db=Depends(get_db)):
             rep["criteria"] = [dict(c, evidence=[dict(ev, jump=jump(parts, ev.get("t"), 2)) for ev in c.get("evidence", [])])
                                for c in rep.get("criteria", [])]
             integ = rep.get("integrity")
-            if isinstance(integ, dict) and isinstance(integ.get("risk"), dict):  # the brain's findings (#33): ▶ t − 5 s,
+            if isinstance(integ, dict) and isinstance(integ.get("risk"), dict):  # the brain's findings: ▶ t − 5 s,
                 rk = dict(integ["risk"])  # also for a finding with no event (a recording gap computed from the parts)
                 rk["findings"] = [dict(f, jump=jump(parts, f.get("t"), 5)) for f in rk.get("findings") or []]
                 rep["integrity"] = {**integ, "risk": rk}

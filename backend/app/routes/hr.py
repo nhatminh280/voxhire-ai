@@ -889,7 +889,7 @@ class BulkReviewIn(BaseModel):
 
 @router.post("/sessions/{sid}/integrity/review")
 def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db), a: Actor = Depends(require_hr)):
-    """Every row of one kind at once, except the ones HR already confirmed one by one (#33): a bulk dismiss of a noisy
+    """Every row of one kind at once, except the ones HR already confirmed one by one: a bulk dismiss of a noisy
     kind never undoes a confirmation (change a confirmed row with the single review)."""
     if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")

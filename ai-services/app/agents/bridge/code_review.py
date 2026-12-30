@@ -1,4 +1,4 @@
-"""The team backend's OA code review (#78), from the Inspector.
+"""The team backend's OA code review, from the Inspector.
 
 The backend scores an online assessment itself (its code runner's weighted tests) and keeps that score. After the OA
 report is written it sends each coding task's final code with its test result here; the Inspector's review step
