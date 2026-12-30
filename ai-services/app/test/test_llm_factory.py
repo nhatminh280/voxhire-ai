@@ -99,8 +99,8 @@ def test_known_provider_ids_pass_the_validator(pid):
 
 def test_mock_provider_serves_runners_not_clients():
     # P4: mock is implemented — the spec builds canned agent runners for the
-    # three REST agents and raises on every client factory (voice sessions,
-    # coding-assistant chat, and MCP code review are out of mock scope).
+    # three REST agents and raises on every client factory (voice sessions
+    # and the coding-assistant chat are out of mock scope).
     s = Settings(_env_file=None, llm_provider="mock")
     provider = get_provider(s)
     assert isinstance(provider, MockProviderSpec)

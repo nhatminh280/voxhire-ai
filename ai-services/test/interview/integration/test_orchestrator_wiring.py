@@ -314,7 +314,7 @@ def test_orchestrator_session_has_no_llm(monkeypatch):
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
     assert seen["stt"].wrapped_stt is inner and seen["tts"] == "tts" and seen["vad"] == "vad"
     assert "turn_handling" in seen
-    assert "llm" not in seen and "mcp_servers" not in seen
+    assert "llm" not in seen
 
 
 def test_orchestrator_session_vad_drops_short_blips(monkeypatch):

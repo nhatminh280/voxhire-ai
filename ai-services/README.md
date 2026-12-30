@@ -1,11 +1,8 @@
 # VoxHire AI Services
 
-`ai-services/` holds VoxHire's AI agents and MCP tools. The service has two main surfaces:
-
-- REST APIs (`/api/v1/bridge/*`) the backend calls for follow-up decisions, evaluation
-  reports, question suggestions, candidate ranking, code review and proctoring checks.
-- MCP/SSE tools the LiveKit Interview Agent uses to observe, control and record the
-  interview in real time.
+`ai-services/` holds VoxHire's AI agents. The service exposes REST APIs (`/api/v1/bridge/*`) the backend
+calls for follow-up decisions, evaluation reports, question suggestions, candidate ranking,
+code review and proctoring checks.
 
 The same Docker image also runs the `interview-agent` worker, with its own command in
 `docker-compose.yml`.
@@ -27,8 +24,6 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 - Full plan generation and refine (`run_planning_agent`, `run_refine_agent`) have no REST
   route and nothing in the app calls them; CV analysis and question suggestions reuse the
   planning module in-process.
-- The Interview Agent uses `/mcp/sse` to read context, the transcript, code and run logs,
-  switch the UI mode, toggle the assistant and end the interview.
 
 ## Tech stack
 
@@ -36,8 +31,7 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 | --- | --- |
 | API | Python 3.12, FastAPI, Uvicorn |
 | Agent framework | Microsoft Agent Framework (`agent-framework`) |
-| MCP | `mcp[cli]`, FastMCP, SSE transport |
-| Voice worker | `livekit-agents[openai,silero,turn-detector,mcp]` |
+| Voice worker | `livekit-agents[openai,silero,turn-detector]` |
 | AI provider | Any OpenAI-compatible LLM/STT/TTS endpoint (self-hosted vLLM, Kokoro and `tts-vi` by default) |
 | Config | pydantic-settings, YAML config, secret-only `.env` loading |
 | HTTP | httpx |
@@ -46,8 +40,6 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 | Observability | OpenTelemetry OTLP exporter, Phoenix-compatible endpoint |
 
 ## Architecture
-
-![How the four agents interact in ai-services](../assets/ai-services-agent-interactions.svg)
 
 Planning Agent flow:
 
@@ -114,28 +106,6 @@ it is wrong).
 The Orchestrator (`python -m app.orchestrator.serve`, port 8002) has its own REST surface
 for sessions: see `app/orchestrator/serve.py` (v1) and `app/orchestrator/api/serve_v2.py` (v2).
 
-## MCP tools
-
-Interview tools at `/mcp/sse`:
-
-| Tool | Role |
-| --- | --- |
-| `list_active_interviews` | List interviews in progress |
-| `get_interview_context` | Candidate info, JD, plan, assignment |
-| `get_transcript` | The transcript so far |
-| `get_problem_statement` | The assignment content, for the agent to explain to the candidate |
-| `get_candidate_code` | The candidate's current code |
-| `get_code_run_logs` | The latest code-run result |
-| `switch_mode` | Switch the UI between `interview` and `code` |
-| `end_interview` | End the interview and leave the room |
-| `send_message_to_candidate` | Send a message over the LiveKit data channel |
-| `append_transcript_turn` | Write one conversation turn to the backend (roles `agent` / `candidate` only) |
-| `set_coding_assistant` | Enable/disable the coding assistant in the UI |
-| `get_live_snapshot` | A combined snapshot for decision-making |
-| `get_sandbox_files` | Files from the Sandpack project (project mode) |
-| `analyze_candidate_code` | LLM review of the candidate's code with suggested follow-up questions |
-
-
 ## Configuration
 
 Non-secret values live in `../configs/ai-services.yml`. Secrets come from the repo-root
@@ -145,12 +115,12 @@ Main groups:
 
 | Group | Examples |
 | --- | --- |
-| REST/MCP | `backend_url`, `mcp_host`, `mcp_port`, `internal_service_key` |
+| REST server | `mcp_host`, `mcp_port` (the bind of `app.main`; the names are historical) |
 | Planning | `openai_base_url`, `planning_model`, `planning_temperature`, `planning_max_tokens` |
 | Assignment | `assignment_model`, `assignment_temperature`, `assignment_max_tokens` |
 | HR Assist | `coding_assistant_model` (temperature fixed at 0.2) |
 | Inspector | `inspector_model`, `inspector_temperature`, `inspector_max_tokens` |
-| Interview worker | `livekit_url`, `agent_name`, `language`, `mcp_sse_url`, `duration_minutes` |
+| Interview worker | `livekit_url`, `agent_name`, `language`, `duration_minutes` |
 | Question engine | `question_engine_enabled` (kill switch, default false), `per_question_silence_sec`, `question_reprompt_max`, `question_babble_min_words` |
 | STT/TTS | `stt_base_url`, `stt_model`, `tts_base_url`, `tts_voice`, plus the Vietnamese variants |
 | Observability | `otel_enabled`, `otel_otlp_endpoint`, `otel_console`, `otel_sensitive` |
@@ -164,7 +134,6 @@ Typical secrets:
 - `TTS_VI_API_KEY`
 - `LIVEKIT_API_KEY`
 - `LIVEKIT_API_SECRET`
-- `INTERNAL_SERVICE_KEY`
 
 For self-hosted endpoints (vLLM, Kokoro, `tts-vi`), set the keys to `local` — the LiveKit
 OpenAI plugin rejects an empty key even when the server needs none.
@@ -213,7 +182,6 @@ ai-services/
 │   ├── main.py
 │   ├── config.py
 │   ├── api/            # bridge router (/api/v1/bridge/*)
-│   ├── mcp/            # Interview Agent tools (/mcp/sse)
 │   ├── agents/
 │   │   ├── planning/
 │   │   ├── inspector/

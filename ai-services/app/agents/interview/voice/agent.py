@@ -803,7 +803,7 @@ class OrchestratorVoiceAgent(Agent):
 
 
 def _build_orchestrator_session(config: SessionConfig) -> AgentSession:
-    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP. The segment STT is the plain one,
+    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm. The segment STT is the plain one,
     no prompt (measured 20/11: a prompt on short fragments makes them up); the vocabulary goes to the whole-turn STT."""
     return AgentSession(
         stt=ProbedSTT(build_stt(settings, config.language), dump_dir=settings.stt_audio_dump_dir or None),

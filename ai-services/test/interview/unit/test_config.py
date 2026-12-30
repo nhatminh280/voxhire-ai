@@ -12,7 +12,6 @@ def test_non_secret_defaults():
     yaml_defaults = _load_yaml_config()
 
     assert s.agent_name == "interview-agent"
-    assert s.mcp_sse_url == "http://localhost:8001/mcp/sse"
     # The LLM endpoint and voice model id are branch-specific (main carries
     # the self-hosted Qwen defaults, glm-api empties them to env-required),
     # so they track the yml config rather than a literal.
@@ -59,12 +58,10 @@ def test_question_engine_env_overrides(monkeypatch):
 
 def test_env_overrides(monkeypatch):
     monkeypatch.setenv("OPENAI_MODEL", "qwen2.5")
-    monkeypatch.setenv("MCP_SSE_URL", "http://ai-services:8001/mcp/sse")
 
     s = Settings(_env_file=None)
 
     assert s.openai_model == "qwen2.5"
-    assert s.mcp_sse_url == "http://ai-services:8001/mcp/sse"
 
 
 def test_dotenv_only_loads_keys_and_secrets(tmp_path):

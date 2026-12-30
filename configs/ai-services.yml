@@ -10,11 +10,7 @@
 # kokoro (English) and VieNeu + tts-vi (Vietnamese).
 
 ai-services:
-  # Backend API base URL used by MCP interview tools. Local ai-services uses
-  # localhost; docker-compose overrides this to host.docker.internal.
-  backend_url: "http://localhost:8000"
-
-  # FastAPI + FastMCP bind.
+  # FastAPI bind (the whole ai-services server, not only one feature).
   mcp_host: "0.0.0.0"
   mcp_port: 8001
 
@@ -76,10 +72,6 @@ interview-agent:
   # Worker identity and session language.
   agent_name: "interview-agent"
   language: "en"
-
-  # ai-services MCP toolbox (SSE) and backend API.
-  mcp_sse_url: "http://localhost:8001/mcp/sse"
-  backend_url: "http://localhost:8000"
 
   # LLM brain — OpenAI-compatible endpoint. OPENAI_API_KEY is env-only.
   # NOTE: the ai-services section above also sets openai_base_url and wins when
