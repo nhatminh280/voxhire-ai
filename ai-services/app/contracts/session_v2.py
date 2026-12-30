@@ -346,7 +346,7 @@ class JudgeGroup(BaseModel):
 
 
 class _JudgeData(BaseModel):
-    """What the judge said about one closed coding problem (spec 5.1 ``judge_result``). Bounds are Claude chọn."""
+    """What the judge said about one closed coding problem (spec 5.1 ``judge_result``). Bounds are not fixed by the spec."""
 
     problem_index: int = Field(..., ge=0)
     problem_id: str = Field(..., min_length=1, max_length=64)
@@ -379,7 +379,7 @@ class AsrReplacement(BaseModel):
 
 class AsrSegment(BaseModel):
     """One STT segment as heard (``raw``) and what the fixer replaced in it. Caps keep a bad body from bloating
-    the checkpoint (Claude chọn)."""
+    the checkpoint."""
 
     raw: str = Field(..., max_length=4000)
     replacements: list[AsrReplacement] = Field(default_factory=list, max_length=20)
@@ -395,7 +395,7 @@ def trim_asr(value: Any) -> Any:
     """Cut an ``asr`` payload down to the caps instead of refusing it (the server never refuses a turn over
     audit data): first 30 segments, ``raw`` cut to 4000 chars, first 20 replacements per segment, replacements
     whose ``original``/``replacement`` exceed 80 chars dropped. Returns plain dicts; anything not shaped like a
-    list of segments is returned untouched for the normal validation. Logs one line, counts only (Claude chọn)."""
+    list of segments is returned untouched for the normal validation. Logs one line, counts only."""
     if not isinstance(value, list):
         return value
     items = [x.model_dump() if isinstance(x, AsrSegment) else x for x in value]
@@ -424,7 +424,7 @@ def trim_asr(value: Any) -> Any:
 
 def clean_asr(value: Any) -> list[AsrSegment] | None:
     """``trim_asr`` then validate: a malformed ``asr`` (wrong type, segment without ``raw``, bad replacement) is
-    dropped whole (None), never a reason to refuse the turn. Logs one counts-only line (Claude chọn)."""
+    dropped whole (None), never a reason to refuse the turn. Logs one counts-only line."""
     if value is None:
         return None
     try:

@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 SPEECH_MODELS = ["assemblyai-stt-3-7", "universal-2"]
 MAX_KEYTERMS = 200
 FINAL_STATUSES = ("completed", "error")
-# Claude chọn: a cleanup polls at most this long for the transcript to become final. AssemblyAI answers a short turn
+# A cleanup polls at most this long for the transcript to become final. AssemblyAI answers a short turn
 # in 4,4–8,8 s (opus, 23 câu: p50 5,6 s, max 7,8 s), a 90 s turn in a few times that; still not final 30 s after the
 # hand-off (on top of the request's own 60 s for a timed-out one) means a job stuck on their side: the id stays recorded
 # for the pending-delete file rather than one GET a second for ever. At a leave the shutdown window is shorter anyway.

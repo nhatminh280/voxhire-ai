@@ -15,7 +15,7 @@ from app.asr_fix import guard, phonetic, rules
 from app.asr_fix.vocab import STOPWORDS, is_vi_syllable
 from app.text_vi import has_vietnamese_marks
 
-# Ngưỡng điểm gần âm (Claude chọn). REPLACE_MIN: giá trị đầu 0,80 -> 0,85 sau vòng `lop2` (quét {0,75; 0,80; 0,85; 0,90}
+# Ngưỡng điểm gần âm. REPLACE_MIN: giá trị đầu 0,80 -> 0,85 sau vòng `lop2` (quét {0,75; 0,80; 0,85; 0,90}
 # trên nửa tune: 0,75 và 0,80 làm kit-text đổi chữ đúng, "bằng tay" -> pandas ở 0,833; Task 10 xác nhận lại).
 # Điểm = 1 - số sửa / độ dài khoá (số nguyên lần sửa), nên 0,85 nghĩa là "khớp hệt, hoặc đúng một sửa trên khoá dài từ 7
 # ký tự" (1/7 = 0,857 qua; 1/6 = 0,833 trượt): ngưỡng cắt theo độ dài khoá chứ không phải một biên an toàn mềm. Danh sách
@@ -25,7 +25,7 @@ REPLACE_MIN = 0.85
 SUSPECT_MIN = 0.60
 
 # Thuật ngữ có compact ngắn hơn hoặc bằng thế này: chỉ thay khi chữ của cụm (NFC, không phân biệt hoa thường, giữ cả dấu
-# thanh) đúng bằng một cách đánh vần chữ cái của nó và cụm ≥ 2 chữ (Claude chọn; khoá âm bỏ thanh nên "về em" ~ "vê em").
+# thanh) đúng bằng một cách đánh vần chữ cái của nó và cụm ≥ 2 chữ (khoá âm bỏ thanh nên "về em" ~ "vê em").
 SHORT_TERM = 3
 _EDGE = ".,;:!?()[]{}\"'“”‘’…*`–—"  # dấu câu ở mép chữ: nằm ngoài cụm và được giữ
 _SEPARATORS = re.compile(r"[\s.\-_/]+")  # bỏ khi so mặt chữ: "Node.js" ~ "node js" ~ "nodejs"; giữ "+#" (C ≠ C++)
@@ -227,7 +227,7 @@ def match(text: str, vocab: Vocabulary, *, replace_min: float = REPLACE_MIN,
             continue  # chính nó là một thuật ngữ của buổi
         n = len(parts)
         if not lat and _is_mixed(parts):
-            continue  # (Claude chọn) cụm lẫn chữ nước ngoài và chữ Việt không bao giờ thay
+            continue  # cụm lẫn chữ nước ngoài và chữ Việt không bao giờ thay
         if lat:
             term = vocab.by_compact.get(_compact(span))
             if term is not None and term.lower() != span.lower():  # cùng chữ cái, khác cách viết ("Fast API")

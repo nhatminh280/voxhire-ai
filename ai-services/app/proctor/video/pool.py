@@ -32,7 +32,7 @@ from app.proctor.video.analyze import AnalyzeRequest, AnalyzeResult
 logger = logging.getLogger(__name__)
 
 MAX_CPUS = 2
-TOO_SLOW_SHARE = 0.9  # (Claude chọn) budget share left when the lock was taken: an overrun then is the analysis itself
+TOO_SLOW_SHARE = 0.9  # budget share left when the lock was taken: an overrun then is the analysis itself
 
 
 class PoolFailure(Exception):

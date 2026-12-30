@@ -12,7 +12,7 @@ NEGATIONS: tuple[str, ...] = (
 
 MAX_WORDS = 3  # số chữ tối đa mỗi bên của một thay thế
 
-# Chữ chỉ số khi nói (Claude chọn): chạm vào các chữ này là đổi số.
+# Chữ chỉ số khi nói: chạm vào các chữ này là đổi số.
 NUMBER_WORDS: frozenset[str] = frozenset({
     "không", "một", "mốt", "hai", "ba", "bốn", "tư", "năm", "lăm", "sáu", "bảy", "tám", "chín", "mười", "mươi",
     "trăm", "nghìn", "ngàn", "triệu", "tỷ", "tỉ", "linh", "lẻ", "rưỡi",

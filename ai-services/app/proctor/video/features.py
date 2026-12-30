@@ -37,11 +37,11 @@ PHONE_CLASS = 67  # "cell phone" in the 80-class COCO order of D-FINE's logits (
 PHONE_INPUT = 640  # the model's square input; smaller inputs were faster but missed more corners (README)
 PHONE_THREADS = 2  # = pool.MAX_CPUS: the analysis child is pinned to that many CPUs
 PHONE_DEVICE_ENV = "PROCTOR_PHONE_DEVICE"  # cuda | cpu (default)
-PHONE_SCORE_FLOOR = 0.2  # (Claude chọn) the detector reports from here so the rules can pick the threshold (phone_min_score)
+PHONE_SCORE_FLOOR = 0.2  # the detector reports from here so the rules can pick the threshold (phone_min_score)
 FACE_MIN_SCORE = 0.6  # = VideoRules.face_min_score: the face detector's own cut-off, set explicitly (its default is 0.5)
-MIN_LID_OPEN = 0.15  # (Claude chọn) lid gap / eye width below this: eye closed, no vertical iris offset
+MIN_LID_OPEN = 0.15  # lid gap / eye width below this: eye closed, no vertical iris offset
 # Eye direction is built from two sources on different scales, so each is divided by its typical full-turn value first
-# (Claude chọn, from the eye anatomy and one OEP clip; Task 7 tunes thresholds, not these):
+# (from the eye anatomy and one OEP clip; Task 7 tunes thresholds, not these):
 IRIS_H_FULL = 0.5  # iris centre can travel about half of the eye's half-width sideways (iris diameter ~ 0.45 of eye width)
 IRIS_V_FULL = 0.3  # and about a third of it vertically (the lids limit it)
 BLEND_FULL = 0.8  # eyeLook* blendshape difference that stands for a full turn (scores rarely go above ~0.8)

@@ -8,7 +8,7 @@ recommendation: HR decides.
 Which events count (same set as the integrity counts, so HR sees one number): `counted`, not dismissed by HR, not `stale`,
 no `duplicate_of`. "Listed only" kinds (`face_absent`, `speech_during_oa`, `video_frozen`, `other_voice`, `gaze_down`, and
 every gaze kind in phase 2) never make a finding. Design: docs/orchestrator/thiet-ke-proctor-1-bo-nao.md (section
-"Cập nhật 29/11" wins). Every threshold is a named constant; those marked "(Claude chọn)" are not fixed by the spec's text.
+"Cập nhật 29/11" wins). Every threshold is a named constant; not every value is fixed by the spec's text.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ MULTI_FACE_HIGH_COUNT = 1
 MULTI_FACE_HIGH_S = 3.0
 # (user 01/12) a second screen plugged in is like a tab switch: ONE counted episode is high in every phase
 SECOND_SCREEN_HIGH_COUNT = 1
-PHONE_MEDIUM_COUNT = 1  # (Claude chọn) a counted phone_detected (3 of 3 detector runs, about 3 s) -> medium
+PHONE_MEDIUM_COUNT = 1  # a counted phone_detected (3 of 3 detector runs, about 3 s) -> medium
 PHONE_HIGH_COUNT = 2  # (user 29/11) this many phones within BURST_WINDOW_S of each other -> high; scattered ones stay medium
 # R2: bursts of one kind inside a sliding window
 BURST_WINDOW_S = 300.0  # 5 minutes
@@ -47,16 +47,16 @@ COPY_THEN_TAB_S = 30.0
 PASTE_LEVEL = "high"
 # R4: share of a task / station frame taken up by tab switches or looking away
 CONTEXT_SHARE = 0.30
-CONTEXT_MIN_FRAME_S = 60.0  # (Claude chọn) a frame shorter than this says nothing (two glances in a 20 s task)
+CONTEXT_MIN_FRAME_S = 60.0  # a frame shorter than this says nothing (two glances in a 20 s task)
 # R5: total looking away
 GAZE_TOTAL_SHARE = 0.15  # over this share of the session -> medium
 # R6: missing video
 RECORDING_GAP_S = 60.0  # more than this much video missing, against the length of the session
 # R7: tab switch while answering (phase 2); a window without an end runs to the end of the session
-ANSWER_TAB_MEDIUM_QUESTIONS = 1  # (Claude chọn)
-ANSWER_TAB_HIGH_QUESTIONS = 2  # (Claude chọn)
+ANSWER_TAB_MEDIUM_QUESTIONS = 1
+ANSWER_TAB_HIGH_QUESTIONS = 2
 
-# Detectors the level cannot go without (missing -> coverage incomplete -> never "low"), (Claude chọn). Others are listed only.
+# Detectors the level cannot go without (missing -> coverage incomplete -> never "low"). Others are listed only.
 # "face" is missing unless the server checked the video (`server_checked`) or the browser detector ran; "focus" (tab switches)
 # unless the browser proctor ran (see `_browser_ran`); "recording" when there are no parts.
 REQUIRED = ("face", "focus", "recording")
@@ -67,7 +67,7 @@ GAZE_KINDS = {"oa": ("gaze_away",), "screening": (), "interview": ("gaze_away", 
 _COPY_KEYS = ("copy", "cut")
 _RANK = {"medium": 1, "high": 2}
 LIVE_ALERT_PHASES = ("oa", "interview")  # (user 30/11) phases 1 and 3 alert HR live; phase 2 never does
-# (Claude chọn) the device snapshot that marks a new browser run is posted only after enumerateDevices() resolves, so an
+# The device snapshot that marks a new browser run is posted only after enumerateDevices() resolves, so an
 # episode can start a moment BEFORE its own run's marker; only one older than this is from a previous run (lost its end)
 RUN_MARKER_SLACK_S = 10.0
 MAX_REASONS = 5
@@ -491,7 +491,7 @@ class _Brain:
         questions = 0
         windows = sorted(self.req.answer_windows, key=lambda w: w.asked_at)
         for i, w in enumerate(windows):
-            # (Claude chọn) a window without an end (unanswered, or the candidate left mid-answer) runs to the next question,
+            # a window without an end (unanswered, or the candidate left mid-answer) runs to the next question,
             # so one tab switch is never counted for two questions; only the last one runs to the end of the session
             end = w.end if w.end is not None else (windows[i + 1].asked_at if i + 1 < len(windows) else self.req.ended_at)
             if end < w.asked_at:
