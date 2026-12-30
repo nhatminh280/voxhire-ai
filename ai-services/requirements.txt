@@ -18,7 +18,8 @@ fpdf2==2.8.7
 matplotlib==3.9.2
 
 # Interview worker — LiveKit Agents (STT/LLM/TTS cascade)
-livekit-agents[openai,silero,turn-detector]~=1.5
+# Pinned: 1.9.x removed `_openai_tts.AudioChunkedStream`, which app/infra/tts (_ShortReadAudioStream) subclasses.
+livekit-agents[openai,silero,turn-detector]==1.6.9
 
 # Monitoring: OpenTelemetry exporter → Arize Phoenix UI
 opentelemetry-exporter-otlp-proto-http

@@ -41,8 +41,6 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 
 ## Architecture
 
-![How the four agents interact in ai-services](../assets/ai-services-agent-interactions.svg)
-
 Planning Agent flow:
 
 ```text
