@@ -16,7 +16,7 @@ from app.text_vi import contains_phrase, fold, has_vietnamese_marks
 
 logger = logging.getLogger(__name__)
 
-# Image Docker đặt file ngoài app/ (để lớp tải được cache): ASR_FIX_VI_WORDS (Claude chọn); máy dev dùng đường mặc định.
+# Image Docker đặt file ngoài app/ (để lớp tải được cache): ASR_FIX_VI_WORDS; máy dev dùng đường mặc định.
 WORDS_PATH = Path(os.environ.get("ASR_FIX_VI_WORDS") or Path(__file__).parent / "data" / "vi_words.txt")
 
 

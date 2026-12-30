@@ -11,7 +11,7 @@ from collections.abc import Sequence
 _g2p = None
 _lock = threading.Lock()
 
-# Bảng gập IPA (Claude chọn, điểm xuất phát: chỉnh được, test là hợp đồng). Phụ âm cùng lớp âm về một chữ.
+# Bảng gập IPA (điểm xuất phát: chỉnh được, test là hợp đồng). Phụ âm cùng lớp âm về một chữ.
 _CONSONANTS = {
     "p": "p", "b": "p", "ɓ": "p",
     "t": "t", "d": "t", "ɗ": "t", "θ": "t", "ð": "t",

@@ -1,7 +1,7 @@
 """Rules that turn the per-frame features of a recording into server-side cheating-signal events.
 
 Pure Python: no MediaPipe, no media, no I/O. `detect` reads a stream of `FrameFeatures` (4 fps, in time order) once and runs
-one small state machine per kind. Every threshold is a named field of `VideoRules` (all "Claude chọn": the plan's
+one small state machine per kind. Every threshold is a named field of `VideoRules` (the plan's
 defaults, tuned on the OEP dataset later, never here).
 
 Common machinery (every kind except the phone, which has its own k-of-n window):
@@ -31,110 +31,110 @@ _EPS = 1e-9
 
 @dataclass(frozen=True)
 class VideoRules:
-    """Every constant of the server-side video check. Defaults are (Claude chọn) unless marked
-    "(chỉnh theo OEP 27/11, in-sample)": those were changed after the OEP measurement (5 subjects, chosen on the same data; see
+    """Every constant of the server-side video check. Defaults are starting values unless a field's comment says otherwise; one marked
+    "(chỉnh theo OEP 27/11, in-sample)" was changed after the OEP measurement (5 subjects, chosen on the same data; see
     __document__/proctor-video/README.md). The count_* flags are the counted policy of kinds not yet trusted."""
 
     # faces
-    face_min_h: float = 0.08  # (Claude chọn) a face counts only if at least this fraction of the frame height
-    face_min_score: float = 0.6  # (Claude chọn) ... and with at least this detector score
+    face_min_h: float = 0.08  # a face counts only if at least this fraction of the frame height
+    face_min_score: float = 0.6  # ... and with at least this detector score
     multi_face_min_s: float = 5.0  # (chỉnh theo kiểm chéo 24 người OEP, 29/11) two or more faces for at least this long make an event; 8/8 fold choices picked >= 5 s, false multiple_faces 47 -> 15 on 24 subjects
-    static_face_s: float = 30.0  # (Claude chọn) a face segment present this long and hardly moving is a poster
-    static_face_move_rel: float = 0.05  # (Claude chọn) the segment's 90th-percentile drift from its median centre,
+    static_face_s: float = 30.0  # a face segment present this long and hardly moving is a poster
+    static_face_move_rel: float = 0.05  # the segment's 90th-percentile drift from its median centre,
     #                                     divided by its median face height, must stay below this to be static. Real
     #                                     people, even very still ones, jitter well above 0.05 of their face height; a
     #                                     photo or poster only shows detector jitter (about 0.02). Known limit: an
     #                                     extremely still human (< 0.05 h for 30 s) is taken as static; Task 7 measures it.
-    static_size_ratio: float = 2.0  # (Claude chọn) a face joins a track only if its height is within this ratio
-    static_drift_pct: float = 90.0  # (Claude chọn) percentile of the drift used (robust against a few jittery frames)
-    static_split_rel: float = 0.05  # (Claude chọn) a segment ends where its face moves to a new place and stays there
+    static_size_ratio: float = 2.0  # a face joins a track only if its height is within this ratio
+    static_drift_pct: float = 90.0  # percentile of the drift used (robust against a few jittery frames)
+    static_split_rel: float = 0.05  # a segment ends where its face moves to a new place and stays there
     #                                 (a camera or poster nudge): the face and the median of the next static_level_n
     #                                 faces both lie more than this x the face height from the median of the last
     #                                 static_level_n. Coming back to an earlier segment's place (this close, within
     #                                 track_relink_s) rejoins it, with everything in between (a lean, a partial cover).
-    static_level_n: int = 8  # (Claude chọn) faces in the median that gives a segment's place (2 s at 4 fps)
-    static_max_moves: int = 2  # (Claude chọn) a track with more lasting moves (cuts between its segments) than this per
+    static_level_n: int = 8  # faces in the median that gives a segment's place (2 s at 4 fps)
+    static_max_moves: int = 2  # a track with more lasting moves (cuts between its segments) than this per
     #                            static_moves_window_s of presence is a live person: none of its segments is static.
     #                            A poster is nudged 0-2 times a session; a person shifts posture every minute or two
-    static_moves_window_s: float = 600.0  # (Claude chọn) presence per static_max_moves (shorter tracks count as this long)
-    track_link_rel: float = 0.5  # (Claude chọn) a face joins the previous frame's track when its centre is within this
+    static_moves_window_s: float = 600.0  # presence per static_max_moves (shorter tracks count as this long)
+    track_link_rel: float = 0.5  # a face joins the previous frame's track when its centre is within this
     #                              x the track's median face height (Chebyshev)
-    track_link_gap_rel: float = 1.0  # (Claude chọn) the same after a dropout (up to track_gap_s)
-    track_gap_s: float = 2.0  # (Claude chọn) dropouts up to this long link at track_link_gap_rel
-    track_relink_s: float = 60.0  # (Claude chọn) a track unseen longer than track_gap_s and up to this long is picked up
+    track_link_gap_rel: float = 1.0  # the same after a dropout (up to track_gap_s)
+    track_gap_s: float = 2.0  # dropouts up to this long link at track_link_gap_rel
+    track_relink_s: float = 60.0  # a track unseen longer than track_gap_s and up to this long is picked up
     #                               again only by a face back at its last place (a poster the candidate leaned in front of)
-    track_relink_rel: float = 0.1  # (Claude chọn) "its last place": within this x the track's median face height
+    track_relink_rel: float = 0.1  # "its last place": within this x the track's median face height
     # phone
     phone_min_score: float = 0.5  # D-FINE-S (30/11) began at 0.6 (OEP 1.24 false events/10 min, 11/15 phone intervals, README); 0.5 since 23/12 to catch a phone that is only partly in view
     phone_k: int = 2  # at least k of the last n detector results above phone_min_score. 3 from OEP 27/11 (false phone events on OEP 10 -> 3,
     #                  but 7 intervals that only the phone caught were lost, README vòng 1b); back to 2 on 23/12 to catch those
-    phone_n: int = 3  # (Claude chọn)
+    phone_n: int = 3
     # gaze
-    gaze_baseline_s: float = 60.0  # (Claude chọn) median pose over the first this-many seconds with a face = straight
-    gaze_baseline_min_s: float = 10.0  # (Claude chọn) with less face time than this the baseline is zero
-    gaze_yaw_deg: float = 28.0  # (Claude chọn) head turned this far from the baseline (either way)
-    gaze_pitch_deg: float = 22.0  # (Claude chọn)
+    gaze_baseline_s: float = 60.0  # median pose over the first this-many seconds with a face = straight
+    gaze_baseline_min_s: float = 10.0  # with less face time than this the baseline is zero
+    gaze_yaw_deg: float = 28.0  # head turned this far from the baseline (either way)
+    gaze_pitch_deg: float = 22.0
     eye_h_thresh: float = 0.4  # (chỉnh theo OEP 27/11, in-sample) |eye_h - its baseline| above this (normalised -1..1). Was 0.35: with
     #                            gaze_enter_s 5, false gaze_away on OEP 3 -> 1 and no interval lost
     eye_v_thresh: float = 0.4  # (chỉnh theo OEP 27/11, in-sample) was 0.35 (as eye_h_thresh)
     gaze_enter_s: float = 5.0  # (chỉnh theo OEP 27/11, in-sample) off-pose for this long (hit time) makes an event. Was 3: false
     #                            gaze_away on OEP 3 -> 1 and no interval lost (also the pose-lost rule's entry)
-    gaze_entry_blip_s: float = 0.25  # (Claude chọn) before entry only one-frame blips are tolerated
-    gaze_exit_s: float = 1.0  # (Claude chọn) once entered, back in range this long ends it; shorter stretches are absorbed
-    gaze_down_long_s: float = 15.0  # (Claude chọn) one gaze_down this long becomes a counted gaze_down_sustained
-    gaze_down_window_s: float = 300.0  # (Claude chọn) rolling window for the share of time spent looking down
-    gaze_down_frac: float = 0.20  # (Claude chọn) share of that window that makes gaze_down_sustained
-    gaze_down_min_run_s: float = 0.5  # (Claude chọn) only runs of down frames at least this long feed that window (no blinks)
+    gaze_entry_blip_s: float = 0.25  # before entry only one-frame blips are tolerated
+    gaze_exit_s: float = 1.0  # once entered, back in range this long ends it; shorter stretches are absorbed
+    gaze_down_long_s: float = 15.0  # one gaze_down this long becomes a counted gaze_down_sustained
+    gaze_down_window_s: float = 300.0  # rolling window for the share of time spent looking down
+    gaze_down_frac: float = 0.20  # share of that window that makes gaze_down_sustained
+    gaze_down_min_run_s: float = 0.5  # only runs of down frames at least this long feed that window (no blinks)
     # presence / light / freeze
-    face_absent_s: float = 5.0  # (Claude chọn)
+    face_absent_s: float = 5.0
     count_face_absent: bool = False  # (chỉnh theo OEP 27/11, in-sample) face_absent is listed, NOT counted (details.provisional): on the
     #                                  2 real OEP students 17 of its 25 counted events were false and its hits were at
     #                                  chance (looking down at a keyboard or paper also loses the face)
-    low_light_mean: float = 40.0  # (Claude chọn) median brightness (0-255) below this: "low_light", not "face_absent"
-    near_black_mean: float = 10.0  # (Claude chọn) median brightness below this: details.near_black (covered camera)
-    frozen_s: float = 10.0  # (Claude chọn)
-    frozen_diff: float = 1.0  # (Claude chọn) mean abs gray difference (0-255) below this is "identical"
-    frozen_face_drift: float = 0.005  # (Claude chọn) frozen also needs face boxes unmoved by less than this
+    low_light_mean: float = 40.0  # median brightness (0-255) below this: "low_light", not "face_absent"
+    near_black_mean: float = 10.0  # median brightness below this: details.near_black (covered camera)
+    frozen_s: float = 10.0
+    frozen_diff: float = 1.0  # mean abs gray difference (0-255) below this is "identical"
+    frozen_face_drift: float = 0.005  # frozen also needs face boxes unmoved by less than this
     count_video_frozen: bool = False  # (chỉnh theo OEP 27/11, in-sample) video_frozen is listed, NOT counted (details.provisional): OEP
     #                                   has none, only synthetic clips; a very still candidate on VP8 may pass the guard
     # stream
-    frame_period_s: float = 0.25  # (Claude chọn) nominal period at 4 fps
-    period_max_s: float = 1.0  # (Claude chọn) the largest gap between frames still taken as a frame period
-    flicker_s: float = 0.5  # (Claude chọn) detector flicker tolerated in multiple_faces / face_absent / video_frozen
-    gap_s: float = 30.0  # (Claude chọn) a longer hole in the timestamps ends every open episode
-    counted_min_conf: float = 0.5  # (Claude chọn) events whose hit fraction is below this are shown but not counted
+    frame_period_s: float = 0.25  # nominal period at 4 fps
+    period_max_s: float = 1.0  # the largest gap between frames still taken as a frame period
+    flicker_s: float = 0.5  # detector flicker tolerated in multiple_faces / face_absent / video_frozen
+    gap_s: float = 30.0  # a longer hole in the timestamps ends every open episode
+    counted_min_conf: float = 0.5  # events whose hit fraction is below this are shown but not counted
     # used by later tasks (audio, windows around browser events)
-    speech_min_s: float = 2.0  # (Claude chọn) OA: this much speech (VAD) makes speech_during_oa
+    speech_min_s: float = 2.0  # OA: this much speech (VAD) makes speech_during_oa
     count_speech_during_oa: bool = False  # (chỉnh theo OEP 27/11, in-sample) speech_during_oa is listed, NOT counted
     #                                       (details.provisional): never measured, and thinking aloud while coding
     #                                       is common (the same reasoning as other_voice)
-    check_pad_s: float = 2.0  # (Claude chọn)
-    check_gaze_frac: float = 0.5  # (Claude chọn) a browser gaze_away is "seen" when this share of its window frames is off
+    check_pad_s: float = 2.0
+    check_gaze_frac: float = 0.5  # a browser gaze_away is "seen" when this share of its window frames is off
     check_gaze_yaw_deg: float = 12.0  # (chỉnh theo OEP 10/12, in-sample) head turn that is "off" when re-checking a browser
     #                                   gaze_away: the browser's 12, not `gaze_yaw_deg` (28). The server detector is unchanged.
     check_eye_thresh: float = 0.25  # (chỉnh theo OEP 10/12, in-sample) same for the eye offset: the browser's 0.25, not 0.4
-    check_min_frames: int = 2  # (Claude chọn) fewer measurable frames than this in the window: the check is "unknown"
-    check_min_cover: float = 0.3  # (Claude chọn) a browser check needs frames INSIDE the event's own [start, end] worth at
+    check_min_frames: int = 2  # fewer measurable frames than this in the window: the check is "unknown"
+    check_min_cover: float = 0.3  # a browser check needs frames INSIDE the event's own [start, end] worth at
     #                               least this share of its duration (frames * 1/fps / duration); else "unknown". The padded
     #                               window alone must never decide: an event in a recording hole is "unknown", not "not_seen".
-    speech_merge_s: float = 3.0  # (Claude chọn, accepted by the controller) OA: speech segments closer than this are one
+    speech_merge_s: float = 3.0  # OA: speech segments closer than this are one
     #                              speech_during_oa event, and the event needs speech_min_s of speech time summed over the
     #                              group (so many short bursts within 3 s of each other count; a lone cough does not)
-    speech_conf: float = 0.6  # (Claude chọn) certainty of speech_during_oa found with Silero (it may be a TV or the room)
-    energy_vad_conf: float = 0.45  # (Claude chọn) ... with the energy-VAD fallback (any loud sound): below counted_min_conf
-    enroll_min_s: float = 10.0  # (Claude chọn) OA: other_voice runs only if this much speech is there to learn the voice
-    other_voice_conf: float = 0.35  # (Claude chọn) other_voice at the sensor's level "vua": provisional, so NOT counted
-    other_voice_conf_strong: float = 0.45  # (Claude chọn) ... at the level "cao" (still below counted_min_conf until calibrated)
+    speech_conf: float = 0.6  # certainty of speech_during_oa found with Silero (it may be a TV or the room)
+    energy_vad_conf: float = 0.45  # ... with the energy-VAD fallback (any loud sound): below counted_min_conf
+    enroll_min_s: float = 10.0  # OA: other_voice runs only if this much speech is there to learn the voice
+    other_voice_conf: float = 0.35  # other_voice at the sensor's level "vua": provisional, so NOT counted
+    other_voice_conf_strong: float = 0.45  # ... at the level "cao" (still below counted_min_conf until calibrated)
     # audio (VAD) and sampling
-    vad_on: float = 0.5  # (Claude chọn) Silero probability that starts speech (= the plugin's activation_threshold)
-    vad_off: float = 0.35  # (Claude chọn) ... below which speech may end (= the plugin's default, activation - 0.15)
-    energy_on_db: float = -38.0  # (Claude chọn) fallback VAD: a 32 ms window louder than this starts speech
-    energy_off_db: float = -45.0  # (Claude chọn) ... and one quieter than this counts as silence
-    vad_min_speech_s: float = 0.25  # (Claude chọn) a voiced stretch shorter than this is not speech (as the voice worker)
-    vad_min_silence_s: float = 0.55  # (Claude chọn) silence shorter than this does not end a speech segment (as silero)
-    max_embed_s: float = 6.0  # (Claude chọn) only the first this-much of a speech segment is embedded (= voice_tap)
-    fps: float = 4.0  # (Claude chọn) frames per second for faces and gaze (= 1 / frame_period_s)
-    phone_every: int = 4  # (Claude chọn) the phone detector runs on every this-th frame (1 fps at 4 fps)
+    vad_on: float = 0.5  # Silero probability that starts speech (= the plugin's activation_threshold)
+    vad_off: float = 0.35  # ... below which speech may end (= the plugin's default, activation - 0.15)
+    energy_on_db: float = -38.0  # fallback VAD: a 32 ms window louder than this starts speech
+    energy_off_db: float = -45.0  # ... and one quieter than this counts as silence
+    vad_min_speech_s: float = 0.25  # a voiced stretch shorter than this is not speech (as the voice worker)
+    vad_min_silence_s: float = 0.55  # silence shorter than this does not end a speech segment (as silero)
+    max_embed_s: float = 6.0  # only the first this-much of a speech segment is embedded (= voice_tap)
+    fps: float = 4.0  # frames per second for faces and gaze (= 1 / frame_period_s)
+    phone_every: int = 4  # the phone detector runs on every this-th frame (1 fps at 4 fps)
 
     def __post_init__(self):
         if not 1 <= self.phone_k <= self.phone_n:

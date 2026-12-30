@@ -269,15 +269,15 @@ class Settings(BaseSettings):
     # v2 contract (needs ORCH_KEY_WORKER). Set it in the process env; ORCH_KEY_WORKER is read from .env like other keys.
     orchestrator_contract: Literal["", "v1", "v2"] = ""
     orch_key_worker: str = Field("", repr=False)
-    # (Claude chọn) S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
+    # S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
     orchestrator_vad_min_speech_s: float = 0.25
-    # (Claude chọn 24/11) Quiet check: lời thì thầm mà Silero bỏ sót (không mở đoạn VAD) được tìm bằng năng lượng, nghe lại
+    # Quiet check: lời thì thầm mà Silero bỏ sót (không mở đoạn VAD) được tìm bằng năng lượng, nghe lại
     # đúng một lần qua STT (verbose_json) và đưa đi như một lượt khi đủ chắc chắn (``QuietCheck``, ``QuietTranscriber``).
     orchestrator_quiet_check: bool = True
-    # Dev only, empty = off (Claude chọn 20/11): save each STT segment (wav) + its result in this dir to replay offline
+    # Dev only, empty = off: save each STT segment (wav) + its result in this dir to replay offline
     # (``ProbedSTT``). Holds the speakers' voices and words: never set it for real candidates.
     stt_audio_dump_dir: str = ""
-    # (Claude chọn 20/11) Re-transcribe the candidate's whole turn while LiveKit waits for its end (``TurnTranscriber``,
+    # Re-transcribe the candidate's whole turn while LiveKit waits for its end (``TurnTranscriber``,
     # vocabulary prompt there only); used only when already done, never waited for. False: segments only, no prompt
     stt_whole_turn: bool = True
     # Bật từ Task 12 (cổng live qua 13/11, người dùng duyệt "lớp 1 + lớp 2, không lớp 3"): sửa lỗi ASR (thuật ngữ tiếng Anh)
@@ -287,7 +287,7 @@ class Settings(BaseSettings):
     # yêu cầu có prompt, chặn so với chữ các mẩu lúc chốt lượt; mẩu theo VAD không có prompt. Chỉ có tác dụng khi
     # asr_fix_enabled bật và buổi là tiếng Việt
     asr_fix_whisper_prompt: Literal["off", "list", "natural"] = "natural"
-    # (Claude chọn) lớp 3: LLM nhỏ đề xuất thay thế từ ngữ cảnh. Tắt khi model rỗng (không dựng corrector); chọn model bằng
+    # lớp 3: LLM nhỏ đề xuất thay thế từ ngữ cảnh. Tắt khi model rỗng (không dựng corrector); chọn model bằng
     # evaluation/asr_fix/llm_bench.py. Khoá mặc định là khoá Groq đã có (STT_VI_API_KEY, Task 0), nên base_url mặc định là Groq.
     asr_fix_llm_model: str = ""
     asr_fix_llm_base_url: str = "https://api.groq.com/openai/v1"

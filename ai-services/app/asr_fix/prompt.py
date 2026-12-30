@@ -8,7 +8,7 @@ NATURAL_FRAME = "Trong buổi phỏng vấn, ứng viên nói về {terms}."
 
 
 def estimate_tokens(text: str) -> int:
-    """Ước tính số token Whisper, thiên cao: 1 token mỗi 2 byte UTF-8 (Claude chọn: đo trên 5 hồ sơ kit, ≥ 1,23 lần
+    """Ước tính số token Whisper, thiên cao: 1 token mỗi 2 byte UTF-8 (đo trên 5 hồ sơ kit, ≥ 1,23 lần
     số token thật)."""
     return len(text.encode("utf-8")) // 2 + 1
 

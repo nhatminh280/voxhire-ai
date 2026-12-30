@@ -23,18 +23,18 @@ from app.asr_fix.prompt import LIST_FRAME, NATURAL_FRAME
 
 logger = logging.getLogger("interview-agent")
 
-GUARD_RATIO = 0.8  # (Claude chọn) chỉnh trên nửa tune của vòng lop1: số chữ có prompt phải nằm trong [0,8; 1,5] lần số chữ không prompt
-SHORT_SLACK_WORDS = 2  # (Claude chọn) chỉ cho guard lúc chốt lượt: các mẩu ghép đếm lặp/restart hai lần mà bản cả lượt bỏ (m-stt4 Q2b: 15 vs 19 chữ, "Redis" đúng hơn "Reddit" mà bị chặn; 9 lượt thật, tỉ lệ chỉ 0,79 lọt dưới 0,8), nên nới số chữ tuyệt đối thay vì hạ tỉ lệ
+GUARD_RATIO = 0.8  # chỉnh trên nửa tune của vòng lop1: số chữ có prompt phải nằm trong [0,8; 1,5] lần số chữ không prompt
+SHORT_SLACK_WORDS = 2  # chỉ cho guard lúc chốt lượt: các mẩu ghép đếm lặp/restart hai lần mà bản cả lượt bỏ (m-stt4 Q2b: 15 vs 19 chữ, "Redis" đúng hơn "Reddit" mà bị chặn; 9 lượt thật, tỉ lệ chỉ 0,79 lọt dưới 0,8), nên nới số chữ tuyệt đối thay vì hạ tỉ lệ
 # Hạn chờ bản còn lại (Task 9b fix 1, theo quyết định "nhanh nhất có thể, chọn theo số đo"): LiveKit chốt lượt ở speech-end + ngưỡng
 # im lặng (config silence_threshold_ms, mặc định 1,5 s); speech-end được lùi về trước đúng khoảng im lặng của VAD (Silero mặc định
 # 0,55 s) nên yêu cầu STT bắt đầu khi lượt đã trôi ~0,55 s. Cửa sổ còn lại của STT: W = ngưỡng - VAD_SILENCE_S (~0,95 s). Sau kết quả
 # đầu (t_first) chờ bản kia tới max(t_first + MIN_EXTRA_WAIT_S, t0 + W), nhưng không quá t_first + MAX_EXTRA_WAIT_S. Task 11/12 chỉnh.
 VAD_SILENCE_S = 0.55
 DEFAULT_SILENCE_THRESHOLD_S = 1.5  # = settings.silence_threshold_ms / 1000
-MIN_EXTRA_WAIT_S = 0.1  # (Claude chọn) luôn cho bản kia ít nhất chừng này, kể cả khi cửa sổ đã hết
-MAX_EXTRA_WAIT_S = 0.6  # (Claude chọn) trần chờ thêm sau kết quả đầu (bằng hạn cố định cũ)
+MIN_EXTRA_WAIT_S = 0.1  # luôn cho bản kia ít nhất chừng này, kể cả khi cửa sổ đã hết
+MAX_EXTRA_WAIT_S = 0.6  # trần chờ thêm sau kết quả đầu (bằng hạn cố định cũ)
 _LONG_SUM = 2.3  # giới hạn "dài" = (2,3 - ratio) lần số chữ bản thường; làm tròn để 2,3 - 0,8 đúng 1,5 (không phải 1,4999...)
-_ECHO_MIN_WORDS = 4  # (Claude chọn) cụm cố định của khung ngắn hơn thế (vd "Thuật ngữ") là chữ thường gặp, không coi là tiếng vọng
+_ECHO_MIN_WORDS = 4  # cụm cố định của khung ngắn hơn thế (vd "Thuật ngữ") là chữ thường gặp, không coi là tiếng vọng
 
 # chép từ evaluation/asr_fix/metrics.py (normalize) @ 38194a7, không sửa logic: app không được import từ evaluation/
 _JOINERS = {"'", "’", "‘", "`"}

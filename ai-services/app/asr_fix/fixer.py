@@ -18,7 +18,7 @@ from app.orchestrator.utterance import words
 
 logger = logging.getLogger(__name__)
 
-# (Claude chọn) trần an toàn: quá thì giữ chữ gốc. Task 11 hạ trần tới giá trị nhỏ nhất không làm độ đúng tụt dưới 75 %
+# trần an toàn: quá thì giữ chữ gốc. Task 11 hạ trần tới giá trị nhỏ nhất không làm độ đúng tụt dưới 75 %
 # (quyết định 10/11: càng nhanh càng tốt).
 TOTAL_CAP_S = 1.0
 LLM_MIN_WORDS = 4  # câu từ 4 chữ trở lên mới gọi lớp 3: "Có ạ", "Dạ đúng rồi" không có gì để sửa
@@ -62,7 +62,7 @@ class AsrFixer:
         self._llm_timeout_s = llm_timeout_s
         self._total_cap_s = total_cap_s
         self._clock = clock
-        # (Claude chọn) hai ngưỡng chỉ để bộ đo quét; worker dùng mặc định của matcher
+        # hai ngưỡng chỉ để bộ đo quét; worker dùng mặc định của matcher
         self._thresholds = {"replace_min": replace_min, "suspect_min": suspect_min}
         self._vocab: Vocabulary | None = None
         # Số lời gọi `fix` đang chạy (stt_in_flight của G2 sẽ cộng số này): đếm chữ còn CHỜ gửi đi, không đếm CPU. Quá trần
@@ -137,7 +137,7 @@ class AsrFixer:
 
 
 def _ceil_ms(seconds: float) -> int:
-    """Mili giây làm tròn lên (Claude chọn): một lần `fix` thật không bao giờ báo 0 ms, số báo là cận trên."""
+    """Mili giây làm tròn lên: một lần `fix` thật không bao giờ báo 0 ms, số báo là cận trên."""
     return math.ceil(round(seconds * 1000, 3))
 
 

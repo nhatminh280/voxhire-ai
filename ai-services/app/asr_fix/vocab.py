@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:  # chỉ cho type hint; không kéo app.contracts vào bộ đo offline
     from app.contracts import AssignmentContract, PlanContract
 
-MAX_TERMS = 60  # (Claude chọn) prompt Whisper cắt tiếp theo token ở Task 8
+MAX_TERMS = 60  # prompt Whisper cắt tiếp theo token ở Task 8
 
 # Âm tiết tiếng Việt không dấu: [phụ âm đầu] nguyên âm [phụ âm cuối]; phụ âm đầu dài đứng trước.
 ONSETS = ("ngh", "gh", "kh", "nh", "ng", "ph", "th", "tr", "ch", "gi", "qu",
@@ -45,7 +45,7 @@ _FROM = re.compile(r"^[ \t]*from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b", re.M)
 _MODULE = re.compile(r"[A-Za-z_]\w*")
 
 
-# (Claude chọn) từ chức năng tiếng Anh: JD tiếng Anh không để chúng chiếm chỗ của thuật ngữ. Chỉ bỏ khi không viết
+# từ chức năng tiếng Anh: JD tiếng Anh không để chúng chiếm chỗ của thuật ngữ. Chỉ bỏ khi không viết
 # hoa toàn bộ (IT, OR, AS còn nguyên); không có từ nào trong đây là tên công nghệ.
 STOPWORDS = frozenset("""
 a an the and or but nor of to in on at by for from with without into onto over under about as is are was were be been
@@ -56,7 +56,7 @@ other more most some one least well very just only per via etc
 
 
 # Tên công nghệ viết hoa chữ đầu mà trùng âm tiết Việt không dấu ("Go" = "gỏ", "Git" = "gít", "Vue" = "vuê"): luôn là
-# thuật ngữ, không xét hàng xóm. (Claude chọn: thêm "Git", "Vue" ngoài "Go" của brief.)
+# thuật ngữ, không xét hàng xóm. (Thêm "Git", "Vue" ngoài "Go" của brief.)
 TECH_TITLE_ALLOW = frozenset({"Go", "Git", "Vue"})
 
 
@@ -125,7 +125,7 @@ def _is_strong(term: str) -> bool:
 
 def _ordered_terms(text: str) -> list[str]:
     """`extract_terms` của một nguồn chữ tự do, thuật ngữ "mạnh" trước chữ thường thuần, giữ thứ tự xuất hiện trong
-    từng nhóm (Claude chọn, review Task 3: JD tiếng Anh đầy chữ thường, không để chúng đẩy Docker ra khỏi trần)."""
+    từng nhóm (review Task 3: JD tiếng Anh đầy chữ thường, không để chúng đẩy Docker ra khỏi trần)."""
     terms = extract_terms(text)
     return [t for t in terms if _is_strong(t)] + [t for t in terms if not _is_strong(t)]
 
@@ -188,7 +188,7 @@ def build_vocabulary(*, jd: str, cv: str, plan: PlanContract | None = None,
 
     Mỗi nguồn chữ tự do (CV, JD, câu hỏi, đề) xếp thuật ngữ có chữ hoa/chữ số/`.+#/_-` trước chữ thường thuần.
     Thứ tự `qa`: kỹ năng của kế hoạch (core, jd_gap, verify_cv) và bằng chứng CV, CV, JD, câu hỏi Q&A, đề bài.
-    `coding`: phần đề bài lên đầu rồi đến thứ tự trên (Claude chọn: làm mới khi sang phần làm bài).
+    `coding`: phần đề bài lên đầu rồi đến thứ tự trên (làm mới khi sang phần làm bài).
     """
     head: list[str] = []
     if plan is not None:

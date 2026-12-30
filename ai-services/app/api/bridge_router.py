@@ -113,7 +113,7 @@ BUDGET_BASE_S = 120.0
 BUDGET_PER_VIDEO_S = 0.35
 BUDGET_MIN_S = 300.0
 BUDGET_MAX_S = 2700.0
-# A phase's integrity log above this many events is refused with 413 (Claude chọn): a real session has a few dozen
+# A phase's integrity log above this many events is refused with 413: a real session has a few dozen
 MAX_INTEGRITY_EVENTS = 2000
 _POOL: AnalyzePool | None = None
 

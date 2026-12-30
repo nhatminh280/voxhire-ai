@@ -13,7 +13,7 @@ import math
 from app.contracts import ProctorCheckpoint, ProctorEpisode, ProctorSignal, Severity, SignalRecord
 from app.proctor.episodes import EPISODE_GAP_S, merge_signals
 
-# Epoch seconds outside (0, MAX_TS) are not a real browser clock (Claude chose; 1e11 s ≈ year 5000): a forged
+# Epoch seconds outside (0, MAX_TS) are not a real browser clock (1e11 s ≈ year 5000): a forged
 # huge value would make an over-long checkpoint_id the backend rejects on every push.
 MAX_TS = 1e11
 
