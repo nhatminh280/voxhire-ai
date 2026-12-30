@@ -245,13 +245,13 @@ async def test_closing_a_chain_that_used_its_fallback_says_how_many(caplog):
 def test_only_the_ai_voice_session_gets_scribe():
     s = _settings(stt_vi_provider="elevenlabs", elevenlabs_api_key=KEY)
     assert isinstance(build_stt(s, "vi"), FailoverSTT)  # the default is what voice/agent.py asks for
-    assert type(build_stt(s, "vi", scribe=False)) is openai.STT  # the human-interviewer path and the legacy sessions
+    assert type(build_stt(s, "vi", scribe=False)) is openai.STT  # the human-interviewer path
 
 
 def test_the_other_callers_ask_for_whisper():
     import pathlib
     root = pathlib.Path(__file__).resolve().parents[3] / "app" / "agents" / "interview"
-    for rel in ("v2/worker_v2.py", "legacy/session.py"):
+    for rel in ("v2/worker_v2.py",):
         for line in (root / rel).read_text().splitlines():
             if "build_stt(" in line and "import" not in line and "def " not in line:
                 assert "scribe=False" in line, f"{rel}: {line.strip()}"

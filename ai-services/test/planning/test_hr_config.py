@@ -9,10 +9,6 @@ checklist, and the focus-area competencies the Inspector scores against.
 import pytest
 from pydantic import ValidationError
 
-from app.agents.interview.domain.plan_models import (
-    InterviewPlan as DomainInterviewPlan,
-)
-from app.agents.interview.domain.plan_renderer import render_plan_to_prompt
 from app.agents.planning import agent as planning_agent
 from app.agents.planning.hr_config import (
     apply_config,
@@ -283,17 +279,6 @@ def test_an_llm_heading_of_the_same_name_is_never_cut():
     result = with_checklist(brief, ["- Time budget: about 30 minutes in total."])
 
     assert result.startswith(brief)
-
-
-def test_the_live_interviewer_sees_must_ask_questions_marked():
-    plan = apply_config(_plan(), InterviewConfig(must_ask=["Why us?"]))
-
-    prompt = render_plan_to_prompt(
-        DomainInterviewPlan.model_validate(plan.model_dump())
-    )
-
-    assert "Why us? **[MUST ASK — verbatim, never skip]**" in prompt
-    assert "Q1 **[MUST ASK" not in prompt
 
 
 def test_refine_context_hides_must_ask_questions_it_will_reinsert():

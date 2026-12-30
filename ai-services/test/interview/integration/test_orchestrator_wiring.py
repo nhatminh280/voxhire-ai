@@ -15,13 +15,11 @@ from livekit import rtc
 from livekit.agents import Agent, AutoSubscribe, stt
 
 from app.agents.interview import agent as agent_mod
-from app.agents.interview.agent import uses_orchestrator
 from app.agents.interview.domain.session_config import SessionConfig
-from app.agents.interview.legacy import session as legacy_session
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorUnavailable
 from app.agents.interview.room.publish import _RoomMirror
-from app.agents.interview.room.wiring import _wire_end_control, _wire_transcript
+from app.agents.interview.room.wiring import _build_turn_handling, _wire_end_control, _wire_transcript
 from app.agents.interview.voice import agent as voice_agent
 from app.agents.interview.voice import session as voice_session
 from app.agents.interview.voice import stt as voice_stt
@@ -285,12 +283,6 @@ def _data(payload: dict):
 
 # ---------- switch + pieces ----------
 
-def test_switch_by_language():
-    assert uses_orchestrator("vi", ["vi"]) and uses_orchestrator("VI-vn", ["vi"])
-    assert not uses_orchestrator("en", ["vi"]) and not uses_orchestrator(None, ["vi"])
-    assert not uses_orchestrator("vi", [])
-
-
 async def test_voice_agent_forwards_final_turn():
     got: list[str] = []
 
@@ -427,20 +419,6 @@ async def test_voice_agent_drops_blocklisted_turn():
     await voice.on_user_turn_completed(None, SimpleNamespace(text_content="em chào anh"))
     await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), WAIT)
     assert got == ["em chào anh"]
-
-
-async def test_orchestrator_path_never_builds_pacing_clock(monkeypatch):
-    rig = _Rig(monkeypatch)
-
-    def boom(*a, **kw):
-        raise AssertionError("the pacing clock belongs to the legacy path")
-
-    monkeypatch.setattr(legacy_session, "PacingClock", boom)
-    monkeypatch.setattr(legacy_session, "_build_clock", boom)
-    task = rig.run()
-    await rig.until("bootstrap:scheduled")
-    rig.session.emit("close", None)
-    assert await rig.finish(task) is True
 
 
 async def test_bootstrap_failure_falls_back_to_legacy(monkeypatch):
@@ -614,11 +592,47 @@ def test_end_control_calls_on_end():
     assert closed.is_set() and calls == ["end"]
 
 
-def test_end_control_default_keeps_legacy_behaviour():
+def test_end_control_default_without_on_end():
     room, closed = _Room(), asyncio.Event()
     _wire_end_control(SimpleNamespace(room=room), closed)
     room.emit("data_received", _data({"type": "control:end"}))
     assert closed.is_set()
+
+
+def test_end_control_from_a_room_participant_is_dropped():
+    """Only the backend's server-SDK relay (no participant) may end the session: a candidate token can publish
+    data, so a ``control:end`` from any room identity, even an hr- one, is a spoof."""
+    room, closed = _Room(), asyncio.Event()
+    _wire_end_control(SimpleNamespace(room=room), closed)
+    for identity in ("candidate-iv-1", "hr-iv-1"):
+        packet = SimpleNamespace(
+            data=json.dumps({"type": "control:end"}).encode(), participant=SimpleNamespace(identity=identity))
+        room.emit("data_received", packet)
+    assert not closed.is_set()
+    room.emit("data_received", _data({"type": "control:end"}))
+    assert closed.is_set()
+
+
+def test_vietnamese_turn_handling_uses_vad_and_configured_silence():
+    cfg = SessionConfig(interview_id="iv", language="vi", silence_threshold_ms=1500, barge_in=True)
+    opts = _build_turn_handling(cfg)
+    assert opts["turn_detection"] == "vad"
+    assert opts["endpointing"]["min_delay"] == 1.5
+    assert opts["interruption"]["enabled"] is True
+    assert opts["preemptive_generation"]["enabled"] is False
+
+
+def test_vietnamese_never_uses_the_multilingual_turn_detector(monkeypatch):
+    """With the plugin available, an English session gets it and a Vietnamese one still gets VAD."""
+    import sys
+
+    class _Model:
+        pass
+
+    monkeypatch.setitem(
+        sys.modules, "livekit.plugins.turn_detector.multilingual", SimpleNamespace(MultilingualModel=_Model))
+    assert isinstance(_build_turn_handling(SessionConfig(interview_id="iv", language="en"))["turn_detection"], _Model)
+    assert _build_turn_handling(SessionConfig(interview_id="iv", language="vi"))["turn_detection"] == "vad"
 
 
 async def test_orchestrator_session_wires_silent_proctoring(monkeypatch):
@@ -782,7 +796,7 @@ async def test_orchestrator_path_reports_playout(monkeypatch):
 
 async def test_transcript_record_posts_each_turn_once():
     session, backend = _Session([]), _Backend()
-    record = _wire_transcript(session, backend, "iv-1", TranscriptLog(), None, record_candidate=False)
+    record = _wire_transcript(session, backend, "iv-1", TranscriptLog(), record_candidate=False)
     record("candidate", "em chào anh")
     # the session's own events: the agent line is recorded, the candidate one is not (no duplicate)
     session.emit("conversation_item_added", SimpleNamespace(
@@ -798,94 +812,14 @@ async def test_transcript_record_posts_each_turn_once():
     assert sorted(backend.turns) == [("agent", "chào bạn"), ("candidate", "em chào anh")]
 
 
-async def test_legacy_transcript_still_records_candidate_and_notes_activity():
-    session, backend, noted = _Session([]), _Backend(), []
-    clock = SimpleNamespace(note_activity=lambda: noted.append(1))
-    _wire_transcript(session, backend, "iv-1", TranscriptLog(), clock)
-    session.emit("conversation_item_added", SimpleNamespace(
-        item=SimpleNamespace(role="user", text_content="hi")))
-
-    async def poll() -> None:
-        while not backend.turns:
-            await asyncio.sleep(0.005)
-    await asyncio.wait_for(poll(), WAIT)
-    assert backend.turns == [("candidate", "hi")] and noted == [1]
-
-
 # ---------- settings ----------
 
 def test_settings_defaults():
     s = Settings()
     assert s.orchestrator_url == "http://localhost:8002"
-    assert s.orchestrator_languages == ["vi"]
     assert s.orchestrator_default_level == "junior"
     assert s.orchestrator_max_failures == 3
     assert s.orchestrator_unreachable_s == 60
-    assert s.orchestrator_fallback_legacy is True
-
-
-# ---------- entrypoint branches ----------
-
-class _Stop(Exception):
-    """Raised by the fake prepare_session so the legacy path stops right there."""
-
-
-class _EntryBackend(_Backend):
-    instances: list = []
-
-    def __init__(self, url, service_key: str = "") -> None:
-        # service_key: main's BackendClient takes it for the P14 hr-turn gate.
-        super().__init__()
-        _EntryBackend.instances.append(self)
-
-
-def _entry(monkeypatch, language, *, handled=None, fallback=True):
-    calls = {"prepare": 0, "run": 0}
-
-    async def prepare(metadata, fetch):
-        calls["prepare"] += 1
-        raise _Stop
-
-    async def run(ctx, metadata, backend):
-        calls["run"] += 1
-        return handled
-
-    _EntryBackend.instances = []
-    monkeypatch.setattr(agent_mod, "BackendClient", _EntryBackend)
-    monkeypatch.setattr(agent_mod, "prepare_session", prepare)
-    monkeypatch.setattr(agent_mod, "_run_orchestrator_session", run)
-    monkeypatch.setattr(agent_mod.settings, "orchestrator_fallback_legacy", fallback)
-    config = {"language": language} if language else {}
-    ctx = SimpleNamespace(job=SimpleNamespace(
-        metadata=json.dumps({"interview_id": "iv-1", "config": config})))
-    return ctx, calls
-
-
-async def test_entrypoint_english_uses_the_legacy_path(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "en", handled=True)
-    with pytest.raises(_Stop):
-        await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 1, "run": 0}
-
-
-async def test_entrypoint_vi_handled_returns_without_legacy(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "vi", handled=True)
-    await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 0, "run": 1}
-
-
-async def test_entrypoint_vi_unavailable_falls_back_to_legacy(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "vi", handled=False)
-    with pytest.raises(_Stop):
-        await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 1, "run": 1}
-
-
-async def test_entrypoint_vi_unavailable_without_fallback_ends_the_interview(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "vi", handled=False, fallback=False)
-    await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 0, "run": 1}
-    assert _EntryBackend.instances[0].ended == ["iv-1"]
 
 
 # ---------- the server-driven end survives a close mid-goodbye (R21) ----------
@@ -1062,15 +996,6 @@ async def test_stt_node_reports_an_empty_segment_once_and_kept_text(monkeypatch)
     out = [e async for e in voice.stt_node(None, None)]
     assert empties == [1] and texts == [1]
     assert len(out) == 5  # all but the hallucinated final still pass
-
-
-def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator():
-    # The v1 dispatch carries no session language: an English session must never reach it that way.
-    with pytest.raises(ValueError, match="orchestrator_languages"):
-        Settings(orchestrator_languages=["vi", "en"])
-    with pytest.raises(ValueError, match="orchestrator_languages"):
-        Settings(orchestrator_languages=["vi", "fr"])
-    assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
 
 
 # ---------- the room mirror (ui:progress to all, ui:hr_questions to HR only) ----------
@@ -2112,9 +2037,8 @@ async def test_proctoring_through_the_real_orchestrator_wiring_is_silent_and_pus
     gets the checkpoints; the candidate hears nothing, the session is not ended, nothing is muted.
 
     6 high ``tab_switch`` signals (more than the old limit of 5 that used to end the interview), one ``info`` signal
-    and one high signal from a candidate identity (spoofed, dropped). The legacy ``entrypoint`` path is pinned
-    by the signature and source check in ``test_proctoring_silent.py`` and by the wiring having no session
-    parameter; a full legacy rig (prepare_session, agent, AgentSession) is not worth its cost here.
+    and one high signal from a candidate identity (spoofed, dropped). The signature and source check in
+    ``test_proctoring_silent.py`` pins the wiring call.
     """
     rig = _Rig(monkeypatch)
     rig.ctx.job = SimpleNamespace(

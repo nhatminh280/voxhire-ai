@@ -44,7 +44,7 @@ from app.schemas.plan import (
     PlanRequest,
 )
 
-# Same layout rule as app/agents/interview/lifecycle.py: the fixtures sit in
+# The fixtures sit in
 # <repo>/ai-services/mock (in the image: /app/mock, app package at /app/app).
 _MOCK_DIR = Path(__file__).resolve().parents[4] / "mock"
 

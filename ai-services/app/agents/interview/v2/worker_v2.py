@@ -106,6 +106,12 @@ def reject_v2_job(ctx: Any, metadata: dict) -> None:
     _end_job(ctx, "v2 dispatch without the v2 contract")
 
 
+def reject_job_without_session(ctx: Any) -> None:
+    """A dispatch without ``session_id`` (the v1 ``interview_id`` path or a console run): end the job, say nothing."""
+    logger.error("dispatch carries no session_id: only the v2 contract is supported, ending the job")
+    _end_job(ctx, "dispatch without session_id")
+
+
 async def _first_view(client: Any, sid: str) -> dict:
     """``GET /sessions/{id}``: two attempts, then ``OrchestratorUnavailable`` (class and status only in the message)."""
     last: Exception | None = None

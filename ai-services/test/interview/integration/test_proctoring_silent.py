@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.interview.legacy import session as legacy_session
 from app.agents.interview.room import wiring as wiring_mod
 from app.agents.interview.room.wiring import _wire_proctoring
 from app.agents.interview.voice import session as voice_session
@@ -179,11 +178,8 @@ async def test_many_episodes_never_end_the_session(via):
     assert len(rig.room.of_type("ui:proctor_checkpoint")) == n
 
 
-def test_both_entrypoints_wire_the_same_silent_signature():
-    # the legacy path (run_legacy_session) and the Orchestrator path (_run_orchestrator_session) call it the same way
-    legacy = inspect.getsource(legacy_session.run_legacy_session)
+def test_the_orchestrator_path_wires_the_silent_signature():
     orch = inspect.getsource(voice_session._run_orchestrator_session)
-    assert "_wire_proctoring(ctx, closed, backend, config.interview_id)" in legacy
     assert "_wire_proctoring(ctx, closed, backend, interview_id)" in orch
     assert list(inspect.signature(_wire_proctoring).parameters) == [
         "ctx", "closed", "backend", "interview_id",

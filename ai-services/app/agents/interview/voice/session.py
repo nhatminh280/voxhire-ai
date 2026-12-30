@@ -367,7 +367,7 @@ async def _run_orchestrator_session(
     # The pacing clock is legacy-only: the Orchestrator owns timing. The session does not add
     # the candidate's turn to its chat context (no LLM), so on_turn records it itself.
     record = _wire_transcript(
-        session, backend, interview_id, TranscriptLog(), None, record_candidate=False
+        session, backend, interview_id, TranscriptLog(), record_candidate=False
     )  # v2: backend None, nothing is flushed (the Orchestrator keeps the transcript)
 
     async def on_turn(text: str, asr: list[dict] | None = None, ref: str | None = None) -> None:
