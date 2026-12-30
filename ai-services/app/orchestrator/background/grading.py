@@ -335,7 +335,7 @@ def _ready(status: str, lease_until: float | None, now: float) -> bool:
 
 def _evidence(stored: Any) -> SessionEvidence | None:
     """The stored evidence, or ``None`` when it no longer reads as ``SessionEvidence`` (it was queued under an older
-    contract): one such row must not break the claim of its batch (final review I1)."""
+    contract): one such row must not break the claim of its batch."""
     try:
         return SessionEvidence.model_validate(stored)
     except ValidationError:

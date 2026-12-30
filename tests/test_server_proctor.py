@@ -476,7 +476,7 @@ def test_report_not_delayed(env, monkeypatch, risk_jobs):
     sv.run_post_session(sid)
     # run_post_session has returned: the report is stored and published, the job is only handed to a thread
     assert order[0] == "report_ready" and order.index("report_ready") < order.index("thread_start")
-    assert risk_jobs == [sid]  # the risk brain (#33) is asked in its own job, after the grading's commit
+    assert risk_jobs == [sid]  # the risk brain is asked in its own job, after the grading's commit
     assert proctor_ran == [] and env.bridge.calls == []
     s = env.session(sid)
     assert s.status == "done" and s.report is not None

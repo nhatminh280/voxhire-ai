@@ -996,7 +996,7 @@ def test_answer_with_la_gi_in_the_middle_is_content_not_a_question_back():
 
 
 def test_silence_after_the_reask_with_no_content_moves_on_as_no_answer():  # ruling 4 (D5), quota branch
-    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), "nudge", answer="data file")  # nudge first (final fix)
+    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), "nudge", answer="data file")  # nudge first
     d = decide(ctx, "qa_silence", R7)
     assert _text(d) == UNKNOWN_ACK + Q1
     assert d.reply.log.move == "no_answer" and d.reply.log.main_index == 1
@@ -1165,7 +1165,7 @@ def test_lower_with_the_free_note_is_not_the_chance_so_a_thin_answer_is_reasked(
 
 
 def test_asking_to_repeat_after_the_free_lower_goes_to_the_model():  # (b), updated: was answer_reask
-    # final review I1: asking back is never penalised, so the model answers (free) and the chance stays unspent
+    # asking back is never penalised, so the model answers (free) and the chance stays unspent
     d = decide(_after_question_back(("lower", GEN, NOTE), said=REPEAT), "qa_answer", R7)
     assert isinstance(d, Generate)
 

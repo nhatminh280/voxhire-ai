@@ -1,4 +1,4 @@
-"""The risk brain adapter (#33): what the backend sends to ai-services POST /api/v1/bridge/integrity, when it asks (after
+"""The risk brain adapter: what the backend sends to ai-services POST /api/v1/bridge/integrity, when it asks (after
 the commit, never under a row lock), what it stores, the counts the brain also drops, the roll-up, the OA focus marks and
 the review fixes (bulk dismiss keeps a confirmation, reviewed_by). Plain pytest on SQLite (the `env` fixture of
 test_server_proctor.py), httpx.post replaced, no network. Run from the repo root:

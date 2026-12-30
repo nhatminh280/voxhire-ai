@@ -118,7 +118,7 @@ def test_policy_path_follows_the_quota(spec):
     for c in spec["cases"]:
         d = decide(run.build_context(spec, c), "qa_answer", R7)
         used = run.followups_counted_at_head(c)
-        if c["id"] == "ab3_tu_soan_quota2":  # final review I1: an ask-back with free replies left reaches the model
+        if c["id"] == "ab3_tu_soan_quota2":  # an ask-back with free replies left reaches the model
             assert isinstance(d, Generate)
             continue
         if c["id"] == "ab6_la_gi_roi_tra_loi_mong":  # free lower is no chance: the code re-asks the main question

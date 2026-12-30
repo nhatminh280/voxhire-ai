@@ -431,7 +431,7 @@ def _with_code_reviews(
     client: LlmClient, evidence: SessionEvidence, contract: EvaluationContract, deadline_at: float | None,
     enabled: bool | None,
 ) -> EvaluationContract:
-    """``contract`` with the Inspector's per-problem code review (#78) of an OA session, when ``ORCH_CODE_REVIEW`` is on
+    """``contract`` with the Inspector's per-problem code review of an OA session, when ``ORCH_CODE_REVIEW`` is on
     (``enabled`` None reads it). Only ``code_reviews`` is added: every score, the overall and the recommendation stay as
     they are. The reviews (all problems at once) end within ``ORCH_CODE_REVIEW_BUDGET_S`` from here and never past
     ``deadline_at``, so the grade waits at most that long; with less time left they are skipped. Any failure, a bad
@@ -532,7 +532,7 @@ class LiveInspector:
         # How long one ``evaluate_session`` may take in all, set by the caller from its own deadline (the grading
         # loop's attempt watchdog, the bridge route's timeout). None: never grade twice.
         self._regrade_deadline_s = regrade_deadline_s
-        # The OA code review (#78): None reads ``ORCH_CODE_REVIEW`` at each OA grade (on by default); tests pass a bool.
+        # The OA code review: None reads ``ORCH_CODE_REVIEW`` at each OA grade (on by default); tests pass a bool.
         self._code_review = code_review
 
     def evaluate(self, inp: InspectorInput) -> EvaluationContract:

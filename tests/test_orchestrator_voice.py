@@ -256,7 +256,7 @@ def test_candidate_view_hides_hr_only_fields():
                  "timer_warning": None}
 
 
-# ─── report v2 → team report (#17) ───────────────────────────────────────────
+# ─── report v2 → team report ───────────────────────────────────────────
 
 REPORT_V2 = {
     "report_version": "2", "report_type": "screening", "transcript_source": "live", "complete": True,

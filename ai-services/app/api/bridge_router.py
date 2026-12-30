@@ -42,7 +42,7 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
-# The OA code review (#78) runs after the OA report is written (a background job); the backend waits 120 s, every
+# The OA code review runs after the OA report is written (a background job); the backend waits 120 s, every
 # review call ends 100 s after submit (agents/bridge/code_review.py), so a 503 comes before the backend gives up.
 CODE_REVIEW_TIMEOUT_S = 110.0
 # Its own pool: a review must never queue behind a screening grade, nor hold the follow-ups' default executor
@@ -217,7 +217,7 @@ async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
 
 @router.post("/code-review", response_model=None)
 async def code_review(body: CodeReviewIn) -> Any:
-    """The Inspector's review of each OA coding task with code (#78); it never changes a score.
+    """The Inspector's review of each OA coding task with code; it never changes a score.
 
     200 ``{"prompt_version", "reviews": [...]}`` (a task whose review failed is left out); 204 when there is nothing to
     review (no task with code, ``ORCH_CODE_REVIEW`` off, or the mock LLM provider); 503 on any failure or timeout (the

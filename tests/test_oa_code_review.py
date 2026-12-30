@@ -1,4 +1,4 @@
-"""OA code review (#78): after the OA report is written, a background job asks the AI bridge to review each task's code
+"""OA code review: after the OA report is written, a background job asks the AI bridge to review each task's code
 and stores the review next to the task in the report. The runner's score stays the number of record: no score, verdict
 hint, item or competency changes, and a failed or slow review leaves the report as it was.
 

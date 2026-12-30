@@ -1908,7 +1908,7 @@ async def test_on_lost_not_called_when_finals_are_delivered_stepped_over_or_clea
 
 
 async def test_speech_open_follows_the_stt_stream_segment(monkeypatch):
-    """R4c (final review I2): open from the stream's START to its END; a lost END stops counting after
+    """R4c: open from the stream's START to its END; a lost END stops counting after
     _OPEN_SPEECH_MAX_S."""
     voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
     assert voice.speech_open() is False

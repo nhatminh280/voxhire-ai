@@ -36,7 +36,7 @@ ANSWERS_QUESTION_NOTE = "answers_candidate_question"
 FREE_ANSWERS_PER_MAIN = 2
 # Q2: fewer words than this since the main question is "no content yet" (tune after a real run).
 THIN_ANSWER_WORDS = 12
-# D4: the one extra chance of a main question is the re-ask, or a `lower` the model chose (final fix);
+# D4: the one extra chance of a main question is the re-ask, or a `lower` the model chose;
 # KL: or the encouragement said on the first "không biết" (design 25/11: one or the other, never both)
 ENCOURAGE_MOVE = "encourage_unknown"
 CHANCE_MOVES = frozenset({"answer_reask", "lower", ENCOURAGE_MOVE})

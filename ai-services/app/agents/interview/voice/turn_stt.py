@@ -23,7 +23,7 @@ logger = logging.getLogger("interview-agent")
 
 MAX_TURN_AUDIO_S = 90.0  # a longer turn is not re-transcribed and its audio is no longer kept
 MIN_SEGMENTS = 2  # a one-segment turn has nothing to join: its fragment is already the whole turn
-# ... unless it is long: the prompted STT then still beats the plain segment STT (controller ruling, final review 20/11)
+# ... unless it is long: the prompted STT then still beats the plain segment STT
 MIN_SINGLE_SEGMENT_S = 4.0
 RATE_LIMIT_PAUSE_S = 60.0  # after a 429 the whole turn stops this long: its requests share the segments' rate limit
 _EPS = 1e-6

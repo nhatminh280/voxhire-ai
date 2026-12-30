@@ -46,7 +46,7 @@ class _Row:
 
     @property
     def counted(self) -> bool:
-        """Vào dòng tổng gộp và đếm pass / fail: có báo cáo dùng được VÀ báo cáo còn mới (#42)."""
+        """Vào dòng tổng gộp và đếm pass / fail: có báo cáo dùng được VÀ báo cáo còn mới."""
         return self.report is not None and not self.stale
 
 
@@ -105,13 +105,13 @@ def _n_stale(rows: list[_Row]) -> int:
 
 
 def _tally(rows: list[_Row]) -> str:
-    """"pass N, fail M, báo cáo cũ K": pass / fail chỉ tính báo cáo còn mới; báo cáo cũ đếm riêng (#42)."""
+    """"pass N, fail M, báo cáo cũ K": pass / fail chỉ tính báo cáo còn mới; báo cáo cũ đếm riêng."""
     passed, failed = (sum(r.counted and r.outcome == o for r in rows) for o in ("pass", "fail"))
     return f"pass {passed}, fail {failed}, báo cáo cũ {_n_stale(rows)}"
 
 
 def _stale_note(rows: list[_Row]) -> str:
-    """Dòng chú dưới bảng khi có báo cáo cũ bị loại khỏi dòng tổng (#42); rỗng khi không có."""
+    """Dòng chú dưới bảng khi có báo cáo cũ bị loại khỏi dòng tổng; rỗng khi không có."""
     stale = [r.pid for r in rows if r.report is not None and r.stale]
     return f"\nDòng Tổng không gồm {len(stale)} báo cáo cũ ({', '.join(stale)}): kiểm định lại bài để đưa vào.\n" if stale else ""
 
@@ -170,7 +170,7 @@ def _kill(rows: list[_Row]) -> str:
             "bo": (k.baseline_original.killed, k.baseline_original.denominator), "bg": (k.baseline_generated.killed, k.baseline_generated.denominator),
             "fin": (k.killed, k.denominator),
         }  # fmt: skip
-        if r.counted:  # báo cáo cũ hiện dòng riêng của nó nhưng không vào dòng tổng (#42)
+        if r.counted:  # báo cáo cũ hiện dòng riêng của nó nhưng không vào dòng tổng
             for lst, key in ((r0, "r0"), (bo, "bo"), (bg, "bg"), (fin, "fin")):
                 if pairs[key] is not None:
                     lst.append(pairs[key])
@@ -236,7 +236,7 @@ def _capacity(rows: list[_Row]) -> str:
             continue
         values = [c.tests, c.body_bytes / 1024**2, c.body_values, c.expected_values, c.exam_worst_case_ms.get("python"), c.exam_worst_case_ms.get("javascript")]
         body.append([r.pid, *(DASH if v is None else (f"{v:.2f}" if i == 1 else str(v)) for i, v in enumerate(values))])
-        if r.counted:  # báo cáo cũ có dòng riêng, không vào hàng "Lớn nhất" (#42)
+        if r.counted:  # báo cáo cũ có dòng riêng, không vào hàng "Lớn nhất"
             ceiling = c.max_exam_worst_case_ms
             for column, v in zip(pooled, values):
                 if v is not None:

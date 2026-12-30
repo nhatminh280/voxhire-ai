@@ -1,4 +1,4 @@
-"""AI candidate ranking per position (#89): a suggestion for the HR overview's "top candidates" panel (phase 1), HR's
+"""AI candidate ranking per position: a suggestion for the HR overview's "top candidates" panel (phase 1), HR's
 criteria per position, the full stored ranking and the A/B compare (phase 2).
 
   GET /api/recommendations?position=&k=  ─▶ answer(): the last stored run of the position, never the AI itself

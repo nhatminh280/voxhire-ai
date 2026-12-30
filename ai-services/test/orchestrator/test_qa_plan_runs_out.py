@@ -1,4 +1,4 @@
-"""R5 (final review C1): the plan runs out of main questions with Q&A time left.
+"""R5: the plan runs out of main questions with Q&A time left.
 
 The answer to the last main question may come in fragments. The reply that ends Q&A ("no main left")
 must not open the coding part at once: the FSM waits for the candidate to finish, exactly as for the

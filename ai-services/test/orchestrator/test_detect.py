@@ -69,7 +69,7 @@ def test_admits_unknown_short_only(said, want):
     ("em chưa dùng Kafka, chỉ dùng RabbitMQ", False),
     ("chưa sử dụng ạ, em toàn dùng MySQL", False),
     ("em đã làm rồi, chưa dùng cái này", False),
-    # final review M4: reading / learning outside the phrase is content too
+    # reading / learning outside the phrase is content too
     ("em chưa dùng, em có đọc qua", False),
     ("chưa dùng nhưng em có tìm hiểu", False),
     ("Chưa dùng, em mới đọc tài liệu thôi", False),
@@ -98,7 +98,7 @@ def test_no_experience_reads_decomposed_text_like_composed_text():  # fix round 
     assert no_experience(unicodedata.normalize("NFD", "em dùng rồi, chưa dùng cluster thôi")) is False
 
 
-# final review I2: an audio complaint is about hearing the question, not an admission
+# an audio complaint is about hearing the question, not an admission
 @pytest.mark.parametrize("said", ["em nghe không rõ ạ", "em nghe không rõ lắm", "em không nghe được câu hỏi",
                                   "em nghe chưa rõ ạ", "em nghe không kịp ạ", "em nghe không được ạ"])
 def test_audio_complaint_is_not_an_admission(said):

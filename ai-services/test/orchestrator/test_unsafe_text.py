@@ -1,4 +1,4 @@
-"""Text Postgres ``jsonb`` refuses (final review C1): a NUL character or a lone UTF-16 surrogate in a JD, HR notes,
+"""Text Postgres ``jsonb`` refuses: a NUL character or a lone UTF-16 surrogate in a JD, HR notes,
 code or a webhook body must not stop a session, and a grading job that cannot be queued must not keep a session in
 ``evaluating`` forever.
 

@@ -114,7 +114,7 @@ class CodeSnippet(BaseModel):
 
 
 class ProblemCodeReview(BaseModel):
-    """The Inspector's grounded review of one OA coding problem (#78). Descriptive only: it carries no score and never
+    """The Inspector's grounded review of one OA coding problem. Descriptive only: it carries no score and never
     changes one (the test runner's score is the number of record)."""
 
     problem_id: str
@@ -158,7 +158,7 @@ class EvaluationContract(BaseModel):
     report_markdown: dict[str, str] = Field(default_factory=dict)  # {"vi": ..., "en": ...}
     # v2 screening + ai: a score per asked HR question (does not enter the overall score). Empty for an older result.
     question_scores: list[QuestionScore] = Field(default_factory=list)
-    # v2 oa: the Inspector's code review, one per problem that had code (#78). Never enters a score. Empty when the
+    # v2 oa: the Inspector's code review, one per problem that had code. Never enters a score. Empty when the
     # review is off, failed, or for an older result.
     code_reviews: list[ProblemCodeReview] = Field(default_factory=list)
 

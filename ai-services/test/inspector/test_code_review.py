@@ -1,4 +1,4 @@
-"""OA code review (#78): the quote guard on code, the review shape, and the per-problem calls with a fake LLM."""
+"""OA code review: the quote guard on code, the review shape, and the per-problem calls with a fake LLM."""
 
 from __future__ import annotations
 

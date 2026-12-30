@@ -550,7 +550,7 @@ def oa_overdue(st: dict) -> bool:
 
 def oa_submit(db, s: PhaseSession, auto: bool, if_overdue: bool = False):
     """Grade and submit the OA. if_overdue (the sweeper): only while the deadline read under the lock is still passed, so
-    an HR extend committed while it graded wins (#24); the candidate's submit and HR's finalize always submit."""
+    an HR extend committed while it graded wins; the candidate's submit and HR's finalize always submit."""
     st = dict(s.oa_state or {})
     if st.get("submitted_at"):
         return
@@ -681,8 +681,7 @@ def evidence_ctx(db, s: PhaseSession) -> dict:
 
 def run_post_session(sid: str, wait_s: float = 0):
     """Grade the phase and write its report. Two short transactions with no lock across the LLM call; each run takes the
-    next grading generation (live["grading_gen"]) in the first, and the second writes only while it is still the latest
-    (#23): a run that started earlier, on older evidence, never overwrites a later one's report. A scorecard sent while
+    next grading generation (live["grading_gen"]) in the first, and the second writes only while it is still the latest: a run that started earlier, on older evidence, never overwrites a later one's report. A scorecard sent while
     the phase is being graded sets live["regrade_pending"] (room.put_scorecard): the run that writes grades once more.
     Marked in _PS_ACTIVE while it runs, so the sweeper (restart_stuck_post_sessions) never starts it a second time."""
     with _JOBS_LOCK:
@@ -743,7 +742,7 @@ def _post_session(sid: str, wait_s: float) -> bool:
                 return False
             from_v2 = bool(orch.state_of(s).get("report_v2"))
             if from_v2:
-                # the Inspector's report came through the Orchestrator (#17): rebuilt from it (as it is now, under the
+                # the Inspector's report came through the Orchestrator: rebuilt from it (as it is now, under the
                 # lock), never re-graded here; its integrity part (a proctored Phase 2) is added below
                 rep = orch.team_report(s)
             live = s.live or {}
@@ -757,7 +756,7 @@ def _post_session(sid: str, wait_s: float) -> bool:
                 s.report = rep
                 if rep.get("integrity") is not None or from_v2:  # the fallback report keeps None
                     _refresh_from_live(db, s)
-                review = _keep_code_reviews(s, *reviewed)  # the Inspector's code review (#78) follows when needed
+                review = _keep_code_reviews(s, *reviewed)  # the Inspector's code review follows when needed
                 again = bool(live.get("regrade_pending"))  # a scorecard came while this run graded: once more
                 if again:
                     s.live = {**live, "regrade_pending": False}
@@ -1286,7 +1285,7 @@ def _refresh_report_integrity(db, s: PhaseSession, server_checking: bool, not_ch
     return True
 
 
-# ─── risk brain (#33): ai-services POST /api/v1/bridge/integrity, after the commit, never under a row lock ────────────
+# ─── risk brain: ai-services POST /api/v1/bridge/integrity, after the commit, never under a row lock ────────────
 #
 #   any integrity refresh (grading write, HR review, server check finish, voice report) ─commit─▶ run_risk(sid) thread
 #     read: risk_request(evidence as committed) ─▶ evaluator.risk (3 s) ─▶ lock the session row alone ─▶ same request?
@@ -1653,7 +1652,7 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 #   alone (`case=False`), re-read what they check and change under the lock, and never take the case row after it (the
 #   risk job's report write, run_risk, is one: it asks the brain with no lock held, then locks the session row alone);
 #   writers of the case row only (roll-up, decisions) lock nothing else; the scorecard PUT writes the case row and, while
-#   the phase is graded, the session's live["regrade_pending"] (#23): it takes 1 then 2 with lock_session.
+#   the phase is graded, the session's live["regrade_pending"]: it takes 1 then 2 with lock_session.
 # - Phase 2 by voice (orchestrator.py): the webhooks lock the session row alone, or for a report (cases.changed_at)
 #   case then session with lock_session; the voice routes and the catch-up lock the session row alone and make their
 #   Orchestrator / LiveKit calls with no row lock (orchestrator.outside_row_lock), one writer of a phase at a time
@@ -1880,7 +1879,7 @@ def run_rollup(case_id: str):
 
 def _rollup_pass(case_id: str):
     """One roll-up write. The input is read again at the write, and a pass made from an older input does it again
-    (ROLLUP_TRIES in all), so the slower LLM call of an older input never overwrites a newer roll-up (#33)."""
+    (ROLLUP_TRIES in all), so the slower LLM call of an older input never overwrites a newer roll-up."""
     try:
         with db_session() as db:
             c = db.get(Case, case_id)

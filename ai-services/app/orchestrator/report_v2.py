@@ -138,7 +138,7 @@ def column_check(evaluation: EvaluationContract, evidence: SessionEvidence) -> t
     it assessed that count (assessed, and weighted above 0 when the session has weights, ``_counted_columns``). A result
     with an unknown name or no counted assessed column would turn into an ``overall`` of 0 and a silent
     ``strong_no_hire`` (``_criteria`` keys by exact name), or into a verdict decided by a column the session does not
-    weigh, so the grading loop refuses it (``bad_result``, final review I2, review I1)."""
+    weigh, so the grading loop refuses it (``bad_result``)."""
     counted = _counted_columns(evidence)
     names = [str(getattr(c.name, "value", c.name)) for c in evaluation.scorecard.competencies]
     unknown = sum(1 for name in names if name not in COLUMNS)
@@ -184,7 +184,7 @@ def _question_fields(row: QuestionScore | None, evidence: SessionEvidence) -> di
 
 
 def _code_reviews(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, dict[str, Any]]:
-    """The Inspector's code review (#78) per problem id of an oa session: the first review of a problem that is in the
+    """The Inspector's code review per problem id of an oa session: the first review of a problem that is in the
     evidence and has code. Descriptive only (``ai_review`` next to the judge result): no score reads it."""
     if evidence.session_type != "oa":
         return {}

@@ -53,7 +53,7 @@ class Settings:
     BACKEND_WEBHOOK_KEY: str = _env("BACKEND_WEBHOOK_KEY", "")  # the Orchestrator signs its webhooks with it
     AGENT_NAME: str = _env("AGENT_NAME", "")  # the voice worker's LiveKit agent_name (explicit dispatch)
     # Phase 2 (screening) is proctored like Phase 1/3 (browser detectors, server video check, the worker's marks): SOW Q2
-    # changed on 29/11 (#28). 0 = Phase 2 is never proctored, as before. services.proctored() is the one reader.
+    # changed on 29/11. 0 = Phase 2 is never proctored, as before. services.proctored() is the one reader.
     P2_PROCTORING: bool = _env("P2_PROCTORING", "1") == "1"
     # 1 = a mailed link asks for a one-time code sent to the same address before it opens anything (entry_code.py)
     LINK_OTP: bool = _env("LINK_OTP", "0") == "1"

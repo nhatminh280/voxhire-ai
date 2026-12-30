@@ -16,7 +16,7 @@ def strict_locks(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def risk_jobs(monkeypatch):
-    """The risk brain's job (#33) starts in a thread at every commit that refreshed a report's integrity part; here it is
+    """The risk brain's job starts in a thread at every commit that refreshed a report's integrity part; here it is
     only recorded (no thread hitting a fake bridge behind a test's back). A test that wants it calls sv.run_risk."""
     from backend.app import services as sv
     started: list[str] = []
@@ -36,7 +36,7 @@ def live_risk_pokes(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def code_review_jobs(monkeypatch):
-    """The OA code review (#78) starts in a thread after each OA report written with AI assistance; here it is only
+    """The OA code review starts in a thread after each OA report written with AI assistance; here it is only
     recorded. tests/test_oa_code_review.py calls sv.run_code_review itself."""
     from backend.app import services as sv
     started: list[str] = []

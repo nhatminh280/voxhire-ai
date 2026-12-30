@@ -404,7 +404,7 @@ def extract(name: str, problem_id: str, data_dir: Path, *, problems_root: "Path 
         },
     }  # fmt: skip
     _dump_json(work / "meta.json", meta)
-    meta_sha = hashlib.sha256((work / "meta.json").read_bytes()).hexdigest()  # khoá meta.json như mọi file nguồn khác (#29)
+    meta_sha = hashlib.sha256((work / "meta.json").read_bytes()).hexdigest()  # khoá meta.json như mọi file nguồn khác
 
     lock = SourceLock(
         dataset=DATASET, revision=REVISION, license=LICENSE, split=split, file=path.name, file_sha256=file_sha, name=name, problem_id=problem_id,
