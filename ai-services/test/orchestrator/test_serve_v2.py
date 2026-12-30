@@ -644,11 +644,22 @@ def test_main_gives_the_grader_loop_its_inspector_through_inspector_for_grading(
         monkeypatch.delenv(name, raising=False)
     for name, value in ENV_V2.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setenv("BACKEND_WEBHOOK_URL", "http://be.invalid/hook")  # so main() builds the delivery loop
+    monkeypatch.setenv("BACKEND_WEBHOOK_KEY", "k")
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)  # never read a real .env in tests
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)  # build the app, do not serve
     monkeypatch.setattr(session_ports, "live_session_ports", broken_ports)
     monkeypatch.setattr(serve, "GraderLoop", RecordingLoop)
+    real_build_app = serve.build_app
+
+    def recording_build_app(*args, **kw):
+        seen["build_kwargs"] = kw
+        return real_build_app(*args, **kw)
+
+    monkeypatch.setattr(serve, "build_app", recording_build_app)
     serve.main()
+    assert seen["build_kwargs"].get("sender") is not None  # the webhook delivery loop is wired
+    assert seen["build_kwargs"].get("grader") is not None  # the grading loop is wired
     with pytest.raises(ProviderUnavailable) as info:
         seen["inspector"]()
     assert isinstance(info.value.__cause__, LlmConfigError)

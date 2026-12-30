@@ -84,8 +84,8 @@ LiveKit dispatch metadata: { session_id, config }   (a dispatch without session_
 ```
 
 v2 is the only contract between the worker and the Orchestrator. Leave `ORCHESTRATOR_CONTRACT` unset
-(or set it to `v2`, as `docker-compose.yml` does); any other value, `v1` included, makes the worker and the
-Orchestrator refuse to start. The worker also needs `ORCH_KEY_WORKER`.
+(or set it to `v2`, as `docker-compose.yml` does); any other value, `v1` included, makes the Orchestrator refuse to start,
+and the worker too when the value is in the process environment (a value only in `.env` is ignored by the worker). The worker also needs `ORCH_KEY_WORKER`.
 
 ## REST API
 

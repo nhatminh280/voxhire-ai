@@ -118,7 +118,7 @@ Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè b�
 
 ### Orchestrator không gọi được
 
-Hợp đồng duy nhất là v2: `ORCHESTRATOR_CONTRACT` để trống hoặc `v2`; giá trị khác (kể cả `v1`) làm server và worker không khởi động. Không còn công tắc ngôn ngữ và không còn luồng cũ để quay về: buổi
+Hợp đồng duy nhất là v2: `ORCHESTRATOR_CONTRACT` để trống hoặc `v2`; giá trị khác (kể cả `v1`) làm server không khởi động; worker cũng vậy khi giá trị nằm trong môi trường của tiến trình (chỉ có trong `.env` thì worker bỏ qua). Không còn công tắc ngôn ngữ và không còn luồng cũ để quay về: buổi
 nào cũng đi qua Orchestrator. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`
 (trả lời xin lỗi cho các lượt lỗi, rồi kết thúc buổi).
 

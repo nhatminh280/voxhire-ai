@@ -1,8 +1,8 @@
 """Temporary glue between VoxHire's backend and the Orchestrator (lát 1).
 
 Every block is a stand-in for something the team will build (requirements in
-docs/orchestrator/hop-dong-api.md section 8, the K1–K4 table in section 9); delete the block when its requirement lands. Only ``serve.py`` imports this module
-(and only with ``ORCHESTRATOR_VOXHIRE_GLUE=1``); the FSM never knows the glue exists.
+docs/orchestrator/hop-dong-api.md section 8, the K1–K4 table in section 9); delete the block when its requirement lands. Only tests and
+``scripts/smoke_lat1_headless.py`` import this module (the server no longer does); the FSM never knows the glue exists.
 """
 
 from __future__ import annotations
