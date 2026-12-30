@@ -44,7 +44,7 @@ export function cleanDocText(raw) {
 // A PDF whose pages give (almost) no text is a scan without a text layer: HR has to paste the text by hand.
 export const looksScanned = (text, pages) => String(text || '').replace(/\s/g, '').length < Math.max(20, 10 * (pages || 1))
 
-export const DOC_ERRORS = ['too_large', 'unsupported', 'old_word', 'scanned', 'empty', 'encrypted']
+const DOC_ERRORS = ['too_large', 'unsupported', 'old_word', 'scanned', 'empty', 'encrypted']
 
 // The message HR sees when a file cannot be read (the error codes readDoc.js throws), in the language of `t`
 // (the words are t('hr.docError.<code>')).

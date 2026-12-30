@@ -24,7 +24,7 @@ export function useLookup(email, phone, excludeCase) {
   return res
 }
 
-export function DuplicateModal({ lookup, onSame, onDifferent, onCancel }) {
+function DuplicateModal({ lookup, onSame, onDifferent, onCancel }) {
   const { t } = useT()
   const [mode, setMode] = useState('choose')
   const [reason, setReason] = useState('')

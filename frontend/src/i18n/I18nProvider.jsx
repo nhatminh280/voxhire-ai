@@ -47,7 +47,7 @@ export function LangToggle() {
 // Candidate pages: the UI follows the candidate's pick for this session, else the case language, else the browser.
 // Never writes vx_lang (that key is the HR / interviewer preference).
 const overrideKey = (sid) => `vx_lang_c_${sid}`
-export const candidateOverride = (sid) => { try { return sessionStorage.getItem(overrideKey(sid)) } catch { return null } }
+const candidateOverride = (sid) => { try { return sessionStorage.getItem(overrideKey(sid)) } catch { return null } }
 
 export function useCaseLang(caseLang, sid) {
   const { setLang } = useT()
