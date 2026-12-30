@@ -87,7 +87,8 @@ LiveKit dispatch metadata: { session_id, config }   (a dispatch without session_
      answers; each candidate turn goes to the Orchestrator as an event and comes back as actions
      (say a line, end the session, ...)
   -> online assessment and observed sessions run silently: ticks and proctoring signals only
-  -> proctoring signals go to the Orchestrator, which decides what HR sees
+  -> high proctoring signals become marks, shown live to HR and sent to the Orchestrator;
+     the candidate hears nothing
 ```
 
 The worker needs `ORCHESTRATOR_CONTRACT=v2` (as in `docker-compose.yml`); with any other value it

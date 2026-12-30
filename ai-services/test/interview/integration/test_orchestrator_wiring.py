@@ -622,6 +622,19 @@ def test_vietnamese_turn_handling_uses_vad_and_configured_silence():
     assert opts["preemptive_generation"]["enabled"] is False
 
 
+def test_vietnamese_never_uses_the_multilingual_turn_detector(monkeypatch):
+    """With the plugin available, an English session gets it and a Vietnamese one still gets VAD."""
+    import sys
+
+    class _Model:
+        pass
+
+    monkeypatch.setitem(
+        sys.modules, "livekit.plugins.turn_detector.multilingual", SimpleNamespace(MultilingualModel=_Model))
+    assert isinstance(_build_turn_handling(SessionConfig(interview_id="iv", language="en"))["turn_detection"], _Model)
+    assert _build_turn_handling(SessionConfig(interview_id="iv", language="vi"))["turn_detection"] == "vad"
+
+
 async def test_orchestrator_session_wires_silent_proctoring(monkeypatch):
     rig = _Rig(monkeypatch)
     seen: dict = {}
