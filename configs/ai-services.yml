@@ -14,7 +14,7 @@ ai-services:
   mcp_host: "0.0.0.0"
   mcp_port: 8001
 
-  # Planning Agent provider. OPENAI_API_KEY is env-only ("local" for vLLM).
+  # LLM endpoint for every purpose of the factory (OpenAI-compatible). OPENAI_API_KEY is env-only ("local" for vLLM).
   openai_base_url: "http://localhost:8100/v1"
   # LLM provider for the single factory (P2): vllm | glm-api | mock. Default
   # stays vllm on main; a glm-api deploy activates via LLM_PROVIDER=glm-api
@@ -25,30 +25,20 @@ ai-services:
   # with zero LLM reachability — demo/CI mode; the voice path does not run
   # under mock.
   llm_provider: "vllm"
+  # ``planning_model`` is still the fallback model of the other purposes (coding_assistant, inspector, hr_assist).
+  # The ``planning`` / ``analyst`` purposes and their knobs below were only called by the Planning Agent, removed in the
+  # v1 cleanup (slice 6); nothing calls them now (CV analysis uses configs/llm.toml).
   planning_model: "Qwen/Qwen3-8B-AWQ"
   planning_temperature: 0.4
-  # Cap output so each call stays bounded, and give a slow-but-progressing call room
-  # to finish (75s) instead of being killed early and retried from zero — these
-  # were tuned against a slow hosted gateway and stay safe on local vLLM.
-  # Giá trị gồm cả chỗ cho token suy nghĩ của Qwen3 (dùng chung giới hạn); 1536 đã làm JSON bị cắt (chạy thật 07/11).
   planning_max_tokens: 4096
-  planning_request_timeout: 75
-  # Analyst step (CV+JD → structured grounding facts). Routed separately so a
-  # STRONGER chat model can do the deep reading while the planning model still
-  # writes the briefs. Empty → falls back to planning_model. Put a beefier chat
-  # model here if one is available; otherwise leave empty (we still gain from the richer
-  # prompt + deterministic competency math).
   planning_analyst_model: ""
-  # Analyst output is flat JSON with short evidence quotes.
-  # Giá trị gồm cả chỗ cho token suy nghĩ của Qwen3; 1100 quá chặt khi bật suy nghĩ (chạy thật 07/11).
   planning_analyst_max_tokens: 3072
 
   # Assignment Agent provider (dedicated knobs, same provider as planning).
   assignment_model: "Qwen/Qwen3-8B-AWQ"
   assignment_temperature: 0.4
   assignment_max_tokens: 8192
-  # Coding Assistant model (candidate-facing code helper). Same provider as the
-  # planning agent. Empty → falls back to planning_model.
+  # Coding Assistant model (candidate-facing code helper). Empty → falls back to planning_model.
   coding_assistant_model: "Qwen/Qwen3-8B-AWQ"
   coding_assistant_temperature: 0.3
   coding_assistant_max_tokens: 2048

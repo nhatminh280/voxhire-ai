@@ -1,11 +1,10 @@
 # Architecture — Planning Agent
 
-> **Outdated in parts.** This document describes an earlier design where the Planning
-> Agent returned a single JSON `InterviewPlan` with structured topics. The current agent
-> produces three markdown briefs in sequence after a two-layer grounding step — see the
-> module docstring of `app/agents/planning/agent.py` and `app/skills/interview-planning/SKILL.md`.
-> The REST routes `POST /api/v1/planning/plan` and `/refine` were removed (#70 A1): the
-> backend never called them. `run_planning_agent` stays as an in-process entry point.
+> **Retired design.** The full Planning Agent this document describes (grounding tools, briefs, refine, HR
+> checklist) was removed from the code in the v1 cleanup (slice 6): `app/agents/planning/agent.py`,
+> `hr_config.py`, `sections.py` and the `jd_analysis` / `interview_planning` skills are gone, and the REST routes
+> were removed earlier (#70 A1). What remains of `app/agents/planning/` is CV analysis (`cv_analysis.py`) and
+> question suggestions (`suggest.py`); see `ai-services/README.md`. Read the rest as history.
 
 > **Audience:** engineers and AI assistants who need to understand the Planning
 > Agent end-to-end before reading, changing, or extending it. This document is

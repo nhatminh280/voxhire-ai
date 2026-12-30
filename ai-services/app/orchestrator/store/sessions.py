@@ -47,7 +47,6 @@ from app.contracts import (
     SlowJob,
     TranscriptTurn,
     TurnPart,
-    Variant,
     clean_asr,
     session_body_hash,
 )
@@ -74,22 +73,17 @@ from app.orchestrator.store.v2_build import context_from_spec
 
 logger = logging.getLogger("app.orchestrator.sessions")
 
-# The Planning Agent's CV analysis: called as ``(interview_id, request)`` in a worker thread, ``None`` when it has no plan.
+# The CV analysis (``app.agents.planning.cv_analysis``): called as ``(interview_id, request)`` in a worker thread, ``None`` when it has no plan.
 CvAnalyzer = Callable[[str, InterviewRequest], PlanContract | None]
 
 PortsFactory = Callable[[], Ports]
-# Glue hooks (K3, K4); both run in the event loop, so they must not block.
-EventHook = Callable[[InterviewContext, dict], list[dict]]  # ctx after the event, the event -> next events
-ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx, all actions -> kept actions
 
-_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file
-_REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a checkpoint thread and an old report file
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
 _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it
 _GRADED_STATES = frozenset({S.evaluating, S.completed})  # a pending grading job elsewhere (failed, canceled) is left
 # Events the backend sends (the worker never does): the backend cannot speak, so what they make the
-# FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
-# the glue adds inside a worker's call stays worker-delivered.
+# FSM do waits in the outbox until the worker's next call (used when a call has no explicit ``caller``).
 BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
                             "code_run", "signal_received", "hr_decision", "review_submitted",
                             "hr_question_added", "candidate_rejoin_started", "judge_result", "end_requested",
@@ -216,7 +210,7 @@ class SessionStore(SweepMixin):
                  outbox: Outbox | None = None, jobs: JobSettings | None = None,
                  grading: GradingQueue | None = None, retention_days: int = 30,
                  cv_analyzer: CvAnalyzer | None = None) -> None:
-        self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
+        self.ports_factory = ports_factory
         self._checkpointer = checkpointer
         self._clock = clock
         self._rules = rules or TimingRules()
@@ -314,25 +308,6 @@ class SessionStore(SweepMixin):
 
     # ----- public API ------------------------------------------------------------------
 
-    async def create(self, interview_id: str, request: InterviewRequest,
-                     ports: Ports | None = None) -> SessionView:
-        """Start a session; one that already exists (here or in the checkpoints) is left alone."""
-        self._check_id(interview_id)
-        async with self._lock(interview_id):
-            if interview_id in self._sessions or await self._has_checkpoint(interview_id):
-                session = await self._open(interview_id)
-                return await self._view(session, created=False, index=True)
-            request = request.model_copy(update={"scheduled_at": self._clock()})  # server time (#19)
-
-            def make() -> tuple[Session, list[dict[str, Any]]]:  # one thread: factory, FSM, trace read
-                session = Session.create(interview_id, request, Variant.V3, ports or self.ports_factory(),
-                                         self._rules, self._checkpointer)
-                return session, session.last_trace
-
-            session, trace = await asyncio.to_thread(make)
-            self._sessions[interview_id] = session
-            return await self._view(session, created=True, trace=trace, index=True)
-
     async def create_v2(self, spec: SessionCreate) -> SessionView:
         """Start a v2 session at ``scheduled``: no port is called (no link, no Planning, no Assignment). The only LLM
         work is the CV analysis, started in the background when it is enabled (below).
@@ -409,21 +384,19 @@ class SessionStore(SweepMixin):
         if self._cv_pool is not None:
             self._cv_pool.shutdown(wait=False, cancel_futures=True)
 
-    async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
-                   action_filter: ActionFilter | None = None,
+    async def send(self, interview_id: str, event: dict, *,
                    caller: Literal["backend", "worker", "sweeper", "job"] | None = None) -> SessionView:
         """`_send` plus one tracing span per event (``app/tracing.py``; a no-op unless TRACING_ENABLED)."""
         started = time.time()
         try:
-            view = await self._send(interview_id, event, follow_up=follow_up, action_filter=action_filter, caller=caller)
+            view = await self._send(interview_id, event, caller=caller)
         except BaseException as exc:
             tracing.record_event(interview_id, event, caller, started, time.time(), error=type(exc).__name__)
             raise
         tracing.record_event(interview_id, event, caller, started, time.time(), view=view)
         return view
 
-    async def _send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
-                    action_filter: ActionFilter | None = None,
+    async def _send(self, interview_id: str, event: dict, *,
                     caller: Literal["backend", "worker", "sweeper", "job"] | None = None) -> SessionView:
         """Apply one external event (stamped with the server clock) and return the actions.
 
@@ -465,7 +438,7 @@ class SessionStore(SweepMixin):
         ev = self._parse(self._stamp(event), store_ok=caller == "sweeper", job=caller == "job")
         async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
             # Stamp again: events queued on the lock must not carry a time older than the
-            # follow-ups of the call ahead of them (ts must never go backwards). A job's result counts from now too.
+            # steps of the call ahead of them (ts must never go backwards). A job's result counts from now too.
             now = self._clock()
             ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
@@ -535,18 +508,11 @@ class SessionStore(SweepMixin):
                     for start in (min(known) if known else None, own):
                         if start is not None and 0 <= ev.ts - start <= SPEECH_S_MAX:
                             update["speech_s"] = ev.ts - start
-                            event = {**event, "speech_s": update["speech_s"]}
                             break
                     asr = clean_asr(held_asr + [x.model_dump(mode="json") for x in ev.asr or []])
                     if asr:  # held segments first, then this event's own, trimmed to the cap
                         update["asr"] = asr
                     ev = ev.model_copy(update=update)
-                    event = {**event, "text": ev.text}
-                    event.pop("parts", None)
-                    if held_parts is not None:
-                        event["parts"] = [x.model_dump(mode="json") for x in held_parts]
-                    if asr:
-                        event["asr"] = [x.model_dump(mode="json") for x in asr]
             if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
@@ -560,16 +526,8 @@ class SessionStore(SweepMixin):
                 trace += await asyncio.to_thread(session.send, ev)
                 if lost_stage is not None and interview_id in self._watch:
                     self._watch[interview_id].stage = lost_stage  # after the event is in: a failed one is tried again
-                if follow_up is not None:
-                    # Called once with the ctx after the event; its events do not call it again [R3#10].
-                    # All are validated before the first is sent, so a bad one applies none.
-                    extras = [self._parse(self._stamp(x))
-                              for x in follow_up(await self._ctx(session), {**event, "ts": now})]
-                    for extra in extras:
-                        extra = extra.model_copy(update={"ts": self._clock()})
-                        trace += await asyncio.to_thread(session.send, extra)
                 started = await self._start_jobs(interview_id, session, trace)
-                view = await self._view(session, trace=trace, action_filter=action_filter, index=True)
+                view = await self._view(session, trace=trace, index=True)
                 if ev.type == "transcript_revised":  # the outcome only (stored, or why not) and the size, never the words
                     logger.info("session %s transcript revised: %s, %d chars", interview_id,
                                 view.rejected[0] if view.rejected else "stored", len(ev.text))
@@ -723,8 +681,8 @@ class SessionStore(SweepMixin):
             moved.set()
 
     def _remove_report(self, interview_id: str) -> int:
-        """Delete the v1 report file ``_write_report`` wrote for this id, if there is one (an older v2 session
-        may have one); how many files went."""
+        """Delete the report file an older version wrote for this id under ``report_dir``, if there is one (nothing
+        writes it now); how many files went."""
         if self._report_dir is None:
             return 0
         path = self._report_dir / f"{interview_id}.json"
@@ -981,8 +939,8 @@ class SessionStore(SweepMixin):
         return session.ctx, pending
 
     async def _view(self, session: Session, *, created: bool = False, trace: list[dict[str, Any]] | None = None,
-                    action_filter: ActionFilter | None = None, index: bool = False) -> SessionView:
-        """Build the view from the final ctx, then write the report / drop an ended session.
+                    index: bool = False) -> SessionView:
+        """Build the view from the final ctx, then drop an ended session.
 
         ``index=True`` (calls that may change the state) also brings the session's row in the registry up to date:
         dropped when the session is ``completed`` or ``canceled``, else its state and next sweep time."""
@@ -994,8 +952,6 @@ class SessionStore(SweepMixin):
                        "deadline": ctx.deadline}
         language = ctx.spec.language if ctx.spec is not None else "vi"  # a v1 session is Vietnamese
         actions = actions_from_trace(trace, problem, language)
-        if action_filter is not None:
-            actions = action_filter(ctx, actions)
         extra: dict[str, Any] = {}
         progress = progress_of(ctx)
         if ctx.spec is not None:  # v2: its own progress, no voice or screen actions, its type and HR options
@@ -1005,12 +961,10 @@ class SessionStore(SweepMixin):
                      "mode": ctx.spec.mode.value if ctx.spec.mode is not None else None,
                      "hr_decision": hr_decision_of(ctx)}
         state = ctx.state.value
-        if index:  # before the report: a failing report write must not skip the row (C1)
+        if index:
             await self._sync_outbox(session, ctx)  # first: a row is dropped only once its webhooks are queued
             await self._queue_grading(ctx)  # ... and its grading job is in the queue
             await self._index(ctx)
-        if state in _REPORT_STATES and ctx.spec is None:  # v1 only: a v2 report lives in the ctx (M4)
-            await asyncio.to_thread(self._write_report, ctx)
         if state in END_STATES:
             self._sessions.pop(session.interview_id, None)  # next call attaches again
         view = SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
@@ -1160,17 +1114,3 @@ class SessionStore(SweepMixin):
             if log_failure_count(failures):  # the 1st, 10th, 100th... in a row: a sweep round tries again every 5 s
                 logger.error("session %s: open_sessions row not updated (%s), %d in a row", sid,
                              type(exc).__name__, failures)
-
-    def _write_report(self, ctx: InterviewContext) -> None:
-        """Save the v1 report for HR once; rewritten only if it changed (e.g. after the human review). A v2 session
-        never writes one: its report is served from the ctx, and the file would keep grader rationales and candidate
-        quotes nothing reads."""
-        document = ctx.report or ctx.evaluation
-        if self._report_dir is None or document is None:
-            return
-        path = self._report_dir / f"{ctx.interview_id}.json"
-        text = document.model_dump_json(indent=2)
-        if path.exists() and path.read_text(encoding="utf-8") == text:
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")

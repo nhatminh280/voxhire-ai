@@ -40,7 +40,7 @@ Case ─ P1 Online assessment ─▶ P2 Screening ─▶ P3 Panel interview ─�
 
 | Folder | What it is |
 |---|---|
-| [`ai-services/`](ai-services) | Python AI layer: the interview **orchestrator** and **voice agent**, plus the Planning, Inspector (evaluation), Guard, question-suggestion and ranking agents, and the proctoring models. |
+| [`ai-services/`](ai-services) | Python AI layer: the interview **orchestrator** and **voice agent**, plus the CV-analysis and question-suggestion (Planning), Inspector (evaluation), Guard and ranking agents, and the proctoring models. |
 | [`backend/`](backend) | FastAPI service for cases, phases, scheduling, mail, reports, media and the bridge to the AI layer. |
 | [`frontend/`](frontend) | React + Vite app for HR, candidates and interviewers (Monaco editor, whiteboard, LiveKit rooms, MediaPipe in the browser). |
 
@@ -51,7 +51,7 @@ Case ─ P1 Online assessment ─▶ P2 Screening ─▶ P3 Panel interview ─�
   and [`ai-services/app/agents/interview`](ai-services/app/agents/interview).
 - **Orchestrator**: a session state machine with per-session locking, idempotent events and checkpoints,
   and a policy that chooses between silence, a scripted line and a generated reply, followed by a guard check.
-- **Planning**: turns a CV, a job description and HR's special requests into an interview plan.
+- **Planning** ([`ai-services/app/agents/planning`](ai-services/app/agents/planning)): analyses a CV against the job description (every proof quote is checked against the CV) and suggests screening questions for HR.
 - **Inspector**: scores answers against the plan and writes the evaluation; a bias check is included in the evaluation harnesses.
 - **Proctoring** ([`ai-services/app/proctor`](ai-services/app/proctor)): phone detection and gaze checks on recorded video.
 - **Question bank** ([`ai-services/bank`](ai-services/bank)): coding and quiz items with reference solutions and tests.

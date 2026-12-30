@@ -104,11 +104,11 @@ class Settings(BaseSettings):
     # extra_body). The vllm provider ignores them (no extras); the glm-api
     # provider merges them over its own defaults, per top-level key.
     llm_request_extras: dict = {}
+    # ``planning_model`` is the fallback model of the other purposes. The ``planning`` / ``analyst`` purposes and their
+    # knobs were only called by the removed Planning Agent; nothing calls them now.
     planning_model: str = ""
     planning_temperature: float = 0.4
     planning_max_tokens: int = 8192
-    planning_request_timeout: float = 40.0
-    # Analyst (grounding) step — routed separately; empty → use planning_model.
     planning_analyst_model: str = ""
     planning_analyst_max_tokens: int = 1100
 

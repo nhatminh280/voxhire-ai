@@ -8,10 +8,11 @@ import uuid
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.contracts import session_body_hash
+from app.contracts import Variant, session_body_hash
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.api.errors import BadRequest, Conflict
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry
+from app.orchestrator.store.graph import Session
 from app.orchestrator.store.runner import Runner
 from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import RULES, V2_T0, FakeClock, make_request, make_spec
@@ -19,7 +20,6 @@ from test.orchestrator.test_sessions import _candidate_lines, _state
 
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
-SUBMIT = {"type": "part_submitted"}  # a v1 session
 QUIZ_SUBMIT = {"type": "part_submitted", "part": "quiz"}
 
 
@@ -97,8 +97,13 @@ async def test_create_v2_different_body_conflict(store):
     assert (await store.get(SID)).state == "scheduled"
 
 
-async def test_create_v2_over_v1_session_conflict(store):
-    await store.create(SID, make_request())
+def _seed_v1(saver, sid):
+    """An old v1 checkpoint (no session body): nothing creates one now, but the store must still read it."""
+    Session.create(sid, make_request(), Variant.V3, mock_ports(), RULES, saver)
+
+
+async def test_create_v2_over_v1_session_conflict(store, saver):
+    _seed_v1(saver, SID)
     with pytest.raises(Conflict):
         await store.create_v2(SPEC)
 
@@ -123,8 +128,9 @@ async def test_view_of_oa_has_no_mode(store):
     assert (view.session_type, view.mode) == ("oa", None)
 
 
-async def test_v1_view_has_no_v2_fields(store):
-    view = await store.create("i1", make_request())
+async def test_v1_view_has_no_v2_fields(store, saver):
+    _seed_v1(saver, "i1")
+    view = await store.get("i1")
     assert (view.session_type, view.mode, view.hr_decision) == (None, None, None)
 
 
@@ -419,13 +425,25 @@ async def test_sweeper_caller_queues_for_the_worker(store, clock):
     assert len(got.actions) >= swept.queued
 
 
-async def test_caller_none_keeps_v1_rules(store):
-    await store.create("i1", make_request())
-    await store.send("i1", JOINED)
-    await store.send("i1", PRECHECK)
-    view = await store.send("i1", SUBMIT)  # a backend event by type: its actions are queued for the worker
+async def test_consent_refusal_keeps_the_session_in_precheck_through_a_rejoin(store):
+    """The candidate's answer stands: no recording consent, no session. Also after a leave and a rejoin."""
+    await store.create_v2(SPEC)
+    await store.send(SID, JOINED, caller="worker")
+    refused = await store.send(SID, {**PRECHECK, "consent": False}, caller="backend")
+    assert refused.state == "precheck" and (await _state(store, SID)).consent_at is None
+    failed = await store.send(SID, {**PRECHECK, "passed": False}, caller="backend")
+    assert failed.state == "precheck"
+    await store.send(SID, {"type": "candidate_left"}, caller="worker")
+    view = await store.send(SID, {"type": "candidate_rejoined"}, caller="worker")
+    assert view.state == "precheck" and (await _state(store, SID)).consent_at is None
+
+
+async def test_caller_none_keeps_the_rule_by_event_type(store):
+    await store.create_v2(SPEC)
+    await store.send(SID, JOINED)
+    view = await store.send(SID, PRECHECK)  # a backend event by type: its actions are queued for the worker
     assert view.actions == [] and view.queued >= 1
-    got = await store.send("i1", TICK)  # any other event by type: the worker takes the outbox
+    got = await store.send(SID, TICK)  # any other event by type: the worker takes the outbox
     assert got.queued == 0 and len(got.actions) >= view.queued
 
 

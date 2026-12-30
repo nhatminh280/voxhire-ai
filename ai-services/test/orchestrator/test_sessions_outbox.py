@@ -8,8 +8,9 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.background.outbox import MemoryOutbox
 from app.orchestrator.store.registry import MemoryRegistry
 from app.orchestrator.store.sessions import SessionStore
-from test.orchestrator.factories import V2_T0, FakeClock, make_request, make_spec
+from test.orchestrator.factories import V2_T0, FakeClock, make_spec
 from test.orchestrator.test_sessions import _state
+from test.orchestrator.test_sessions_v2 import _seed_v1
 
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
@@ -74,19 +75,28 @@ async def test_each_call_queues_its_webhooks(store, clock, outbox):
     assert store.webhook_outbox is outbox
 
 
-async def test_v1_session_queues_nothing(store, outbox):
-    await store.create("i1", make_request())
+async def test_v1_session_queues_nothing(store, saver, outbox):
+    """An old v1 checkpoint (nothing creates one now) still has no webhooks."""
+    _seed_v1(saver, "i1")
     await store.send("i1", JOINED)
     assert outbox.pending_count() == 0 and store._unsynced == set()
 
 
 async def test_one_call_with_several_steps_queues_all_of_them(store, outbox):
-    """``follow_up`` makes a second step in the same call: ``last_webhooks`` covers only that one, so the copy walks the
-    history from the outbox high-water."""
+    """A held line applied just before ``candidate_left`` makes a second step in the same call: ``last_webhooks``
+    covers only the last one, so the copy walks the history from the outbox high-water."""
     await store.create_v2(SPEC)
-    view = await store.send(SID, JOINED, follow_up=lambda ctx, ev: [PRECHECK])
+    await store.send(SID, JOINED, caller="worker")
+    await store.send(SID, PRECHECK, caller="backend")  # the opening lines wait in the outbox
+    await store.jobs.settle(SID)
+    early = await store.send(SID, {"type": "candidate_spoke", "text": "em nộp bài nhé"}, caller="worker")  # held
+    assert store._held == {SID: ["em nộp bài nhé"]}
+    before = (await _state(store, SID)).webhook_seq
+    assert _seqs(outbox) == list(range(1, before + 1)) and early.last_seq == before
+    view = await store.send(SID, {"type": "candidate_left"}, caller="worker")  # the held line, then the leave
     ctx = await _state(store, SID)
-    assert ctx.state.value == "in_qa" and ctx.webhook_seq >= 2
+    assert view.state == "disconnected" and store._held == {}
+    assert ctx.webhook_seq >= before + 2  # one webhook per step, both in this call
     assert _seqs(outbox) == list(range(1, ctx.webhook_seq + 1))
     assert view.last_seq == outbox.high_water(SID) == ctx.webhook_seq
 

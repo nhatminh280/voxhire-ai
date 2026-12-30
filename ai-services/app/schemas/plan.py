@@ -211,11 +211,9 @@ class InterviewConfig(BaseModel):
     """HR's structured interview checklist (the create form, issue 4A).
 
     Every field is optional and defaults to "let the planner decide", so an
-    empty config behaves exactly like no config. The planning agent reads it
-    as guidance, then ``app.agents.planning.hr_config.apply_config`` enforces
-    it IN CODE on the returned plan (sections, Q&A count, must-ask questions,
-    duration, an HR checklist appended to the interview/evaluation briefs).
-    Mirror of the backend ``InterviewConfig`` — keep the two in sync.
+    empty config behaves exactly like no config. Mirror of the backend
+    ``InterviewConfig`` — keep the two in sync. Only the mock LLM provider
+    (``app.infra.llm.providers.mock``) uses this request shape now.
     """
 
     include_intro: bool = Field(

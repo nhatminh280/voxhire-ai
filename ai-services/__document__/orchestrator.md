@@ -68,9 +68,9 @@ hợp đồng API: `docs/orchestrator/hop-dong-api.md`; requirement cho infra: `
 
 | Lớp | Là gì | Nằm ở |
 |---|---|---|
-| **Lõi** | FSM, graph, runner, Interview core + guard. Không biết VoxHire hay LiveKit. | `app/orchestrator/` (trừ `adapters/voxhire.py`), `app/agents/interview_core/` |
+| **Lõi** | FSM, graph, runner, Interview core + guard. Không biết VoxHire hay LiveKit. | `app/orchestrator/`, `app/agents/interview_core/` |
 | **Tay chân** | Server HTTP của Orchestrator, và phía worker: client, driver, nhánh `vi` trong `agent.py`. | `app/orchestrator/serve.py`, `app/agents/interview/{agent,orchestrator_path}.py` |
-| **Keo** | Bù cho phần VoxHire chưa có (K1-K4). Xoá được mà không động tới lõi. Từ khi route v1 bị gỡ, server không còn nối keo (không module nào trong `app/` import nó). | `app/orchestrator/adapters/voxhire.py` |
+| **Keo** | Đã xoá (v1 cleanup, lát 6): `adapters/voxhire.py` (K1-K4) và `scripts/smoke_lat1_headless.py` không còn. Buổi nay đi vào bằng body v2 (`POST /sessions`), không cần bù dữ liệu VoxHire. | (không còn) |
 
 ### Chạy cục bộ
 
@@ -122,21 +122,11 @@ Hợp đồng duy nhất là v2: `ORCHESTRATOR_CONTRACT` để trống hoặc `v
 nào cũng đi qua Orchestrator. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`
 (trả lời xin lỗi cho các lượt lỗi, rồi kết thúc buổi).
 
-### Keo K1-K4
+### Keo K1-K4 (đã xoá)
 
-Note: the glue is no longer wired into the server (`ORCHESTRATOR_VOXHIRE_GLUE` and the `voxhire_detail` route body were removed with the v1 API); the module is kept for now and only tests and `scripts/smoke_lat1_headless.py` call it.
-
-Chi tiết, dữ liệu do keo tạo và giới hạn: `docs/orchestrator/hop-dong-api.md` §9.
-
-| Keo | Làm gì | Xoá khi |
-|---|---|---|
-| K1 | Ghép JD/CV từ `position`, tóm tắt kế hoạch, `cv_fields`; cấp từ `level` hoặc `default_level` | B1 + B8 |
-| K2 | Dùng đề code của VoxHire; số phút mặc định theo cấp | B3 |
-| K3a | Tự gửi `precheck_result` (đạt, đồng ý ghi hình) khi ứng viên vào phòng lần đầu | F2 |
-| K3b | Quiz vừa mở thì tự nộp, vào thẳng hỏi đáp | F3 |
-| K4 | Buổi không có đề code VoxHire (cognitive): agent im lặng ở phần làm bài | F3 + D3 |
-
-Mỗi buổi tạo qua keo ghi một dòng log cảnh báo `glue_notes interview_id=...`.
+Keo (K1-K4: ghép JD/CV từ `position`, đề code VoxHire, tự gửi `precheck_result` / nộp quiz, im lặng ở buổi cognitive) và
+`ORCHESTRATOR_VOXHIRE_GLUE` đã bị gỡ cùng route v1; module `adapters/voxhire.py` và script smoke của nó cũng đã xoá (v1 cleanup, lát 6).
+Phần còn lại của mục này và "Giới hạn lát 1" ghi lại lát 1 như nó từng chạy.
 
 ### Giới hạn lát 1
 
@@ -149,8 +139,5 @@ Mỗi buổi tạo qua keo ghi một dòng log cảnh báo `glue_notes interview
 - **Câu chưa ai nghe (R15):** nếu một lời gọi HTTP quá thời gian, FSM có thể đã ghi nhận một câu hỏi mà ứng viên chưa hề nghe.
 - **Proctoring ngắt lời agent (R19):** cảnh báo proctoring có thể cắt ngang câu agent đang nói.
 - **Worker sập (R20):** thời gian worker không chạy vẫn trôi theo đồng hồ FSM (tính là đã qua).
-- **Dữ liệu do keo tạo, không phải dữ liệu thật:** đồng ý ghi hình tự động (K3a), điểm quiz 0/N (K3b), JD/CV ghép từ bản tóm tắt (K1).
-- **Buổi cognitive (K4):** agent im ~34' ở phần làm bài vì ứng viên không thấy đề nào.
-- **Hẹn lại sau khi Orchestrator restart:** buổi mới dùng đề giả (mock), không còn đề VoxHire (đề chỉ gắn lúc tạo buổi).
 - **Đường Postgres chưa thử trên DB thật:** `postgres_checkpointer` chưa chạy với Postgres thật (test chỉ dùng bộ nhớ/giả lập); lần chạy đầu cần theo dõi log khởi động.
 - **§2.5(b) còn mở (D2):** số bài code và cách kết thúc phần làm bài chưa chốt với team.
