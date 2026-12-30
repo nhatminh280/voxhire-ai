@@ -6,7 +6,7 @@ from livekit.agents import JobContext, WorkerOptions, cli
 
 from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.v2.room_v2 import accept_job
-from app.agents.interview.v2.worker_v2 import reject_job_without_session, reject_v2_job, run_v2_session
+from app.agents.interview.v2.worker_v2 import reject_job_without_session, run_v2_session
 from app.agents.interview.voice.session import prewarm_voice_embedder
 from app.config import settings
 
@@ -19,10 +19,7 @@ async def entrypoint(ctx: JobContext) -> None:
     if not metadata.get("session_id"):  # the v1 (interview_id) and console paths are gone
         reject_job_without_session(ctx)
         return
-    if settings.orchestrator_contract == "v2":
-        await run_v2_session(ctx, metadata)
-    else:
-        reject_v2_job(ctx, metadata)  # F9
+    await run_v2_session(ctx, metadata)
 
 
 def _bridge_livekit_env() -> None:

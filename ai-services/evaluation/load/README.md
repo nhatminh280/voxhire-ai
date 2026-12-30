@@ -1,6 +1,6 @@
 # Đo tải Orchestrator v2
 
-`orchestrator_load.py` dựng app thật (`build_app(store, contract="v2", ...)` với sweeper, vòng gửi webhook và vòng chấm đều bật) trên một `SessionStore`
+`orchestrator_load.py` dựng app thật (`build_app(store, keys=..., ...)` với sweeper, vòng gửi webhook và vòng chấm đều bật) trên một `SessionStore`
 thật, rồi gọi nó qua HTTP trong cùng tiến trình (`httpx.AsyncClient` + `ASGITransport`): định tuyến, xác thực và serialise đều nằm trong số đo.
 Chỉ các cổng (Interview, Inspector) là giả; chúng **ngủ thật** trong thread của pool (cái cần đo là chặn), không dùng đồng hồ giả.
 

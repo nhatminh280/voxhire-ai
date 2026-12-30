@@ -138,7 +138,6 @@ def _fast(monkeypatch):
     monkeypatch.setattr(op, "BOOTSTRAP_RETRY_S", 0.0)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "off")
-    monkeypatch.setattr(worker_v2.settings, "orchestrator_contract", "v2")
     monkeypatch.setattr(worker_v2.settings, "orch_key_worker", "k")
 
 
@@ -209,7 +208,7 @@ V2_META = {"session_id": SID, "config": {"language": "vi"}}
 V1_META = {"interview_id": "iv-1", "config": {"language": "vi"}}
 
 
-def _entry(monkeypatch, *, contract: str, metadata: dict):
+def _entry(monkeypatch, *, metadata: dict):
     calls: dict = {"v2": 0}
 
     async def v2(ctx, md):
@@ -217,38 +216,25 @@ def _entry(monkeypatch, *, contract: str, metadata: dict):
         calls["v2_args"] = md
 
     monkeypatch.setattr(agent_mod, "run_v2_session", v2)
-    monkeypatch.setattr(agent_mod.settings, "orchestrator_contract", contract)
     ctx = FakeCtx()
     ctx.job.metadata = json.dumps(metadata)
     return ctx, calls
 
 
-async def test_entrypoint_routes_v2_only_with_contract_and_session_id(monkeypatch):
-    ctx, calls = _entry(monkeypatch, contract="v2", metadata=V2_META)
+async def test_entrypoint_routes_a_dispatch_with_session_id_to_v2(monkeypatch):
+    ctx, calls = _entry(monkeypatch, metadata=V2_META)
     await agent_mod.entrypoint(ctx)
     assert calls["v2"] == 1 and calls["v2_args"] == V2_META and not ctx.shutdowns
 
 
-@pytest.mark.parametrize("contract", ["", "v1", "v2"])
 @pytest.mark.parametrize("metadata", [V1_META, {}, {"other": 1}])
-async def test_dispatch_without_session_id_ends_the_job_without_voice(monkeypatch, contract, metadata, caplog):
+async def test_dispatch_without_session_id_ends_the_job_without_voice(monkeypatch, metadata, caplog):
     """The v1 (interview_id) and console paths are gone: a dispatch without session_id never runs a session."""
-    ctx, calls = _entry(monkeypatch, contract=contract, metadata=metadata)
+    ctx, calls = _entry(monkeypatch, metadata=metadata)
     with caplog.at_level(logging.INFO):
         await agent_mod.entrypoint(ctx)
     assert calls["v2"] == 0
     assert len(ctx.shutdowns) == 1 and ctx.log == []  # ended, never connected
-
-
-@pytest.mark.parametrize("contract", ["", "v1"])
-async def test_session_id_without_v2_contract_ends_the_job_without_voice(monkeypatch, contract, caplog):
-    """F9: a misconfigured worker must never run the mock-plan console path in a real room."""
-    ctx, calls = _entry(monkeypatch, contract=contract, metadata={**V2_META, "extra": "secret-text"})
-    with caplog.at_level(logging.INFO):
-        await agent_mod.entrypoint(ctx)
-    assert calls["v2"] == 0
-    assert len(ctx.shutdowns) == 1 and ctx.log == []  # ended, never connected
-    assert SID in caplog.text and "secret-text" not in caplog.text
 
 
 # ---------- the first view ----------

@@ -1,6 +1,6 @@
 """Load harness of the v2 Orchestrator (plan đợt 3, Task 10; not a test, never run in CI).
 
-It builds the real app (``build_app(store, contract="v2", ...)`` with the sweeper, the webhook delivery loop and the
+It builds the real app (``build_app(store, keys=..., ...)`` with the sweeper, the webhook delivery loop and the
 grading loop on) over a real ``SessionStore`` and drives it through HTTP (``httpx`` + ``ASGITransport``, in this
 process), so routing, auth and serialisation are all in the measurement. The ports are fakes that really sleep in pool
 threads (the point is to measure blocking): the Interview port takes ``--agent-delay`` per turn, the Inspector takes
@@ -432,7 +432,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     grader = GraderLoop(queue, store, lambda: inspector, grading)
     sender = WebhookSender(outbox, WebhookConfig(url="http://sink/hook", key="sink"),
                            transport=httpx.ASGITransport(app=sink_app(rec, ctl.burst_ids)))
-    app = build_app(store, contract="v2", keys=KEYS, sender=sender, grader=grader)
+    app = build_app(store, keys=KEYS, sender=sender, grader=grader)
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://orch",
                              limits=httpx.Limits(max_connections=None, max_keepalive_connections=None))
     client = Client(http, rec)

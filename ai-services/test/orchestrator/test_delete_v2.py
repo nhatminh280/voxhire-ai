@@ -108,7 +108,7 @@ def _store(b: Backends, tmp_path, **kw) -> SessionStore:
 
 
 def _client(store) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=build_app(store, contract="v2", keys=KEYS)),
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=build_app(store, keys=KEYS)),
                              base_url="http://orch")
 
 

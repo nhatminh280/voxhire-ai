@@ -12,8 +12,6 @@ import re
 from enum import Enum
 from typing import Any
 
-from app.config import settings
-
 logger = logging.getLogger("interview-agent")
 
 # F3: a hidden HR token is absent from ``room.remote_participants`` (and fires no ``participant_connected``), so the
@@ -138,7 +136,7 @@ class HrMirrorV2:
 
 async def accept_job(req: Any) -> None:
     """``request_fnc``: accept a v2 job under ``agent-<session_id>``; anything else exactly as livekit's default."""
-    sid = _session_id_of(req.job.metadata) if settings.orchestrator_contract == "v2" else None
+    sid = _session_id_of(req.job.metadata)
     if sid is None:
         await req.accept()
         return

@@ -228,7 +228,7 @@ def test_job_caller_cannot_be_used_over_http(gate, clock, tmp_path):
     be = {"X-Contract-Version": "2.0", "X-Service-Key": "be-secret"}
     wk = {**be, "X-Service-Key": "wk-secret"}
     job_id = f"{SID}:j1"
-    with TestClient(build_app(store, contract="v2", keys=keys, sweep=False)) as client:
+    with TestClient(build_app(store, keys=keys, sweep=False)) as client:
         assert client.post("/sessions", json=SPEC.model_dump(mode="json"), headers=be).status_code == 200
         assert client.post(f"/sessions/{SID}/events", json=JOINED, headers=wk).status_code == 200
         assert client.post(f"/sessions/{SID}/events", json=PRECHECK, headers=be).status_code == 200

@@ -7,7 +7,7 @@ Chạy: `python -m app.agents.interview.agent start`. Bản đồ luồng: `docs
 `voice/agent.py` = **vỏ giọng nói** (`OrchestratorVoiceAgent`, lớp `Agent` của LiveKit). Hai việc khác nhau.
 
 ## Đọc file nào trước
-1. `agent.py`, hàm `entrypoint` (~10 dòng): có `session_id` + `ORCHESTRATOR_CONTRACT=v2` -> v2; còn lại -> kết thúc job, không nói gì.
+1. `agent.py`, hàm `entrypoint` (~10 dòng): có `session_id` -> v2; không có -> kết thúc job, không nói gì.
 2. `v2/worker_v2.py:run_v2_session`: đọc loại buổi từ Orchestrator, chọn voice hoặc im lặng.
 3. `orchestrator_path.py`: `OrchestratorClient` (HTTP, ngắn) và `OrchestratorDriver` (gửi sự kiện, chạy `actions`). Riêng `OrchestratorDriver` dài ~1100 dòng (dòng 262–1373), chưa tách.
 

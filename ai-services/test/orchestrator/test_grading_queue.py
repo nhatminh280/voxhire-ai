@@ -818,11 +818,12 @@ async def agent_failed(store: SessionStore, sid: str, clock: FakeClock) -> None:
 def test_app_runs_the_grader_and_closes_it_at_shutdown(tmp_path):
     from fastapi.testclient import TestClient
 
+    from app.orchestrator.api.auth import ServiceKeys
     from app.orchestrator.serve import build_app
 
     store = SessionStore(mock_ports, MemorySaver(), report_dir=tmp_path)
     loop = GraderLoop(store.grading, store, MockInspector, SETTINGS)
-    with TestClient(build_app(store, sweep=False, grader=loop)) as client:
+    with TestClient(build_app(store, keys=ServiceKeys(backend="b", worker="w"), sweep=False, grader=loop)) as client:
         assert client.get("/health").status_code == 200
     assert store.grading_wake is not None and loop._closed  # it ran in the app's loop and was stopped with it
 

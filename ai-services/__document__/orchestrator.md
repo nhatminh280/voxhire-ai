@@ -70,7 +70,7 @@ hợp đồng API: `docs/orchestrator/hop-dong-api.md`; requirement cho infra: `
 |---|---|---|
 | **Lõi** | FSM, graph, runner, Interview core + guard. Không biết VoxHire hay LiveKit. | `app/orchestrator/` (trừ `adapters/voxhire.py`), `app/agents/interview_core/` |
 | **Tay chân** | Server HTTP của Orchestrator, và phía worker: client, driver, nhánh `vi` trong `agent.py`. | `app/orchestrator/serve.py`, `app/agents/interview/{agent,orchestrator_path}.py` |
-| **Keo** | Bù cho phần VoxHire chưa có (K1-K4). Xoá được mà không động tới lõi; chỉ `serve.py` import. | `app/orchestrator/adapters/voxhire.py` |
+| **Keo** | Bù cho phần VoxHire chưa có (K1-K4). Xoá được mà không động tới lõi. Từ khi route v1 bị gỡ, server không còn nối keo (không module nào trong `app/` import nó). | `app/orchestrator/adapters/voxhire.py` |
 
 ### Chạy cục bộ
 
@@ -78,7 +78,7 @@ Cách 1, không Docker (từ `ai-services/`, cần Postgres nếu muốn lưu b�
 
 ```bash
 cd ai-services
-ORCHESTRATOR_VOXHIRE_GLUE=1 \
+ORCH_KEY_BACKEND=... ORCH_KEY_WORKER=... \
 ORCHESTRATOR_DSN='postgresql://USER:PASS@localhost:5433/DB' \
 OPENROUTER_API_KEY=... \
 .venv/bin/python -m app.orchestrator.serve        # cổng 8002; kiểm: curl localhost:8002/health
@@ -108,8 +108,8 @@ trong hai stack, không chạy cùng lúc (trùng container name, cổng). Stack
 |---|---|---|
 | `ORCHESTRATOR_PORT` | server | Cổng nghe, mặc định `8002` |
 | `ORCHESTRATOR_HOST` | server | Địa chỉ nghe, mặc định `0.0.0.0` |
+| `ORCH_KEY_BACKEND`, `ORCH_KEY_WORKER` | server | Two different service keys; the server refuses to start without both. The worker sends `ORCH_KEY_WORKER` |
 | `ORCHESTRATOR_DSN` | server | URL `postgresql://` (psycopg) tới Postgres của VoxHire; schema `orchestrator` tự tạo. Rỗng: `MemorySaver`, mất buổi khi restart. Mật khẩu có `@ : /` phải URL-encode |
-| `ORCHESTRATOR_VOXHIRE_GLUE` | server | `1` bật keo K1-K4 và nhận `voxhire_detail`; khác `1` thì tắt |
 | `OPENROUTER_API_KEY` | server | Khoá LLM (theo `configs/llm.toml`); chỉ trong `.env`, không commit |
 | `ORCHESTRATOR_URL` | worker | Địa chỉ Orchestrator; mặc định `http://localhost:8002` (compose đặt `http://orchestrator:8002`) |
 
@@ -118,11 +118,13 @@ Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè b�
 
 ### Orchestrator không gọi được
 
-Worker chỉ chạy hợp đồng v2 (`ORCHESTRATOR_CONTRACT=v2`). Không còn công tắc ngôn ngữ và không còn luồng cũ để quay về: buổi
+Hợp đồng duy nhất là v2: `ORCHESTRATOR_CONTRACT` để trống hoặc `v2`; giá trị khác (kể cả `v1`) làm server không khởi động; worker cũng vậy khi giá trị nằm trong môi trường của tiến trình (chỉ có trong `.env` thì worker bỏ qua). Không còn công tắc ngôn ngữ và không còn luồng cũ để quay về: buổi
 nào cũng đi qua Orchestrator. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`
 (trả lời xin lỗi cho các lượt lỗi, rồi kết thúc buổi).
 
 ### Keo K1-K4
+
+Note: the glue is no longer wired into the server (`ORCHESTRATOR_VOXHIRE_GLUE` and the `voxhire_detail` route body were removed with the v1 API); the module is kept for now and only tests and `scripts/smoke_lat1_headless.py` call it.
 
 Chi tiết, dữ liệu do keo tạo và giới hạn: `docs/orchestrator/hop-dong-api.md` §9.
 
