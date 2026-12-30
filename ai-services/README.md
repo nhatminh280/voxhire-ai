@@ -81,21 +81,17 @@ questions at the end of the Q&A part (`hr_question_added`).
 Interview Agent worker flow:
 
 ```text
-LiveKit dispatch metadata: { interview_id, config }
-  -> fetch the context from the backend
-  -> create an AgentSession (STT, LLM, TTS, VAD/turn detection)
-  -> speak the intro
-  -> record the transcript incrementally and publish it live (ui:transcript)
-  -> optional question engine: ask the plan's questions verbatim, silence pacing,
-     one re-prompt then auto-skip, phase progress broadcast (ui:phase_changed)
-  -> obey HR relays: skip a question, mute/unmute the candidate, speak a line, end
-  -> react to proctoring, switch to the assignment, end the interview
+LiveKit dispatch metadata: { session_id, config }   (a dispatch without session_id ends the job)
+  -> run_v2_session reads the session from the Orchestrator (GET /sessions/{id})
+  -> AI screening: build an AgentSession (STT, TTS, VAD) that only speaks what the Orchestrator
+     answers; each candidate turn goes to the Orchestrator as an event and comes back as actions
+     (say a line, end the session, ...)
+  -> online assessment and observed sessions run silently: ticks and proctoring signals only
+  -> proctoring signals are pushed to the backend as checkpoints
 ```
 
-The session is pinned to the candidate's identity, so an HR observer in the room is
-never mistaken for the candidate. With `HR_VOICE_ENABLED`, a sidecar STT transcribes the
-observer's microphone into transcript turns with role `hr`; those turns never count as
-the candidate's answer and never drive the question pacing.
+The worker needs `ORCHESTRATOR_CONTRACT=v2` (as in `docker-compose.yml`); with any other value it
+ends a job that carries a `session_id` without speaking.
 
 ## REST API
 
@@ -158,7 +154,6 @@ Main groups:
 | Inspector | `inspector_model`, `inspector_temperature`, `inspector_max_tokens` |
 | Interview worker | `livekit_url`, `agent_name`, `language`, `mcp_sse_url`, `duration_minutes` |
 | Question engine | `question_engine_enabled` (kill switch, default false), `per_question_silence_sec`, `question_reprompt_max`, `question_babble_min_words` |
-| HR voice | `hr_voice_enabled` (kill switch, default false) |
 | STT/TTS | `stt_base_url`, `stt_model`, `tts_base_url`, `tts_voice`, plus the Vietnamese variants |
 | Observability | `otel_enabled`, `otel_otlp_endpoint`, `otel_console`, `otel_sensitive` |
 
@@ -188,14 +183,6 @@ python -m app.main
 
 The server listens on <http://localhost:8001> by default.
 
-Run the Interview Agent in console/mock mode:
-
-```bash
-cd ai-services
-source .venv/bin/activate
-python -m app.agents.interview.agent console
-```
-
 The real worker is usually run with Docker Compose because it needs a LiveKit server
 (set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env`):
 
@@ -209,7 +196,6 @@ docker compose --profile ai up -d --build ai-services interview-agent
 cd ai-services
 pip install -r requirements-dev.txt
 python -m pytest                                   # pytest.ini testpaths
-python -m pytest test/console/test_scripted_run.py # question-engine scripted run
 ```
 
 ## Orchestrator, Interview core and Proctor
@@ -271,9 +257,7 @@ ai-services/
 ## Orchestrator (Vietnamese interviews)
 
 `app/orchestrator/` is the interview state machine that drives Vietnamese (`vi`) sessions; the LiveKit worker talks to it over
-HTTP (port 8002). With the v1 contract the worker falls back to the legacy single-LLM path when the Orchestrator is
-unreachable at session start (`ORCHESTRATOR_FALLBACK_LEGACY`); with the v2 contract (`ORCHESTRATOR_CONTRACT=v2`, as in
-`docker-compose.yml`) there is no legacy path. Run it with
+HTTP (port 8002). Run it with
 `python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K4) and the slice-1 limits:
 [`__document__/orchestrator.md`](__document__/orchestrator.md). The `orchestrator` service in
 `../docker-compose.yml` runs it next to its own Postgres database.

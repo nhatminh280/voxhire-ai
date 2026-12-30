@@ -97,36 +97,3 @@ def _packet_sender_identity(packet: Any) -> str | None:
 def _sender_is_server(packet: Any) -> bool:
     """True only when the backend relayed the packet (server SDK send)."""
     return _packet_sender_identity(packet) is None
-
-
-def _sender_trusted(packet: Any, prefixes: tuple[str, ...]) -> bool:
-    """True when the sender is the backend relay or matches a trusted prefix."""
-    identity = _packet_sender_identity(packet)
-    return identity is None or identity.startswith(prefixes)
-
-
-async def _publish_mic_control(
-    room: Any,
-    interview_id: str,
-    action: str,
-    lock_id: str,
-    reason: str,
-) -> None:
-    """Target the candidate's browser with one mic control (best-effort).
-
-    ``action`` is ``mute`` or ``restore``; ``reason`` names who asked
-    (``hr_control``). Used by the HR observer controls (P12).
-    """
-    payload = json.dumps(
-        {
-            "type": "control:mic",
-            "action": action,
-            "reason": reason,
-            "lock_id": lock_id,
-        }
-    )
-    await room.local_participant.publish_data(
-        payload,
-        reliable=True,
-        destination_identities=[f"candidate-{interview_id}"],
-    )

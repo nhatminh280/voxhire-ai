@@ -3,7 +3,6 @@
 Secrets come from the environment; non-secret defaults are asserted here.
 """
 
-import pytest
 
 from app.config import Settings, _load_yaml_config
 
@@ -86,18 +85,3 @@ def test_dotenv_only_loads_keys_and_secrets(tmp_path):
     # (branch-specific literal — see test_non_secret_defaults).
     assert s.openai_model == yaml_defaults["openai_model"]
     assert s.stt_base_url == yaml_defaults["stt_base_url"]
-
-
-def test_orchestrator_languages_default_is_vi(monkeypatch):
-    """The default stays ["vi"] (the v1 dispatch glue carries no session language)."""
-    monkeypatch.delenv("ORCHESTRATOR_LANGUAGES", raising=False)
-    assert Settings.model_fields["orchestrator_languages"].default == ["vi"]
-    assert Settings(_env_file=None).orchestrator_languages == ["vi"]  # the yml default too
-    assert Settings(_env_file=None, orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
-
-
-@pytest.mark.parametrize("langs", [["vi", "en"], ["vi", "en-US"], ["vi", "fr"]])
-def test_orchestrator_languages_rejects_non_vietnamese(langs):
-    # v2 ignores the list; accepting "en" would only turn a loud startup error into a silent v1 session
-    with pytest.raises(ValueError, match="orchestrator_languages"):
-        Settings(_env_file=None, orchestrator_languages=langs)

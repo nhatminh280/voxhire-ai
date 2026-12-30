@@ -1,21 +1,16 @@
-"""Room wiring shared by the Orchestrator voice session and the legacy voice path:
-transcript, end control, proctoring, t0, flush, turn handling."""
+"""Room wiring of the Orchestrator voice session: transcript, end control, proctoring, t0, flush, turn handling."""
 
 import asyncio
 import json
 import logging
 import time
 from collections.abc import Callable
-from contextlib import suppress
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any
 
 import httpx
-from livekit import rtc
 from livekit.agents import AgentSession, AutoSubscribe, JobContext, TurnHandlingOptions
-from livekit.agents.stt import SpeechEventType
 
 from app.agents.interview.room_counter import persist_value, read_float
-from app.agents.interview.domain.pacing import PacingClock
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.infra.backend_client import BackendClient
@@ -27,10 +22,6 @@ from app.agents.interview.room.publish import (
     _packet_sender_identity,
     _sender_is_server,
 )
-
-if TYPE_CHECKING:  # only for the string annotations below
-    from app.agents.interview.legacy.engine import QuestionEngineDriver
-    from app.agents.interview.legacy.session import HRVoiceSidecar
 
 logger = logging.getLogger("interview-agent")
 
@@ -93,39 +84,23 @@ def _wire_transcript(
     backend: BackendClient | None,
     interview_id: str,
     transcript: TranscriptLog,
-    clock: PacingClock | None,
-    driver: "QuestionEngineDriver | None" = None,
     room: Any = None,
-    hr_voice: "HRVoiceSidecar | None" = None,
-    closed: asyncio.Event | None = None,
     *,
     record_candidate: bool = True,
 ) -> Callable[..., None]:
     """Record each finalized turn, flush it to the backend, and hint the UI.
 
-    Returns ``record(role, text, tags=None)`` for turns the session does not
+    Returns ``record(role, text)`` for turns the session does not
     report itself: the Orchestrator path (no LLM in the session) records
-    candidate turns by hand with ``record_candidate=False`` and ``clock=None``
-    (the Orchestrator owns timing). It shares the flush lock with the
-    session events [Rv9].
+    candidate turns by hand with ``record_candidate=False`` (the Orchestrator
+    owns timing).
 
     Every finalized turn is persisted via the backend flush (unchanged) and
-    published to the room as ``ui:transcript`` (``final: true``, tagged with
-    phase/question ids when the engine is active). Interim STT hypotheses are
-    published throttled (≥``_UI_INTERIM_MIN_INTERVAL``) as ``ui:transcript``
-    with ``final: false`` from ``user_input_transcribed``.
-
-    With a question-engine driver attached, turns are also tagged additively
-    (phase_id / question_id / kind) and candidate turns feed the engine.
+    published to the room as ``ui:transcript`` (``final: true``). Interim STT
+    hypotheses are published throttled (≥``_UI_INTERIM_MIN_INTERVAL``) as
+    ``ui:transcript`` with ``final: false`` from ``user_input_transcribed``.
 
     ``backend=None`` (v2): turns are recorded and shown but never flushed; the Orchestrator keeps the transcript.
-
-    With an HR voice sidecar attached (P14, real dispatch + the flag), the
-    observer's mic is transcribed in parallel and lands as role ``"hr"``
-    turns — display + record only: they never feed the engine or the pacing
-    clock (the candidate-pinned session input keeps them out of the pipeline;
-    this side writes the transcript directly). ``closed`` (set on session
-    teardown) stops the sidecar from landing turns after the session ended.
     """
     flush_lock = asyncio.Lock()
     # Strong refs for fire-and-forget tasks (same reason as the driver's
@@ -140,18 +115,10 @@ def _wire_transcript(
         bg.add(task)
         task.add_done_callback(bg.discard)
 
-    def record(role: str, content: str, tags: "_TurnTags | None" = None) -> None:
+    def record(role: str, content: str) -> None:
         """Append one final turn, publish it as ``ui:transcript``, flush it."""
         ts = time.time()
-        transcript.append(
-            role,
-            content,
-            ts=ts,
-            phase_id=tags.phase_id if tags else None,
-            question_id=tags.question_id if tags else None,
-            kind=tags.kind if tags else None,
-            by=tags.by if tags else None,
-        )
+        transcript.append(role, content, ts=ts)
         payload = {
             "type": "ui:transcript",
             "role": role,
@@ -159,12 +126,6 @@ def _wire_transcript(
             "ts": ts,
             "final": True,
         }
-        if tags is not None and tags.phase_id is not None:
-            payload["phase_id"] = tags.phase_id
-        if tags is not None and tags.question_id is not None:
-            payload["question_id"] = tags.question_id
-        if tags is not None and tags.by is not None:
-            payload["by"] = tags.by
         _publish_ui(payload)
         if backend is None:
             return
@@ -186,19 +147,11 @@ def _wire_transcript(
         if role == "candidate" and not record_candidate:
             # The Orchestrator path records candidate turns itself (record()).
             return
-        tags: _TurnTags | None = None
-        if driver is not None:
-            if role == "candidate":
-                tags = driver.note_candidate_turn(content)
-            else:
-                tags = driver.note_agent_turn(content)
-        if role == "candidate" and clock is not None:
-            clock.note_activity()
-        record(role, content, tags)
+        record(role, content)
 
     @session.on("user_input_transcribed")
     def _on_interim(ev) -> None:  # noqa: ANN001 (livekit event type)
-        # Finals arrive via conversation_item_added (tagged, persisted); this
+        # Finals arrive via conversation_item_added (persisted); this
         # path only streams the growing candidate hypothesis to the UI.
         if getattr(ev, "is_final", False):
             return
@@ -220,152 +173,7 @@ def _wire_transcript(
             }
         )
 
-    if hr_voice is None or room is None:
-        return record
-
-    # ── HR voice sidecar (P14 tier 2) ────────────────────────────────────
-    # One STT stream per HR mic publication. Finals land as role "hr" turns
-    # through the same append → ui:transcript → flush path as pipeline turns,
-    # but with NO clock.note_activity / driver note: pacing, silence timers
-    # and engine inputs stay candidate-only by construction.
-    hr_wired: set[str] = set()
-
-    def _session_over() -> bool:
-        return closed is not None and closed.is_set()
-
-    async def _hr_land(text: str) -> None:
-        if _session_over():
-            return
-        ts = time.time()
-        transcript.append("hr", text, ts=ts)
-        _publish_ui(
-            {
-                "type": "ui:transcript",
-                "role": "hr",
-                "text": text,
-                "ts": ts,
-                "final": True,
-            }
-        )
-        if backend is None:
-            return
-        task = asyncio.create_task(
-            _flush(backend, interview_id, transcript, flush_lock)
-        )
-        bg.add(task)
-        task.add_done_callback(bg.discard)
-
-    async def _hr_consume(stream: Any) -> None:
-        # Fire-and-forget: an STT outage must not die silently inside this
-        # task — log it and stop consuming THIS publication's stream (a new
-        # mic publication re-arms a fresh stream).
-        try:
-            async for ev in stream:
-                if ev.type != SpeechEventType.FINAL_TRANSCRIPT:
-                    continue
-                alts = getattr(ev, "alternatives", None) or []
-                text = (
-                    str(getattr(alts[0], "text", "") or "").strip()
-                    if alts
-                    else ""
-                )
-                if text:
-                    await _hr_land(text)
-        except Exception:  # noqa: BLE001 - sidecar must never kill the job
-            logger.warning(
-                "hr sidecar stream failed; dropping it until the observer "
-                "re-publishes their mic",
-                exc_info=True,
-            )
-
-    async def _hr_pump(stream: Any, track: Any) -> None:
-        # Mirrors the session input's own stream settings (24k mono, 50ms
-        # frames) — the rate the STT path is proven against in production.
-        try:
-            # Inside the try: a track disposed between the subscribe event
-            # and this task's first run must not strand the paired consumer
-            # on a stream whose end_input never fires.
-            audio = rtc.AudioStream.from_track(
-                track=track,
-                sample_rate=24000,
-                num_channels=1,
-                frame_size_ms=50,
-            )
-            async for ev in audio:
-                stream.push_frame(ev.frame)
-        except Exception:  # noqa: BLE001 - sidecar must never kill the job
-            logger.warning(
-                "hr sidecar audio pump failed; dropping it until the "
-                "observer re-publishes their mic",
-                exc_info=True,
-            )
-        finally:
-            # Track gone (unpublish / unsubscribe / disconnect): commit the
-            # buffered tail so the final utterance is not lost. The adapter
-            # may already be closed (upstream failure) — that must not mask
-            # the original error or kill this task.
-            with suppress(Exception):
-                stream.end_input()
-
-    @room.on("track_subscribed")
-    def _on_hr_track(track: Any, publication: Any, participant: Any) -> None:
-        if _session_over():
-            return
-        if participant.identity != hr_voice.identity:
-            return
-        if getattr(publication, "source", None) != rtc.TrackSource.SOURCE_MICROPHONE:
-            return
-        if track.sid in hr_wired:
-            return
-        hr_wired.add(track.sid)
-        stream = hr_voice.stt.stream()
-        for task in (
-            asyncio.create_task(_hr_pump(stream, track)),
-            asyncio.create_task(_hr_consume(stream)),
-        ):
-            bg.add(task)
-            task.add_done_callback(bg.discard)
-
-    @room.on("track_unsubscribed")
-    def _on_hr_track_gone(
-        track: Any, publication: Any, participant: Any
-    ) -> None:
-        # A dropped subscription re-fires track_subscribed with the SAME sid
-        # once it re-establishes — forget the sid so the re-subscribe wires
-        # a fresh stream instead of being silently dropped forever (the
-        # permanent-dedupe trap; RoomIO re-creates its stream the same way).
-        if participant.identity != hr_voice.identity:
-            return
-        if getattr(publication, "source", None) != rtc.TrackSource.SOURCE_MICROPHONE:
-            return
-        hr_wired.discard(track.sid)
-
-    # The observer may have joined (and published) before the worker
-    # connected — scan existing publications, like RoomIO's own init scan.
-    for participant in room.remote_participants.values():
-        if participant.identity != hr_voice.identity:
-            continue
-        for publication in participant.track_publications.values():
-            if (
-                publication.subscribed
-                and publication.track is not None
-                and getattr(publication, "source", None)
-                == rtc.TrackSource.SOURCE_MICROPHONE
-            ):
-                _on_hr_track(publication.track, publication, participant)
-
     return record
-
-
-class _TurnTags(NamedTuple):
-    """Additive transcript tags for one engine-driven turn."""
-
-    phase_id: str | None
-    question_id: str | None
-    kind: str  # ask | reprompt | skip | answer | followup
-    # Who issued a skip (P12): "engine" (silence auto-skip) or "hr" (the
-    # observer pressed Skip). None for every other kind of turn.
-    by: str | None = None
 
 
 def _wire_end_control(

@@ -204,7 +204,6 @@ class Settings(BaseSettings):
     mcp_sse_url: str = "http://localhost:8001/mcp/sse"
     agent_name: str = "interview-agent"
     language: str = "en"
-    mock_plan_path: str = ""
 
     # ========== SESSION TIMING ==========
     # Duration & pacing configuration (defaults in configs/ai-services.yml).
@@ -222,14 +221,6 @@ class Settings(BaseSettings):
     per_question_silence_sec: int = 7
     question_reprompt_max: int = 1
     question_babble_min_words: int = 2
-
-    # ========== HR VOICE (tier 2, P14) ==========
-    # HR observer speaks in the room: a sidecar STT stream transcribes the
-    # observer's mic into the transcript as role "hr" (never into the agent
-    # pipeline — that stays candidate-only via the pinned room input). Kill
-    # switch like QUESTION_ENGINE_ENABLED: off until a verified real
-    # two-human session flips it everywhere at once.
-    hr_voice_enabled: bool = False
 
     # ========== VOICE/DETECTION ==========
     # Voice activity detection and turn-taking (defaults in configs/ai-services.yml).
@@ -260,11 +251,9 @@ class Settings(BaseSettings):
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
     orchestrator_url: str = "http://localhost:8002"
-    orchestrator_languages: list[str] = ["vi"]  # language prefixes routed to the Orchestrator
     orchestrator_default_level: str = "junior"
     orchestrator_max_failures: int = 3
     orchestrator_unreachable_s: int = 60
-    orchestrator_fallback_legacy: bool = True
     # Contract the worker speaks to the Orchestrator: "" / "v1" = the old one (no headers, no event_id), "v2" = the
     # v2 contract (needs ORCH_KEY_WORKER). Set it in the process env; ORCH_KEY_WORKER is read from .env like other keys.
     orchestrator_contract: Literal["", "v1", "v2"] = ""
@@ -312,21 +301,6 @@ class Settings(BaseSettings):
     tracing_endpoint: str = "http://localhost:3000/api/public/otel/v1/traces"
     tracing_public_key: str = Field("", repr=False)
     tracing_secret_key: str = Field("", repr=False)
-
-    @field_validator("orchestrator_languages")
-    @classmethod
-    def _validate_orchestrator_languages(cls, value: list[str]) -> list[str]:
-        # Only the v1 dispatch reads this list, and its glue carries no session
-        # language: an "en" entry would start a silent Vietnamese-default v1
-        # session for an English case, so it stays a loud startup error (v2
-        # sessions ignore the list and follow the session language).
-        bad = [lang for lang in value if not str(lang).lower().startswith("vi")]
-        if bad:
-            raise ValueError(
-                "orchestrator_languages may only list Vietnamese tags "
-                f"(the Orchestrator speaks Vietnamese only), got {bad!r}"
-            )
-        return value
 
     @field_validator("llm_provider")
     @classmethod

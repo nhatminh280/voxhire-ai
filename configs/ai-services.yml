@@ -173,14 +173,6 @@ interview-agent:
   question_reprompt_max: 1        # Re-prompts per question before skipping
   question_babble_min_words: 2    # Fewer alphanumeric words = babble (silence)
 
-  # ========== HR VOICE (tier 2, P14) ==========
-  # HR observer voice in the room: a sidecar STT stream (StreamAdapter over
-  # the same STT endpoint) transcribes the observer's mic into the transcript
-  # as role "hr"; the agent pipeline stays candidate-only (room input pinned
-  # to candidate-{id}). Env override (compose passthrough): HR_VOICE_ENABLED.
-  # Kill switch — off until a verified real two-human session.
-  hr_voice_enabled: false
-
   # ========== VOICE/DETECTION ==========
   # Voice activity detection and turn-taking settings.
   silence_threshold_ms: 1500   # VAD silence threshold in milliseconds
@@ -195,14 +187,8 @@ interview-agent:
   proctoring_tab_return_events: false  # true once the browser sends tab_return (issue #9); until then one reminder per tab absence; also needs backend ProctorEventRequest.kind to accept "tab_return"
 
   # ========== ORCHESTRATOR ==========
-  # Voice worker -> AI Orchestrator (FSM service). A session whose language starts
-  # with one of these prefixes runs through the Orchestrator; every other language
-  # keeps the legacy single-LLM interview. Only vi prefixes are accepted: the list
-  # is read on the v1 dispatch only (its glue carries no session language); v2
-  # sessions run every language through the Orchestrator regardless.
+  # Voice worker -> AI Orchestrator (FSM service).
   orchestrator_url: "http://localhost:8002"
-  orchestrator_languages: ["vi"]
   orchestrator_default_level: "junior"   # seniority when the VoxHire detail carries none
   orchestrator_max_failures: 3           # failed candidate turns answered with an apology before ending
   orchestrator_unreachable_s: 60         # seconds of failed ticks before the worker ends the call
-  orchestrator_fallback_legacy: true     # Orchestrator down at start: false = end the interview instead

@@ -24,6 +24,7 @@ from livekit import rtc
 from livekit.agents import AutoSubscribe
 
 from app.agents.interview import agent as agent_mod
+from app.infra.backend_client import BackendClient
 from app.agents.interview import orchestrator_path as op
 from app.agents.interview.room import wiring as wiring_mod
 from app.agents.interview.v2 import worker_v2
@@ -211,20 +212,13 @@ V1_META = {"interview_id": "iv-1", "config": {"language": "vi"}}
 
 
 def _entry(monkeypatch, *, contract: str, metadata: dict):
-    calls: dict = {"v2": 0, "v1": 0}
+    calls: dict = {"v2": 0}
 
     async def v2(ctx, md):
         calls["v2"] += 1
         calls["v2_args"] = md
 
-    async def v1(ctx, md, *rest, **kw):
-        calls["v1"] += 1
-        calls["v1_args"] = (md, rest, kw)
-        return True
-
     monkeypatch.setattr(agent_mod, "run_v2_session", v2)
-    monkeypatch.setattr(agent_mod, "_run_orchestrator_session", v1)
-    monkeypatch.setattr(agent_mod, "BackendClient", lambda url, service_key="": SimpleNamespace())
     monkeypatch.setattr(agent_mod.settings, "orchestrator_contract", contract)
     ctx = FakeCtx()
     ctx.job.metadata = json.dumps(metadata)
@@ -234,18 +228,18 @@ def _entry(monkeypatch, *, contract: str, metadata: dict):
 async def test_entrypoint_routes_v2_only_with_contract_and_session_id(monkeypatch):
     ctx, calls = _entry(monkeypatch, contract="v2", metadata=V2_META)
     await agent_mod.entrypoint(ctx)
-    assert (calls["v2"], calls["v1"]) == (1, 0) and calls["v2_args"] == V2_META and not ctx.shutdowns
+    assert calls["v2"] == 1 and calls["v2_args"] == V2_META and not ctx.shutdowns
 
-    # contract v2 but a v1 dispatch (interview_id, no session_id): the unchanged v1 path, one backend argument
-    ctx, calls = _entry(monkeypatch, contract="v2", metadata=V1_META)
-    await agent_mod.entrypoint(ctx)
-    assert (calls["v2"], calls["v1"]) == (0, 1)
-    assert calls["v1_args"][0] == V1_META and calls["v1_args"][2] == {} and len(calls["v1_args"][1]) == 1
 
-    # no contract and a v1 dispatch: v1 as before
-    ctx, calls = _entry(monkeypatch, contract="", metadata=V1_META)
-    await agent_mod.entrypoint(ctx)
-    assert (calls["v2"], calls["v1"]) == (0, 1)
+@pytest.mark.parametrize("contract", ["", "v1", "v2"])
+@pytest.mark.parametrize("metadata", [V1_META, {}, {"other": 1}])
+async def test_dispatch_without_session_id_ends_the_job_without_voice(monkeypatch, contract, metadata, caplog):
+    """The v1 (interview_id) and console paths are gone: a dispatch without session_id never runs a session."""
+    ctx, calls = _entry(monkeypatch, contract=contract, metadata=metadata)
+    with caplog.at_level(logging.INFO):
+        await agent_mod.entrypoint(ctx)
+    assert calls["v2"] == 0
+    assert len(ctx.shutdowns) == 1 and ctx.log == []  # ended, never connected
 
 
 @pytest.mark.parametrize("contract", ["", "v1"])
@@ -254,7 +248,7 @@ async def test_session_id_without_v2_contract_ends_the_job_without_voice(monkeyp
     ctx, calls = _entry(monkeypatch, contract=contract, metadata={**V2_META, "extra": "secret-text"})
     with caplog.at_level(logging.INFO):
         await agent_mod.entrypoint(ctx)
-    assert (calls["v2"], calls["v1"]) == (0, 0)
+    assert calls["v2"] == 0
     assert len(ctx.shutdowns) == 1 and ctx.log == []  # ended, never connected
     assert SID in caplog.text and "secret-text" not in caplog.text
 
@@ -900,7 +894,7 @@ def ai_setup(monkeypatch, state="in_qa", script=None):
     monkeypatch.setattr(voice_session, "_ORCH_TICK_S", 0.01)
     monkeypatch.setattr(voice_session, "_REJOIN_GRACE_S", 0.0)
     monkeypatch.setattr(voice_session, "_rejoin_window_s", lambda: 5.0)
-    monkeypatch.setattr(agent_mod, "BackendClient", lambda *a, **k: pytest.fail("the v2 worker never calls the BE"))
+    monkeypatch.setattr(BackendClient, "__init__", lambda *a, **k: pytest.fail("the v2 worker never calls the BE"))
     return client, ctx, session
 
 
@@ -1028,7 +1022,7 @@ async def test_wire_transcript_without_backend_does_not_flush(monkeypatch):  # F
     monkeypatch.setattr(wiring_mod, "_flush", flush)
     room = FakeRoom()
     log = TranscriptLog()
-    record = wiring_mod._wire_transcript(FakeSession([]), None, SID, log, None, room=room, record_candidate=False)
+    record = wiring_mod._wire_transcript(FakeSession([]), None, SID, log, room=room, record_candidate=False)
     record("candidate", "em chào anh")
     record("agent", "chào bạn")
     for _ in range(5):

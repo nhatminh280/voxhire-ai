@@ -4,15 +4,11 @@ import os
 
 from livekit.agents import JobContext, WorkerOptions, cli
 
-from app.agents.interview.legacy.session import run_legacy_session
-from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.v2.room_v2 import accept_job
-from app.agents.interview.v2.worker_v2 import reject_v2_job, run_v2_session
-from app.agents.interview.voice.session import _run_orchestrator_session, prewarm_voice_embedder
+from app.agents.interview.v2.worker_v2 import reject_job_without_session, reject_v2_job, run_v2_session
+from app.agents.interview.voice.session import prewarm_voice_embedder
 from app.config import settings
-from app.infra.backend_client import BackendClient
-from app.infra.mcp_client import build_mcp_server
 
 logger = logging.getLogger("interview-agent")
 
@@ -20,69 +16,13 @@ logger = logging.getLogger("interview-agent")
 async def entrypoint(ctx: JobContext) -> None:
     install_log_redaction()  # LiveKit's records carry candidate words: lengths only (idempotent)
     metadata = json.loads(ctx.job.metadata) if ctx.job.metadata else {}
-    if metadata.get("session_id"):  # a v2 dispatch (spec 6.1): never the v1 / console path below
-        if settings.orchestrator_contract == "v2":
-            await run_v2_session(ctx, metadata)
-        else:
-            reject_v2_job(ctx, metadata)  # F9
+    if not metadata.get("session_id"):  # the v1 (interview_id) and console paths are gone
+        reject_job_without_session(ctx)
         return
-    backend = BackendClient(
-        settings.backend_url, service_key=settings.internal_service_key
-    )
-
-    # Real dispatch (backend-scheduled interview) vs console/dev mode — the
-    # P14 pin + HR sidecar apply only to real dispatch: console testers join
-    # with arbitrary identities, so pinning to candidate-{id} would break them.
-    real_dispatch = bool(metadata.get("interview_id"))
-    if real_dispatch:
-        # Language switch [Rv23]: before prepare_session, so a session the Orchestrator
-        # runs never touches the legacy plan.
-        language = (metadata.get("config") or {}).get("language")
-        if uses_orchestrator(language, settings.orchestrator_languages):
-            handled = await _run_orchestrator_session(ctx, metadata, backend)
-            if handled:
-                return
-            if not settings.orchestrator_fallback_legacy:  # R12
-                logger.warning(
-                    "orchestrator unavailable for interview %s; fallback disabled — ending",
-                    metadata["interview_id"],
-                )
-                await backend.end_interview(metadata["interview_id"])
-                return
-            logger.warning(
-                "orchestrator unavailable for interview %s; falling back to the legacy path",
-                metadata["interview_id"],
-            )
-        plan, config = await prepare_session(
-            metadata, backend.fetch_interview_context
-        )
-        mcp_servers = [build_mcp_server(settings.mcp_sse_url)]
+    if settings.orchestrator_contract == "v2":
+        await run_v2_session(ctx, metadata)
     else:
-        # No dispatch metadata (e.g. `python -m app.agents.interview.agent`
-        # without a job): run a bundled mock plan with MCP disabled so the
-        # worker starts fully standalone. The
-        # session language comes from settings (LANGUAGE=vi runs a Vietnamese
-        # console interview); the real path gets it from dispatch metadata.
-        console_meta = {
-            **metadata,
-            "config": {"language": settings.language, **(metadata.get("config") or {})},
-        }
-        plan, config = load_mock_session(
-            settings.mock_plan_path or None, metadata=console_meta
-        )
-        mcp_servers = []
-        logger.warning(
-            "no dispatch metadata; dev/console mode — mock plan, MCP disabled "
-            "(interview %s)",
-            config.interview_id,
-        )
-    await run_legacy_session(ctx, backend, plan, config, mcp_servers, real_dispatch)
-
-
-def uses_orchestrator(language: str | None, languages: list[str]) -> bool:
-    """True when ``language`` starts with one of ``languages`` (case-insensitive); None → False."""
-    lang = str(language or "").lower()
-    return bool(lang) and any(lang.startswith(p.lower()) for p in languages if p)
+        reject_v2_job(ctx, metadata)  # F9
 
 
 def _bridge_livekit_env() -> None:
