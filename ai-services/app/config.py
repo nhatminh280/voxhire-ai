@@ -249,9 +249,9 @@ class Settings(BaseSettings):
     orchestrator_url: str = "http://localhost:8002"
     orchestrator_max_failures: int = 3
     orchestrator_unreachable_s: int = 60
-    # Contract the worker speaks to the Orchestrator: only "v2" runs (needs ORCH_KEY_WORKER); with any other value the
-    # worker ends the jobs it is dispatched. Set it in the process env; ORCH_KEY_WORKER is read from .env like other keys.
-    orchestrator_contract: Literal["", "v1", "v2"] = ""
+    # Contract the worker speaks to the Orchestrator: "v2" is the only one (the v1 API is gone). Unset or empty means
+    # v2; any other value (e.g. "v1") fails when the settings load. The worker needs ORCH_KEY_WORKER, read from .env.
+    orchestrator_contract: Literal["v2"] = "v2"
     orch_key_worker: str = Field("", repr=False)
     # S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
     orchestrator_vad_min_speech_s: float = 0.25
@@ -296,6 +296,12 @@ class Settings(BaseSettings):
     tracing_endpoint: str = "http://localhost:3000/api/public/otel/v1/traces"
     tracing_public_key: str = Field("", repr=False)
     tracing_secret_key: str = Field("", repr=False)
+
+    @field_validator("orchestrator_contract", mode="before")
+    @classmethod
+    def _blank_contract_is_v2(cls, value: object) -> object:
+        """An empty ``ORCHESTRATOR_CONTRACT`` (``VAR=`` in an env file) is the same as unset: v2."""
+        return "v2" if isinstance(value, str) and not value.strip() else value
 
     @field_validator("llm_provider")
     @classmethod

@@ -6,6 +6,7 @@ import re
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from app.agents.interview import orchestrator_path as op
 from app.agents.interview.orchestrator_path import EventIds, OrchestratorClient, OrchestratorDriver
@@ -139,4 +140,18 @@ def test_settings_key_not_in_repr(monkeypatch):
     settings = Settings(_env_file=None, orch_key_worker="x-secret-worker")
     assert "x-secret-worker" not in repr(settings)
     assert settings.orch_key_worker == "x-secret-worker"
-    assert settings.orchestrator_contract == ""
+    assert settings.orchestrator_contract == "v2"  # unset means v2
+
+
+@pytest.mark.parametrize("raw", ["", "  ", "v2"])
+def test_settings_contract_unset_empty_or_v2_is_v2(monkeypatch, raw):
+    monkeypatch.setenv("ORCHESTRATOR_CONTRACT", raw)
+    assert Settings(_env_file=None).orchestrator_contract == "v2"
+
+
+@pytest.mark.parametrize("raw", ["v1", "v3", "V2"])
+def test_settings_contract_other_than_v2_fails_at_load(monkeypatch, raw):
+    """The v1 API is gone: a worker configured for it must fail loudly, not run with another contract."""
+    monkeypatch.setenv("ORCHESTRATOR_CONTRACT", raw)
+    with pytest.raises(ValidationError, match="orchestrator_contract"):
+        Settings(_env_file=None)

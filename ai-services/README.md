@@ -83,8 +83,9 @@ LiveKit dispatch metadata: { session_id, config }   (a dispatch without session_
      the candidate hears nothing
 ```
 
-The worker needs `ORCHESTRATOR_CONTRACT=v2` (as in `docker-compose.yml`); with any other value it
-ends a job that carries a `session_id` without speaking.
+v2 is the only contract between the worker and the Orchestrator. Leave `ORCHESTRATOR_CONTRACT` unset
+(or set it to `v2`, as `docker-compose.yml` does); any other value, `v1` included, makes the worker and the
+Orchestrator refuse to start. The worker also needs `ORCH_KEY_WORKER`.
 
 ## REST API
 
@@ -104,7 +105,7 @@ it is wrong).
 | `POST` | `/api/v1/bridge/integrity` | Risk level, reasons and findings of one phase from stored integrity events (no model) |
 
 The Orchestrator (`python -m app.orchestrator.serve`, port 8002) has its own REST surface
-for sessions: see `app/orchestrator/serve.py` (v1) and `app/orchestrator/api/serve_v2.py` (v2).
+for sessions: see `app/orchestrator/api/serve_v2.py` (the v2 contract; the v1 routes were removed).
 
 ## Configuration
 

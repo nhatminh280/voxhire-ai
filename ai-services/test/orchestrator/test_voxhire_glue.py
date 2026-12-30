@@ -6,7 +6,6 @@ import logging
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import (CodingMode, Difficulty, InterviewState as S, ProblemSpec, QaPurpose, QaQuestion,
@@ -16,7 +15,6 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.planning import MockPlanning
 from app.orchestrator.config import directive_for
 from app.orchestrator.fsm import THANKS, planned_qa
-from app.orchestrator.serve import build_app
 from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import FakeClock, at_state
 
@@ -202,29 +200,12 @@ async def test_k2_problem_count_must_fit_the_directive(store):
 
 # ----- K3 ---------------------------------------------------------------------------------
 
-def _glue_client(store):
-    return TestClient(build_app(store, glue=True))
-
-
-def test_glue_route_serves_only_the_v1_view_fields(store):
-    from app.orchestrator.store.sessions import V1_VIEW_FIELDS
-    body = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "junior"}
-    with _glue_client(store) as client:
-        created = client.post("/sessions", json=body)
-        sent = client.post("/sessions/v1/events", json=JOINED)
-        got = client.get("/sessions/v1")
-    for r in (created, sent, got):
-        assert r.status_code == 200 and set(r.json()) == V1_VIEW_FIELDS
-
-
-def test_k3_join_auto_advances_to_qa(store):
-    body = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "junior"}
-    with _glue_client(store) as client:
-        created = client.post("/sessions", json=body)
-        assert created.status_code == 200 and created.json()["state"] == "scheduled"
-        r = client.post("/sessions/v1/events", json=JOINED)
-        assert r.status_code == 200 and r.json()["state"] == "in_qa"
-        assert any("say" in a for a in r.json()["actions"]) and r.json()["rejected"] == []
+async def test_k3_join_auto_advances_to_qa(store):
+    created = await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    assert created.state == "scheduled"
+    view = await _glue_send(store, JOINED)
+    assert view.state == "in_qa"
+    assert any("say" in a for a in view.actions) and view.rejected == []
     ctx = store._sessions["v1"].ctx
     assert ctx.consent_at is not None and ctx.quiz_result is not None  # auto consent, quiz submitted at once
     assert ctx.quiz_result.correct == 0  # quiz score 0/N: the glue answers nothing
@@ -578,7 +559,7 @@ def _imports_glue(tree: ast.AST) -> bool:
 
 def test_glue_is_isolated():
     app_dir = Path(voxhire.__file__).resolve().parents[2]  # .../app
-    allowed = {app_dir / "orchestrator" / "serve.py", Path(voxhire.__file__).resolve()}
+    allowed = {Path(voxhire.__file__).resolve()}  # nothing in app/ imports it since the v1 routes were removed
     files = [p for p in app_dir.rglob("*.py") if "__pycache__" not in p.parts]
     assert len(files) > 20 and allowed <= set(files)
     offenders = [p for p in files if p.resolve() not in allowed and _imports_glue(ast.parse(p.read_text("utf-8")))]
@@ -589,23 +570,6 @@ def test_glue_is_isolated():
     assert _imports_glue(ast.parse("from . import voxhire"))
     assert _imports_glue(ast.parse("from .voxhire import follow_up"))
     assert not _imports_glue(ast.parse("from app.orchestrator.adapters.mock import mock_ports"))
-
-
-# ----- serve.py wiring --------------------------------------------------------------------
-
-def test_serve_default_level_is_validated_and_glue_off_is_unchanged(store):
-    bad = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "boss"}
-    with _glue_client(store) as client:
-        assert client.post("/sessions", json=bad).status_code == 422
-        too_many = {"problems": [{"title": f"P{i}", "difficulty": "easy", "statement": "s"} for i in range(3)]}
-        body = {"interview_id": "v2",  # a project position: DSA would allow 3 items
-                "voxhire_detail": {**DETAIL, "position": "React Developer", "assignment": too_many},
-                "default_level": "mid"}
-        assert client.post("/sessions", json=body).status_code == 422  # does not fit the directive
-        assert client.get("/sessions/v1").status_code == 404 and client.get("/sessions/v2").status_code == 404
-    with TestClient(build_app(store)) as off:  # glue off: no hooks, same 422 as before
-        r = off.post("/sessions", json={"interview_id": "v3", "voxhire_detail": DETAIL})
-        assert r.status_code == 422 and "ORCHESTRATOR_VOXHIRE_GLUE=1" in r.json()["detail"]
 
 
 # ----- B11 (replaced glue K5) --------------------------------------------------------------

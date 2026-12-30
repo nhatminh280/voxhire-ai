@@ -37,13 +37,13 @@ def make_store() -> SessionStore:
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(build_app(make_store(), contract="v2", keys=KEYS)) as c:
+    with TestClient(build_app(make_store(), keys=KEYS)) as c:
         yield c
 
 
 @pytest.fixture
 def client_asr():
-    with TestClient(build_app(make_store(), contract="v2", keys=KEYS, asr_log_route=True)) as c:
+    with TestClient(build_app(make_store(), keys=KEYS, asr_log_route=True)) as c:
         yield c
 
 
@@ -288,21 +288,17 @@ def test_v2_serves_no_docs(client):
         assert client.get(path).status_code == 404
 
 
-def test_build_app_v2_needs_keys_and_a_known_contract():
-    with pytest.raises(ValueError, match="keys"):
-        build_app(make_store(), contract="v2")
-    with pytest.raises(ValueError, match="contract"):
-        build_app(make_store(), contract="v3", keys=KEYS)  # type: ignore[arg-type]
-    assert build_app(make_store(), contract="v1") is not None  # v1 needs no keys
+def test_build_app_needs_keys():
+    with pytest.raises(TypeError, match="keys"):
+        build_app(make_store())  # type: ignore[call-arg]
+    assert build_app(make_store(), keys=KEYS) is not None
 
 
 def test_contract_config():
-    assert _contract_config({}) == ("v1", None)
-    assert _contract_config({"ORCHESTRATOR_CONTRACT": "  "}) == ("v1", None)
-    assert _contract_config({"ORCHESTRATOR_CONTRACT": "v1", "ORCH_KEY_BACKEND": "same", "ORCH_KEY_WORKER": "same"}
-                            ) == ("v1", None)  # v1 never looks at the keys
-    contract, keys = _contract_config(ENV_V2)
-    assert contract == "v2" and keys == KEYS
+    assert _contract_config(ENV_V2) == KEYS
+    env_keys = {k: v for k, v in ENV_V2.items() if k != "ORCHESTRATOR_CONTRACT"}
+    assert _contract_config(env_keys) == KEYS  # unset means v2
+    assert _contract_config({**env_keys, "ORCHESTRATOR_CONTRACT": "  "}) == KEYS  # so does an empty value
     for bad in ({**ENV_V2, "ORCH_KEY_BACKEND": ""}, {**ENV_V2, "ORCH_KEY_WORKER": "  "},
                 {k: v for k, v in ENV_V2.items() if k != "ORCH_KEY_WORKER"},
                 {k: v for k, v in ENV_V2.items() if k != "ORCH_KEY_BACKEND"},
@@ -317,9 +313,17 @@ def test_contract_config():
         _contract_config({**ENV_V2, "ORCH_KEY_BACKEND": ""})
 
 
+def test_contract_v1_is_refused_at_startup():
+    """The v1 API is gone: ``ORCHESTRATOR_CONTRACT=v1`` (with or without keys) is a clear error, never a fallback."""
+    for env in ({**ENV_V2, "ORCHESTRATOR_CONTRACT": "v1"}, {"ORCHESTRATOR_CONTRACT": "v1"}):
+        with pytest.raises(ValueError, match="ORCHESTRATOR_CONTRACT") as exc:
+            _contract_config(env)
+        assert "v1" in str(exc.value) and "be-secret" not in str(exc.value)
+
+
 def test_contract_config_strips_keys():
     env = {"ORCHESTRATOR_CONTRACT": " v2 ", "ORCH_KEY_BACKEND": "  be-secret\n", "ORCH_KEY_WORKER": "\twk-secret "}
-    assert _contract_config(env) == ("v2", KEYS)
+    assert _contract_config(env) == KEYS
     # the same key with different padding is still the same key
     with pytest.raises(ValueError, match="different"):
         _contract_config({**ENV_V2, "ORCH_KEY_BACKEND": "k", "ORCH_KEY_WORKER": " k "})
@@ -347,7 +351,7 @@ def test_500_never_carries_the_error_message(client, monkeypatch, caplog):
 
 
 def test_internal_sweep_needs_backend_key():
-    with TestClient(build_app(make_store(), contract="v2", keys=KEYS, sweep=False)) as c:
+    with TestClient(build_app(make_store(), keys=KEYS, sweep=False)) as c:
         assert c.post("/internal/sweep", headers=HW).status_code == 403  # the worker may not
         assert c.post("/internal/sweep", headers={**HB, "X-Service-Key": "wrong"}).status_code == 401
         assert c.post("/internal/sweep", headers={"X-Contract-Version": "2.0"}).status_code == 401
@@ -358,7 +362,7 @@ def test_internal_sweep_needs_backend_key():
 def test_internal_sweep_runs_one_round():
     clock = FakeClock(V2_T0)
     store = SessionStore(mock_ports, MemorySaver(), clock, rules=TimingRules())
-    with TestClient(build_app(store, contract="v2", keys=KEYS, sweep=False)) as c:
+    with TestClient(build_app(store, keys=KEYS, sweep=False)) as c:
         _create(c)
         assert c.post("/internal/sweep", headers=HB).json() == {"ticked": 0, "worker_lost": 0}  # nothing due yet
         clock.advance(TimingRules().late_window_s + 1)  # past the no-show deadline, nobody ticked
@@ -381,7 +385,7 @@ def test_shutdown_still_closes_the_cv_analyses_when_the_job_runner_close_raises(
     store.jobs.close = bad_jobs_close  # type: ignore[method-assign]
     store.close_cv = cv_close  # type: ignore[method-assign]
     with pytest.raises(RuntimeError, match="jobs close failed"):
-        with TestClient(build_app(store, contract="v2", keys=KEYS, sweep=False)):
+        with TestClient(build_app(store, keys=KEYS, sweep=False)):
             pass
     assert closed == ["cv"]
 
@@ -398,22 +402,17 @@ def live_analyzer(monkeypatch):
 
 @pytest.mark.parametrize("env", [{}, {"ORCH_CV_ANALYSIS": ""}, {"ORCH_CV_ANALYSIS": "1"}, {"ORCH_CV_ANALYSIS": "On"}])
 def test_v2_server_wires_the_cv_analyzer_when_the_flag_is_on(env, live_analyzer):
-    assert _cv_analyzer_for(env, "v2") is live_analyzer
+    assert _cv_analyzer_for(env) is live_analyzer
 
 
 @pytest.mark.parametrize("value", ["0", "false", "OFF"])
 def test_cv_analysis_flag_off_wires_none(value, live_analyzer):
-    assert _cv_analyzer_for({"ORCH_CV_ANALYSIS": value}, "v2") is None
+    assert _cv_analyzer_for({"ORCH_CV_ANALYSIS": value}) is None
 
 
-def test_v1_server_never_wires_a_cv_analyzer(live_analyzer):
-    assert _cv_analyzer_for({}, "v1") is None
-
-
-@pytest.mark.parametrize("contract", ["v1", "v2"])
-def test_bad_cv_analysis_flag_refuses_to_start_and_names_the_variable(contract, live_analyzer):
+def test_bad_cv_analysis_flag_refuses_to_start_and_names_the_variable(live_analyzer):
     with pytest.raises(ValueError, match="ORCH_CV_ANALYSIS"):
-        _cv_analyzer_for({"ORCH_CV_ANALYSIS": "maybe"}, contract)
+        _cv_analyzer_for({"ORCH_CV_ANALYSIS": "maybe"})
 
 
 def test_worker_get_over_http_is_a_keepalive_and_backend_get_is_not():
@@ -422,7 +421,7 @@ def test_worker_get_over_http_is_a_keepalive_and_backend_get_is_not():
     for headers, lost in ((HW, 0), (HB, 1)):
         clock = FakeClock(V2_T0)
         store = SessionStore(mock_ports, MemorySaver(), clock, rules=rules)
-        with TestClient(build_app(store, contract="v2", keys=KEYS, sweep=False)) as c:
+        with TestClient(build_app(store, keys=KEYS, sweep=False)) as c:
             _create(c)
             assert c.post(EVENTS, json={"type": "candidate_joined", "event_id": "j1"}, headers=HW).status_code == 200
             clock.advance(rules.worker_lost_notice_s - 5)
@@ -612,7 +611,7 @@ def test_the_app_delivers_queued_webhooks_in_the_background():
     store = SessionStore(mock_ports, MemorySaver(), clock, rules=TimingRules(), outbox=outbox)
     sender = WebhookSender(outbox, WebhookConfig(url="http://be.invalid/hook", key="k"), clock,
                            transport=httpx.MockTransport(be))
-    with TestClient(build_app(store, contract="v2", keys=KEYS, sender=sender)) as c:
+    with TestClient(build_app(store, keys=KEYS, sender=sender)) as c:
         _create(c)
         assert c.post(EVENTS, json={"type": "candidate_joined", "event_id": "e-join"}, headers=HW).status_code == 200
         end = time.monotonic() + 3
@@ -641,7 +640,7 @@ def test_main_gives_the_grader_loop_its_inspector_through_inspector_for_grading(
         def __init__(self, queue, store, inspector, settings, **kw):
             seen["inspector"] = inspector
 
-    for name in ("ORCHESTRATOR_DSN", "BACKEND_WEBHOOK_URL", "BACKEND_WEBHOOK_KEY", "ORCHESTRATOR_VOXHIRE_GLUE"):
+    for name in ("ORCHESTRATOR_DSN", "BACKEND_WEBHOOK_URL", "BACKEND_WEBHOOK_KEY"):
         monkeypatch.delenv(name, raising=False)
     for name, value in ENV_V2.items():
         monkeypatch.setenv(name, value)

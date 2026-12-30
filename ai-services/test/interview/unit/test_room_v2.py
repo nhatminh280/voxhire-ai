@@ -7,7 +7,6 @@ import logging
 
 import pytest
 
-from app.agents.interview.v2 import room_v2
 from app.agents.interview.v2.room_v2 import (
     HR_TAB_MAX,
     HrMirrorV2,
@@ -194,28 +193,24 @@ class FakeRequest:
 
 
 async def test_accept_job_v2_uses_agent_session_identity(monkeypatch):
-    monkeypatch.setattr(room_v2.settings, "orchestrator_contract", "v2")
     req = FakeRequest(json.dumps({"session_id": "5b0c-e1.A_1"}))
     await accept_job(req)
     assert req.accepted == [{"identity": "agent-5b0c-e1.A_1", "name": "AI"}]
 
 
-@pytest.mark.parametrize("contract,metadata", [
-    ("", json.dumps({"session_id": "s1"})),
-    ("v1", json.dumps({"session_id": "s1"})),
-    ("v2", json.dumps({"session_id": "../x"})),
-    ("v2", json.dumps({"session_id": ""})),
-    ("v2", json.dumps({"session_id": "-lead"})),
-    ("v2", json.dumps({"session_id": "a" * 129})),
-    ("v2", json.dumps({"session_id": 5})),
-    ("v2", json.dumps({"interview_id": "s1"})),
-    ("v2", json.dumps(["s1"])),
-    ("v2", "not json"),
-    ("v2", ""),
-    ("v2", None),
+@pytest.mark.parametrize("metadata", [
+    json.dumps({"session_id": "../x"}),
+    json.dumps({"session_id": ""}),
+    json.dumps({"session_id": "-lead"}),
+    json.dumps({"session_id": "a" * 129}),
+    json.dumps({"session_id": 5}),
+    json.dumps({"interview_id": "s1"}),
+    json.dumps(["s1"]),
+    "not json",
+    "",
+    None,
 ])
-async def test_accept_job_v1_or_bad_id_uses_the_default(monkeypatch, contract, metadata):
-    monkeypatch.setattr(room_v2.settings, "orchestrator_contract", contract)
+async def test_accept_job_bad_id_uses_the_default(monkeypatch, metadata):
     req = FakeRequest(metadata)
     await accept_job(req)
     assert req.accepted == [{}]  # accept() with no arguments, exactly the livekit default

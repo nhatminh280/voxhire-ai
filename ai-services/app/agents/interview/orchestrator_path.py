@@ -227,7 +227,7 @@ class OrchestratorClient:
         self._transport = transport  # injected by tests
         key = service_key.strip()  # as the server strips ORCH_KEY_WORKER: a trailing newline must not 401
         if not key:
-            raise ValueError("ORCH_KEY_WORKER must be set when ORCHESTRATOR_CONTRACT=v2")
+            raise ValueError("ORCH_KEY_WORKER must be set")
         self._headers = {"X-Contract-Version": CONTRACT_VERSION_HEADER, "X-Service-Key": key}
 
     def __repr__(self) -> str:

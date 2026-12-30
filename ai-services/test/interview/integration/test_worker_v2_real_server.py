@@ -1,6 +1,6 @@
 """The whole v2 worker against the REAL v2 Orchestrator app (plan 2b, final fix wave, M4 + I1).
 
-``build_app(store, contract="v2")`` is driven through ``httpx.ASGITransport`` (no network); the worker side is the real
+``build_app(store, keys=...)`` is driven through ``httpx.ASGITransport`` (no network); the worker side is the real
 ``run_v2_session`` with its real driver / proctor / presence / ``SpeakerTranscriber``, and only LiveKit (room, STT, audio)
 is faked. One test per mode (oa, screening/quan_sat, screening/ai) asserts that the server rejected nothing, that no event
 id repeated, that no ``worker_lost`` fired while the worker was alive and the expected end; plus the stuck session of the
@@ -61,7 +61,7 @@ class Spy(httpx.AsyncBaseTransport):
 class Rig:
     def __init__(self, monkeypatch, rules: TimingRules) -> None:
         self.store = SessionStore(mock_ports, MemorySaver(), time.time, rules=rules)
-        app = build_app(self.store, contract="v2", keys=ServiceKeys(backend=KEY_B, worker=KEY_W), sweep=False)
+        app = build_app(self.store, keys=ServiceKeys(backend=KEY_B, worker=KEY_W), sweep=False)
         self.spy = Spy(httpx.ASGITransport(app=app))
         monkeypatch.setattr(worker_v2, "OrchestratorClient",
                             lambda url, **kw: OrchestratorClient("http://orch", transport=self.spy, **kw))
@@ -152,7 +152,6 @@ def violation(kind: str = "gaze_away") -> SimpleNamespace:
 
 @pytest.fixture(autouse=True)
 def _fast(monkeypatch):
-    monkeypatch.setattr(worker_v2.settings, "orchestrator_contract", "v2")
     monkeypatch.setattr(worker_v2.settings, "orch_key_worker", KEY_W)
     monkeypatch.setattr(worker_v2, "WAIT_POLL_S", 0.1)
     monkeypatch.setattr(worker_v2, "TICK_S", 0.1)

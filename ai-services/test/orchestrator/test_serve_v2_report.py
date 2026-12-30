@@ -23,7 +23,7 @@ NAME = "Nguyen Van A"  # the candidate in ``make_spec``
 
 
 def _client(store) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=build_app(store, contract="v2", keys=KEYS)),
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=build_app(store, keys=KEYS)),
                              base_url="http://orch")
 
 

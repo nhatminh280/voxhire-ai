@@ -1,8 +1,7 @@
 """v2 worker session (plan 2b, task 6; spec 6.1, 3.5, 3.6, 5.2): builds the job by session type / mode.
 
-``entrypoint`` (agent.py) hands every dispatch that carries ``session_id`` to ``run_v2_session`` when the worker runs the
-v2 contract (``ORCHESTRATOR_CONTRACT=v2``); without that contract such a job only ends (F9: never the mock console path in
-a real room). The worker reads the session type / mode from ``GET /sessions/{id}`` and then:
+``entrypoint`` (agent.py) hands every dispatch that carries ``session_id`` to ``run_v2_session`` (v2 is the only contract;
+a dispatch without ``session_id`` only ends). The worker reads the session type / mode from ``GET /sessions/{id}`` and then:
 
 - ``screening``/``ai``: the voice path (``_run_orchestrator_session``): one driver and one ``EventIds`` per job (F2), the
   v2 proctoring / presence / HR mirror wired there.
@@ -96,14 +95,6 @@ def _end_job(ctx: Any, why: str) -> None:
         ctx.shutdown(why)
     except Exception as exc:  # noqa: BLE001 - leaving anyway
         logger.warning("v2 job shutdown failed: %s", type(exc).__name__)
-
-
-def reject_v2_job(ctx: Any, metadata: dict) -> None:
-    """F9: a dispatch with ``session_id`` reached a worker that does not run the v2 contract: end the job, say nothing."""
-    logger.error(
-        "dispatch carries session_id %s but ORCHESTRATOR_CONTRACT is not v2: ending the job", str(metadata.get("session_id"))[:64]
-    )
-    _end_job(ctx, "v2 dispatch without the v2 contract")
 
 
 def reject_job_without_session(ctx: Any) -> None:
