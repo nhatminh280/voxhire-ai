@@ -13,7 +13,7 @@ import { InterviewInfo, OaEditor, ScreeningEditor } from './Editors.jsx'
 
 const STATE_TONE = { done: 'ok', in_progress: 'ai', evaluating: 'ai', invited: 'human', expired: 'danger', canceled: 'dim', skipped: 'dim' }
 
-export function StatePill({ s }) {
+function StatePill({ s }) {
   const { t } = useT()
   return <Pill tone={STATE_TONE[s.state] || ''} dot live={s.state === 'in_progress'}>{t(`state.${s.state}`)}{s.reschedule_request ? ` · ${t('hr.panel.rescheduleRequested')}` : ''}</Pill>
 }

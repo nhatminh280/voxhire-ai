@@ -10,7 +10,7 @@ import { useT } from '../i18n/I18nProvider.jsx'
 import { byPosition, funnel, integrityTotals, kpis, needsYou, NO_POSITION, positionsOf, upcoming } from './metrics.js'
 import { Funnel, IntegrityCard, KpiRow, NeedsYou, PositionTable, TopCandidates, Upcoming } from './dashboard/Panels.jsx'
 
-export const PERIODS = ['7', '30', '90', 'all']
+const PERIODS = ['7', '30', '90', 'all']
 
 export function useCases() {
   const toast = useToast()

@@ -103,7 +103,7 @@ export function OaEditor({ structure, onChange, disabled }) {
   )
 }
 
-export function ProctoringField({ structure, onChange, disabled }) {
+function ProctoringField({ structure, onChange, disabled }) {
   const { t } = useT()
   return (
     <Field label={t('hr.proctoring.label')} hint={t('hr.proctoring.hint')}>

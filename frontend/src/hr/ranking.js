@@ -11,7 +11,7 @@ export const WARNINGS = ['mixed_grader_versions', 'mixed_stages', 'must_have_una
 export const SKILL_STATES = ['evidenced', 'listed_only', 'absent']
 // why the page shows the round-score list instead of the AI ranking (the backend's error detail)
 export const NOTE_CODES = ['recommendations_pending', 'ai_off', 'other']
-export const MAX_SCHOOLS = 50
+const MAX_SCHOOLS = 50
 const MAX_SCHOOL_CHARS = 200
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x))

@@ -9,8 +9,8 @@ export const RATINGS = ['communication', 'problem_solving', 'technical_depth', '
 // PhaseSession.mode
 export const MODES = ['proctored', 'ai_led', 'human_led']
 // Fixed English tokens the backend writes into a report
-export const NOT_SCORED = 'Not scored by the Inspector'
-export const NOT_PROCTORED_NOTE = 'Not proctored.'
+const NOT_SCORED = 'Not scored by the Inspector'
+const NOT_PROCTORED_NOTE = 'Not proctored.'
 
 export const criterionLabel = (key, t, fallback) => (CRITERIA.includes(key) ? t(`report.criteria.${key}`) : fallback || humanize(key))
 export const ratingLabel = (key, t) => (RATINGS.includes(key) ? t(`interviewer.scorecard.comp.${key}`) : criterionLabel(key, t))

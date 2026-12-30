@@ -4,7 +4,7 @@
 // eyeH / eyeV are -1..1: a 50/50 mix of the iris position (landmarks 468 / 473 against the eye corners) and the
 // eyeLook* blendshapes, each first put on a -1..1 scale. eyeH > 0: toward image right; eyeV > 0: up.
 
-export const EYE_LIMIT = 0.25 // |eye - baseline| above this is "eyes away" (OEP cross-validation 04/12; the server uses 0.4)
+const EYE_LIMIT = 0.25 // |eye - baseline| above this is "eyes away" (OEP cross-validation 04/12; the server uses 0.4)
 
 const MIN_LID_OPEN = 0.15 // lid gap / eye width below this: eye closed, no vertical iris offset
 const IRIS_H_FULL = 0.5 // typical full-turn iris travel, in half eye widths

@@ -29,6 +29,5 @@ monaco.editor.defineTheme('vx-dark', {
   },
 })
 loader.config({ monaco })
-export { monaco }
 export const MONACO_LANG = { python: 'python', javascript: 'javascript', java: 'java', cpp: 'cpp', plaintext: 'plaintext' }
 export const NOTEPAD_LANGS = ['plaintext', 'python', 'javascript', 'typescript', 'java', 'cpp', 'csharp', 'go', 'rust', 'kotlin', 'sql', 'markdown']

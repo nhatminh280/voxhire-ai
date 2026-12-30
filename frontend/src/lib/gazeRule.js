@@ -6,7 +6,7 @@
 // final reason (`head_turned`; `no_face` after a continuous absence of `gazeMs`) so the backend can upgrade it to counted.
 import { eyesAway } from './eyeGaze.js'
 
-export const BACK_MS = 1000 // away this long without a return closes the mark
+const BACK_MS = 1000 // away this long without a return closes the mark
 
 /** A fresh state; one per page session. */
 export function newGazeState() {
@@ -14,7 +14,7 @@ export function newGazeState() {
 }
 
 /** True when this frame's face is missing or the head is off the baseline. */
-export function headAwayNow(n, pose, base, cfg) {
+function headAwayNow(n, pose, base, cfg) {
   return n === 0 || !!(pose && (Math.abs(pose.yaw - base.yaw) > cfg.yawLimit || Math.abs(pose.pitch - base.pitch) > cfg.pitchLimit))
 }
 
