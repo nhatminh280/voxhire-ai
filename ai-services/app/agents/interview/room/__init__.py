@@ -1,1 +1,1 @@
-"""Room wiring shared by the Orchestrator voice session and the legacy voice path."""
+"""Room wiring used by the Orchestrator voice session."""

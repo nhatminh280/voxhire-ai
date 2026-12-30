@@ -221,8 +221,6 @@ def _rejoin_view_qa() -> tuple[dict, str]:
     return _real_view(s, CandidateRejoined(ts=T0 + 200)), q0
 
 
-# ---------- start (R12) ----------
-
 # ---------- bootstrap ----------
 
 async def test_fresh_bootstrap_sends_joined_only():
@@ -309,7 +307,7 @@ async def test_end_state_without_end_action_still_ends():
     assert rig.driver.ended and rig.driver._end_sent
 
 
-async def test_awaiting_hr_stops_the_worker_without_backend_end():
+async def test_awaiting_hr_stops_the_worker():
     rig = Rig({"tick": [view("awaiting_hr", [{"say": "Tạm biệt"}, {"end": True}])]})
     await rig.driver.tick_once()
     assert rig.said == ["Tạm biệt"] and rig.driver.ended
@@ -402,7 +400,6 @@ async def test_switch_mode_is_ignored_and_the_says_run_in_order():
 # ---------- ui actions (ignored: the screen follows session.progress) ----------
 
 UI_PROBLEM = {"ui": {"type": "ui:problem", "payload": {"index": 0, "total": 2, "deadline": 1000.0}}}
-UI_WARN = {"ui": {"type": "ui:timer_warning", "payload": {"phase": "coding"}}}
 
 
 async def test_ui_action_dropped_when_not_speaking():

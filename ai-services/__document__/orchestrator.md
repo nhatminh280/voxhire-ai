@@ -113,19 +113,14 @@ trong hai stack, không chạy cùng lúc (trùng container name, cổng). Stack
 | `OPENROUTER_API_KEY` | server | Khoá LLM (theo `configs/llm.toml`); chỉ trong `.env`, không commit |
 | `ORCHESTRATOR_URL` | worker | Địa chỉ Orchestrator; mặc định `http://localhost:8002` (compose đặt `http://orchestrator:8002`) |
 
-Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè bằng biến cùng tên viết hoa): `orchestrator_languages`,
-`orchestrator_max_failures`, `orchestrator_unreachable_s`, `orchestrator_fallback_legacy`.
+Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè bằng biến cùng tên viết hoa): `orchestrator_max_failures`,
+`orchestrator_unreachable_s`.
 
-### Công tắc ngôn ngữ và luồng cũ (R12)
+### Orchestrator không gọi được
 
-- `orchestrator_languages` (mặc định `["vi"]`, chỉ nhận tiền tố `vi` / `en`) là danh sách **tiền tố** ngôn ngữ đi qua
-  Orchestrator. Buổi có `language` bắt đầu bằng tiền tố đó thì chạy luồng mới; các ngôn ngữ khác (mặc định: `en`) chạy luồng
-  cũ như trước.
-- Orchestrator không gọi được lúc bắt đầu buổi: nếu `orchestrator_fallback_legacy: true` (mặc định) thì buổi `vi` đó tự chạy **luồng cũ**; đặt
-  `false` thì kết thúc buổi thay vì chạy luồng cũ. Đây là lý do `interview-agent` không `depends_on` Orchestrator.
-- Chỉ xét **lúc bắt đầu buổi**. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`
-  (trả lời xin lỗi cho các lượt lỗi, rồi kết thúc buổi).
-- Muốn tắt hẳn Orchestrator ở phía worker: đặt `orchestrator_languages: []` (mọi ngôn ngữ chạy luồng cũ).
+Worker chỉ chạy hợp đồng v2 (`ORCHESTRATOR_CONTRACT=v2`). Không còn công tắc ngôn ngữ và không còn luồng cũ để quay về: buổi
+nào cũng đi qua Orchestrator. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`
+(trả lời xin lỗi cho các lượt lỗi, rồi kết thúc buổi).
 
 ### Keo K1-K4
 
