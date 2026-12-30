@@ -154,7 +154,7 @@ def sim_vocab(terms, pool, key: str, drop: float = 0.3, extra: int = 5) -> list[
 
 
 def cv_text(cv_fields: dict) -> str:
-    """CV như keo VoxHire ghép (`adapters/voxhire.py`): summary, skills nối ", ", experience, education, mỗi phần một dòng."""
+    """CV như keo VoxHire cũ ghép (keo đã bị xóa): summary, skills nối ", ", experience, education, mỗi phần một dòng."""
     skills = ", ".join(str(x) for x in cv_fields.get("skills") or [] if str(x).strip())
     return "\n".join(t for t in (cv_fields.get("summary"), skills, cv_fields.get("experience"),
                                  cv_fields.get("education")) if t)

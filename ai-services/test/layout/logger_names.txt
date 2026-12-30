@@ -4,7 +4,6 @@ app.agents.interview.orchestrator_path
 app.agents.interview.room_counter
 app.agents.interview_core.agent
 app.agents.interview_core.guard
-app.agents.planning.agent
 app.asr_fix.fixer
 app.asr_fix.guard
 app.contracts
@@ -12,7 +11,6 @@ app.infra.tts
 app.observability
 app.orchestrator.adapters.live.inspector
 app.orchestrator.adapters.live.session_ports
-app.orchestrator.adapters.voxhire
 app.orchestrator.errors
 app.orchestrator.serve
 app.orchestrator.serve_v2

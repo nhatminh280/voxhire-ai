@@ -38,6 +38,5 @@ Phụ thuộc hai chiều giữa gói: `store/sessions.py` import `api/auth` và
 | Chung mọi phase | `lifecycle.py`, `common.py`, `proctor.py` | `v2/proctor_v2.py` |
 
 ## Đường dẫn cũ còn giữ (code ngoài gói đang import)
-- `app.orchestrator.sessions`: module mỏng, re-export `store/sessions.py` (dùng bởi `scripts/smoke_lat1_headless.py`).
 - `app.orchestrator.fsm`: re-export tên công khai (`transition`, `new_context`, `observe_marks`, ...; dùng bởi `evaluation/qa_flow/run.py`).
 - `app.orchestrator.{config,evidence,utterance}` và `adapters.live.{session_ports,inspector}`: không đổi chỗ.

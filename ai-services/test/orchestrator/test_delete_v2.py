@@ -187,7 +187,7 @@ async def test_delete_then_404(tmp_path):
     await _completed(store, b.clock, sid)
     b.registry.save_reply(sid, "e-1", {"state": "completed"})
     report_file = tmp_path / f"{sid}.json"
-    report_file.write_text("{}", encoding="utf-8")  # the v1 report file ``_write_report`` leaves, when it wrote one
+    report_file.write_text("{}", encoding="utf-8")  # a report file an older version wrote
     assert _traces(store, b, sid)  # there is something to delete
     async with _client(store) as c:
         r = await c.delete(f"/sessions/{sid}", headers=HB)

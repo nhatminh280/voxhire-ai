@@ -1,5 +1,9 @@
 # Roadmap — From "instant-noodle" tools to a production-grade planning system
 
+> **Retired design.** This roadmap is about the full Planning Agent, which was removed from the code in the v1
+> cleanup (slice 6); what remains of `app/agents/planning/` is CV analysis and question suggestions. The text
+> below, including "four agents", is history, not the current system (see `ai-services/README.md`).
+
 > **Audience:** the team deciding what to build next, and any AI assistant asked
 > to implement a piece of it. This is a **design + direction** document, not a
 > task list. It assumes you've read [architecture.md](architecture.md) (how the

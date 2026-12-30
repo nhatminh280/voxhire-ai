@@ -16,12 +16,11 @@ from app.orchestrator.ports import ListNotifier
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.store.sessions import SessionStore, SweepResult, sweep_due_at
 from test.orchestrator.factories import V2_T0, FakeClock, S, make_spec, v2_ctx
-from test.orchestrator.test_sessions import REQ, _complete, _factory, _join, _says, _state
+from test.orchestrator.test_sessions import _factory, _join, _says, _spec, _state
 
 RULES = TimingRules()
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
-SUBMIT = {"type": "part_submitted"}
 QUIZ_SUBMIT = {"type": "part_submitted", "part": "quiz"}
 
 
@@ -53,7 +52,7 @@ def _row(store, sid):
 
 
 async def _left(store, iid="i1"):
-    """A v1 session whose candidate joined, reached Q&A and then left: ``disconnected``, nobody ticking."""
+    """A screening / ai session whose candidate joined, reached Q&A and then left: ``disconnected``, nobody ticking."""
     await _join(store, iid)
     return await store.send(iid, LEFT)
 
@@ -71,7 +70,7 @@ async def _oa_in_coding(store, problems_done=0):
     return sid
 
 
-# ----- v1: only a disconnected session is swept ---------------------------------------------------------
+# ----- screening / ai: swept while scheduled, precheck, disconnected or awaiting_hr, never in a part ---------------------------------------------------------
 
 
 async def test_sweep_fires_rejoin_deadline_without_worker(store, clock):
@@ -104,10 +103,11 @@ async def test_sweep_never_auto_evaluates_awaiting_hr(store, clock):
     await _left(store)
     clock.advance(301)
     assert (await store.sweep_due()).ticked == 1
-    assert _row(store, "i1").state == "awaiting_hr" and _row(store, "i1").next_due_at is None
-    clock.advance(TimingRules().hr_timeout_s + 1)  # the 24 h auto-evaluate deadline is long past
-    assert (await store.sweep_due()).ticked == 0
-    assert (await store.get("i1")).state == "awaiting_hr"
+    since = (await _state(store)).awaiting_hr_since
+    assert _row(store, "i1").state == "awaiting_hr" and _row(store, "i1").next_due_at == since + 24 * 3600
+    clock.advance(TimingRules().hr_timeout_s + 1)  # 24 h later: the first HR reminder is due, nothing scores
+    assert (await store.sweep_due()).ticked == 1
+    assert (await store.get("i1")).state == "awaiting_hr" and (await _state(store)).hr_reminders_sent == 1
 
 
 async def test_sweep_keeps_going_when_one_session_fails(store, clock, monkeypatch, caplog):
@@ -319,7 +319,7 @@ async def test_concurrent_sweeps_do_not_lose_the_end(store, clock):
 
 
 async def test_idle_sweeper_tick_is_not_counted(store, clock, monkeypatch):
-    await _join(store)  # v1 in_qa: nothing due
+    await _join(store)  # in_qa: nothing due
     monkeypatch.setattr(store.registry, "due", lambda now: ["i1"])  # a stale row: the session is not due
     assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)
 
@@ -328,8 +328,8 @@ async def test_idle_sweeper_tick_is_not_counted(store, clock, monkeypatch):
 
 
 async def test_row_follows_state_and_session_type(store, clock):
-    await store.create("i1", REQ)
-    assert _row(store, "i1").state == "scheduled" and _row(store, "i1").session_type is None
+    await store.create_v2(_spec("i1"))
+    assert _row(store, "i1").state == "scheduled" and _row(store, "i1").session_type == "screening"
     await _join(store, "i2")
     assert _row(store, "i2").state == "in_qa"
     await store.send("i2", LEFT)
@@ -337,16 +337,25 @@ async def test_row_follows_state_and_session_type(store, clock):
     assert left.state == "disconnected" and left.next_due_at == clock() + RULES.rejoin_window_s
     clock.advance(301)
     await store.sweep_due()
-    assert _row(store, "i2").state == "awaiting_hr" and _row(store, "i2").next_due_at is None
+    since = (await _state(store, "i2")).awaiting_hr_since
+    assert _row(store, "i2").state == "awaiting_hr" and _row(store, "i2").next_due_at == since + 24 * 3600
     spec = make_spec("oa")
     await store.create_v2(spec)
     assert _row(store, spec.session_id).session_type == "oa"
 
 
-async def test_row_is_dropped_when_completed(store, clock):
-    view = await _complete(store, clock)
-    assert view.state == "completed"
-    assert _row(store, "i1") is None
+async def test_row_is_dropped_when_completed(tmp_path):
+    from test.orchestrator.test_grading_queue import SETTINGS, WAIT_S, GatedInspector, oa_store, state_of
+    from app.orchestrator.background.grading import GraderLoop
+
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)  # an oa session whose grading job is queued
+    assert _row(store, sid) is not None  # evaluating: the row stays until the report is in
+    loop = GraderLoop(store.grading, store, lambda: GatedInspector(gated=False), SETTINGS, clock=clock)
+    await loop.run_once()
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert await state_of(store, sid) == "completed"
+    assert _row(store, sid) is None
     assert (await store.sweep_due()).ticked == 0
 
 
@@ -378,7 +387,7 @@ async def test_registry_failure_does_not_fail_the_event(store, monkeypatch, capl
         raise OSError("db-password-in-message")
 
     monkeypatch.setattr(store.registry, "upsert_open", broken)
-    await store.create("i1", REQ)
+    await store.create_v2(_spec("i1"))
     view = await store.send("i1", JOINED)
     assert view.state == "precheck"  # the event was applied and answered
     messages = [r.getMessage() for r in caplog.records]
@@ -437,15 +446,17 @@ async def test_failed_row_write_heals_on_resent_event_id(store, clock, monkeypat
     assert _row(store, sid).next_due_at == clock() + 300
 
 
-async def test_failure_after_the_event_is_applied_is_repaired_by_the_sweeper(store, clock):
-    """I2: ``candidate_left`` is in the checkpoint, the glue hook fails before the row is written (500)."""
+async def test_failure_after_the_event_is_applied_is_repaired_by_the_sweeper(store, clock, monkeypatch):
+    """I2: ``candidate_left`` is in the checkpoint, the call fails before the row is written (500)."""
     await _join(store)
 
-    def boom(ctx, event):
-        raise RuntimeError("hook-secret")
+    async def boom(*_a, **_k):
+        raise RuntimeError("after-step-secret")
 
+    monkeypatch.setattr(store, "_start_jobs", boom)
     with pytest.raises(RuntimeError):
-        await store.send("i1", LEFT, follow_up=boom)
+        await store.send("i1", LEFT)
+    monkeypatch.undo()
     assert (await _state(store)).state.value == "disconnected"
     assert _row(store, "i1").state == "in_qa"  # the row is stale
     assert store._unindexed == {"i1"}
@@ -510,7 +521,7 @@ async def test_reindex_that_cannot_open_the_session_is_throttled_too(store, monk
 
 
 async def test_reindex_does_not_cache_an_ended_session(store, monkeypatch):
-    await store.create("i1", REQ)
+    await store.create_v2(_spec("i1"))
     real_drop = store.registry.drop_open
 
     def broken(*_a, **_k):
@@ -524,22 +535,6 @@ async def test_reindex_does_not_cache_an_ended_session(store, monkeypatch):
     monkeypatch.setattr(store.registry, "drop_open", real_drop)
     await store.sweep_due()
     assert store._unindexed == set() and "i1" not in store._sessions and _row(store, "i1") is None
-
-
-async def test_report_write_failure_still_updates_the_row(store, clock, monkeypatch):
-    await _join(store)
-    await store.send("i1", LEFT)
-    clock.advance(301)
-    await store.sweep_due()
-    assert _row(store, "i1").state == "awaiting_hr"
-
-    def broken(_ctx):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(store, "_write_report", broken)
-    with pytest.raises(RuntimeError):  # applied, but the call failed after it
-        await store.send("i1", {"type": "hr_decision", "choice": "score_partial", "actor": "hr-1"})
-    assert _row(store, "i1") is None  # completed: the row went before the report write was tried
 
 
 async def test_failing_session_logs_at_first_tenth_hundredth_failure(store, clock, monkeypatch, caplog):
@@ -594,7 +589,8 @@ async def test_v2_candidate_left_without_worker_waits_for_hr_until_auto_cancel(s
 async def test_reopen_counts_open_rows(store, saver, clock, tmp_path):
     await _left(store, "i1")
     await _join(store, "i2")
-    await _complete(store, clock, "i3")  # completed: no row
+    await store.create_v2(_spec("i3"))
+    await store.send("i3", {"type": "hr_decision", "choice": "cancel", "actor": "hr-1"})  # canceled: no row
     second = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=store.registry)
     assert await second.reopen() == 2
     assert second._sessions == {}  # nothing is loaded: a due row is opened from its checkpoint when it is ticked
@@ -974,9 +970,7 @@ async def test_session_that_goes_to_evaluation_drops_the_watch(store, clock):
     assert (await store.sweep_due()).worker_lost == 0
 
 
-async def test_v1_and_pre_room_sessions_are_not_watched(store, clock):
-    await _join(store, "i1")  # v1, in Q&A
-    await store.send("i1", TICK, caller="worker")
+async def test_pre_room_sessions_are_not_watched(store, clock):
     spec = make_spec()
     await store.create_v2(spec)
     await store.send(spec.session_id, TICK, caller="worker")  # scheduled: no room yet
@@ -1029,9 +1023,6 @@ async def test_worker_lost_is_never_accepted_from_a_caller(store):
     for kw in ({}, {"caller": "worker"}, {"caller": "backend"}):
         with pytest.raises(BadRequest):
             await store.send(sid, body, **kw)
-    await store.create("i1", REQ)
-    with pytest.raises(BadRequest):
-        await store.send("i1", body)  # v1 route: no caller
     view = await store.send(sid, body, caller="sweeper")  # the sweeper's own event is parsed, but the worker is fine
     assert view.state == "in_coding" and view.rejected  # not applied: the store checks the silence itself
 
@@ -1050,14 +1041,13 @@ async def test_restart_gives_worker_15s(saver, clock, tmp_path):
     assert (await second.sweep_due()).worker_lost == 1  # 16 s after the restart
 
 
-async def test_reopen_watches_only_v2_sessions_in_the_room(saver, clock, tmp_path):
+async def test_reopen_watches_only_sessions_in_the_room(saver, clock, tmp_path):
     registry = MemoryRegistry()
     first = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
-    await _join(first, "v1-in-qa")
     oa = await _oa_with_worker(first)
     await first.create_v2(make_spec(session_id="late-1"))  # scheduled: no room yet
     second = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
-    assert await second.reopen() == 3
+    assert await second.reopen() == 2
     assert set(second._watch) == {oa}
 
 

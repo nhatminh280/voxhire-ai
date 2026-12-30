@@ -28,7 +28,6 @@ from app.contracts import (
     Start,
     Tick,
 )
-from app.orchestrator.adapters import voxhire
 from app.orchestrator.fsm import is_done_asking, new_context, transition
 from app.orchestrator.progress import progress_of
 from test.orchestrator.factories import RULES, T0, apply, make_assignment, make_plan, make_request
@@ -163,33 +162,6 @@ def test_live_agent_answers_only_from_hr_facts_and_defers_on_failure():
     assert "Hybrid: 3 ngày lên văn phòng" in client.messages[1]["content"]
     assert "Có làm remote không ạ?" in client.messages[1]["content"]
     assert LiveInterview(_FakeClient(error=RuntimeError("down"))).next_turn(ctx, "closing_answer").text == CLOSING_DEFER
-
-
-def test_voxhire_structure_maps_onto_the_orchestrator_overrides():
-    detail = {
-        "position": "Backend", "plan": {"phases": [
-            {"kind": "intro", "questions": [{"text": "Giới thiệu bản thân?"}]},
-            {"kind": "qa", "questions": [{"text": "Index là gì?", "required": True}]},
-        ]},
-        "assignment": {"type": "coding", "problems": [
-            {"title": "A", "statement": "s", "difficulty": "easy"},
-            {"title": "B", "statement": "s", "difficulty": "easy"}]},
-        "config": {"sections": {
-            "intro": {"minutes": 5}, "technical": {"minutes": 15}, "behavioral": {"enabled": False, "minutes": 10},
-            "assignment": {"minutes": 40},
-            "candidate_questions": {"minutes": 6, "facts": ["Hybrid", " "]},
-        }},
-    }
-    req = voxhire.request_from_detail(detail, voxhire.SeniorityLevel.junior)
-    o = req.overrides
-    assert [q.text for q in o.qa_questions] == ["Giới thiệu bản thân?", "Index là gì?"]  # warm-up first
-    assert o.qa_minutes == 20 and o.skip_coding is False
-    assert [p.minutes for p in o.problems] == [20, 20]
-    assert (o.closing_minutes, o.closing_facts) == (6, ["Hybrid"])
-    off = {**detail, "config": {"sections": {"assignment": {"enabled": False},
-                                             "candidate_questions": {"enabled": False}}}}
-    o2 = voxhire.request_from_detail(off, voxhire.SeniorityLevel.junior).overrides
-    assert o2.skip_coding is True and o2.closing_minutes is None
 
 
 # --- merge: the candidate's own mic (S2) in the closing part ---------------------------------

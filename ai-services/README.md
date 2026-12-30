@@ -11,7 +11,7 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 
 | Agent | Role |
 | --- | --- |
-| Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs plus a phased question set; reworks the question set from HR feedback (refine) |
+| Planning (`app/agents/planning/`) | Two in-process steps, no agent loop: CV analysis (reads the CV against the JD, keeps only proof quotes that really appear in the CV) and question suggestions for the HR editor (3 technical + 2 behavioral) |
 | Inspector Agent | Scores the transcript, assignment result and proctoring events against the plan; rolls up question coverage (planned / asked / skipped); can render the markdown/PDF report (en/vi); the Orchestrator calls it with rendering off |
 | Interview Agent worker | Joins the LiveKit room, runs STT and TTS (the words come from the Orchestrator), interviews the candidate, and sends what it hears and the proctoring marks to the Orchestrator, which decides what to say next; it obeys the HR end-of-session control |
 
@@ -21,9 +21,9 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
   The AI-led voice screening runs through the Orchestrator.
 - The online assessment takes its problems from the bank, so there is no assignment
   generation route.
-- Full plan generation and refine (`run_planning_agent`, `run_refine_agent`) have no REST
-  route and nothing in the app calls them; CV analysis and question suggestions reuse the
-  planning module in-process.
+- There is no plan-generation or refine agent any more (removed with the v1 cleanup). The
+  Orchestrator runs CV analysis in the background for an AI screening session that has a CV,
+  and `/api/v1/bridge/suggest-questions` reuses it in-process.
 
 ## Tech stack
 
@@ -41,34 +41,22 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 
 ## Architecture
 
-Planning Agent flow:
+CV analysis and question suggestions (`app/agents/planning/`):
 
 ```text
-PlanRequest
-  -> deterministic grounding: JD requirements, skill match, problem bank
-  -> one "analyst" LLM call overlays meaning-aware grounding (falls back to keywords)
-  -> HR focus areas (PlanRequest.config) forced into the scored competencies
-  -> 3 separate LLM calls, in sequence: interview, evaluation and assignment briefs
-  -> a 4th call: the question set — optional phases[] (kinds quiz / qa / coding /
-     cognitive), validated and repaired in code, deterministic fallback on failure;
-     written in the session language (PlanRequest.language "vi" → Vietnamese
-     questions; the briefs stay English)
-  -> validated InterviewPlan
-  -> HR checklist enforced in code (hr_config.apply_config): sections on/off,
-     core Q&A size, must-ask questions (verbatim, flagged required), duration,
-     an "HR checklist" section appended to the interview + evaluation briefs
-  -> returned to the backend
+JD + CV text
+  -> analyze_cv: one model call (`cv_analysis` in configs/llm.toml) returns JD skills, CV
+     evidence and gaps; a proof quote that is not in the CV text is dropped; any failure
+     returns None and the caller goes on without a CV plan
+  -> Orchestrator: when CV analysis is enabled, create_v2 starts it in the background for a screening / ai
+     session with a CV; the plan comes back as the `cv_plan_ready` event
+  -> suggest_questions (bridge route): reuses analyze_cv, then one model call writes 3 technical
+     and 2 behavioral questions; nothing is must-ask until HR ticks it
 ```
 
-The checklist (`InterviewConfig`, from the HR create form) is applied by the
-`apply_config` after whichever runner answered, so it binds the mock provider
-too. Refine re-applies it, except the Q&A count: a refine message is newer intent.
-
-Vietnamese sessions run on the Orchestrator. It receives the approved question
-set (the plan's `qa` questions, must-ask first) in `overrides.qa_questions`
-(B11) and asks ONLY that set, verbatim — its own generated questions were never
-reviewed by a human, so they are not used; the clock never cuts a must-ask question. During the session the HR observer can queue more
-questions at the end of the Q&A part (`hr_question_added`).
+HR's approved questions arrive in the session body (`screening.questions`, each with its competency, probe and
+follow-up limit) and the Orchestrator asks them. During the session the HR observer can queue more questions
+(`hr_question_added`).
 
 Interview Agent worker flow:
 
@@ -117,7 +105,7 @@ Main groups:
 | Group | Examples |
 | --- | --- |
 | REST server | `mcp_host`, `mcp_port` (the bind of `app.main`; the names are historical) |
-| Planning | `openai_base_url`, `planning_model`, `planning_temperature`, `planning_max_tokens` |
+| LLM defaults | `openai_base_url`, `planning_model` (the fallback model of the other purposes; the `planning_*` knobs next to it are no longer called) |
 | Assignment | `assignment_model`, `assignment_temperature`, `assignment_max_tokens` |
 | HR Assist | `coding_assistant_model` (temperature fixed at 0.2) |
 | Inspector | `inspector_model`, `inspector_temperature`, `inspector_max_tokens` |
@@ -210,8 +198,6 @@ ai-services/
 
 - `app/config.py` deliberately reads only a few secret fields from `.env`; model names and
   base URLs belong in the YAML or the runtime environment.
-- The Planning Agent writes short, separate briefs to avoid the long / truncated JSON
-  failures seen with OpenAI-compatible gateways.
 - The backend keeps its own copy of the assignment/plan schemas; when the output contract
   changes, update the backend and its tests too.
 - `scripts/prefetch_models.py` downloads the LiveKit plugin assets during the Docker build
@@ -225,6 +211,6 @@ ai-services/
 
 `app/orchestrator/` is the interview state machine that drives Vietnamese (`vi`) sessions; the LiveKit worker talks to it over
 HTTP (port 8002). Run it with
-`python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K4) and the slice-1 limits:
+`python -m app.orchestrator.serve`. How to run locally, env vars and limits:
 [`__document__/orchestrator.md`](__document__/orchestrator.md). The `orchestrator` service in
 `../docker-compose.yml` runs it next to its own Postgres database.
