@@ -7,11 +7,11 @@ import unicodedata
 
 from app.text_vi import fold, has_vietnamese_marks  # khớp cụm dùng chung, xem app/text_vi.py
 
-# (Claude chọn) 5 cụm của benchmark STT + họ subscribe/theo dõi; chỉ cụm nhiều chữ, để "cảm ơn" thật không bị chặn
+# 5 cụm của benchmark STT + họ subscribe/theo dõi; chỉ cụm nhiều chữ, để "cảm ơn" thật không bị chặn
 HALLUCINATIONS: tuple[str, ...] = (
     "hãy subscribe cho kênh",
     "hãy đăng ký kênh",
-    "hãy đăng ký cho kênh",  # (Claude chọn) STT bịa, session m-ngan2 24/11: "Các bạn hãy đăng kí cho kênh lalaschool…"
+    "hãy đăng ký cho kênh",  # STT bịa, session m-ngan2 24/11: "Các bạn hãy đăng kí cho kênh lalaschool…"
     "nhớ đăng ký kênh",
     "nhấn đăng ký kênh",
     "đăng ký kênh của mình",
@@ -26,15 +26,15 @@ HALLUCINATIONS: tuple[str, ...] = (
     "cảm ơn các bạn đã theo dõi",
     "cảm ơn các bạn đã xem video",
     "hẹn gặp lại các bạn trong video",
-    "chào và hẹn gặp lại",  # (Claude chọn) STT bịa lời chào kết, chạy thật 07/11
-    "và hẹn gặp lại",  # (Claude chọn) "Cảm ơn các bạn đã theo dõi và hẹn gặp lại", buổi f2032b32
-    # (Claude chọn) lời chào/kết video STT bịa, buổi 2faca128; "xin chào" trần vẫn là câu thật nên chỉ giữ cụm dài
+    "chào và hẹn gặp lại",  # STT bịa lời chào kết, chạy thật 07/11
+    "và hẹn gặp lại",  # "Cảm ơn các bạn đã theo dõi và hẹn gặp lại", buổi f2032b32
+    # lời chào/kết video STT bịa, buổi 2faca128; "xin chào" trần vẫn là câu thật nên chỉ giữ cụm dài
     "xin chào tất cả các bạn",
     "hẹn gặp lại các bạn trong những video",
-    "hẹn gặp lại trong những video",  # (Claude chọn) bỏ "tiếp theo" trần: "em sẽ làm trong những video tiếp theo" là câu thật
+    "hẹn gặp lại trong những video",  # bỏ "tiếp theo" trần: "em sẽ làm trong những video tiếp theo" là câu thật
 )
 
-# (Claude chọn) câu bịa ngắn, buổi f2032b32; các câu này có thể nằm trong câu thật ("em hay nghe bài hát khi code")
+# câu bịa ngắn, buổi f2032b32; các câu này có thể nằm trong câu thật ("em hay nghe bài hát khi code")
 # nên không dùng ngưỡng 60%: chỉ khớp khi toàn bộ lượt, bỏ dấu câu và tiểu từ, bằng đúng một mục
 WHOLE_TURN_HALLUCINATIONS: tuple[str, ...] = (
     "amen",
@@ -42,15 +42,15 @@ WHOLE_TURN_HALLUCINATIONS: tuple[str, ...] = (
     "và bài hát",
     "các bài học tiếp theo",
     "và các bài học tiếp theo",
-    "xem phim này",  # (Claude chọn) buổi 2faca128; "các bạn" bị bỏ trước khi so nên mục không chứa nó
-    "hẹn gặp lại",  # (Claude chọn) phát lại m-ngan2 đầu-cuối ngoại tuyến: quiet check đưa "Hẹn gặp lại." ra từ tiếng ồn
+    "xem phim này",  # buổi 2faca128; "các bạn" bị bỏ trước khi so nên mục không chứa nó
+    "hẹn gặp lại",  # phát lại m-ngan2 đầu-cuối ngoại tuyến: quiet check đưa "Hẹn gặp lại." ra từ tiếng ồn
 )
 
-# (Claude chọn) S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)
+# S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)
 PARTICLES: frozenset[str] = frozenset({"nhé", "nha", "nhá", "ạ"})
 _PARTICLE_PAIRS: tuple[tuple[str, str], ...] = (("các", "bạn"),)
 
-# (Claude chọn) tiếng đệm; "có/dạ/không/đâu" là câu trả lời thật nên không nằm đây
+# tiếng đệm; "có/dạ/không/đâu" là câu trả lời thật nên không nằm đây
 FILLERS: frozenset[str] = frozenset(
     {"à", "á", "ạ", "ơ", "ờ", "ờm", "ừ", "ừm", "hừm", "hm", "hmm", "um", "uhm", "uh", "ah", "eh", "k"}
 )
@@ -58,7 +58,7 @@ FILLERS: frozenset[str] = frozenset(
 _PUNCT = re.compile(r"[^\w\s]|_")
 
 
-# (Claude chọn) cụm khớp phải phủ ít nhất 60% số chữ, để câu thật có chứa cụm không bị chặn
+# cụm khớp phải phủ ít nhất 60% số chữ, để câu thật có chứa cụm không bị chặn
 MIN_COVERAGE = 0.6
 
 
@@ -68,7 +68,7 @@ def words(text: str) -> list[str]:
 
 
 def _canon(tokens: list[str]) -> list[str]:
-    """(Claude chọn) "kí" và "ký" là một từ; chỉ đổi dạng có dấu, dạng bỏ dấu "ki" giữ nguyên."""
+    """Coi "kí" và "ký" là một từ; chỉ đổi dạng có dấu, dạng bỏ dấu "ki" giữ nguyên."""
     return ["ký" if t == "kí" else t for t in tokens]
 
 

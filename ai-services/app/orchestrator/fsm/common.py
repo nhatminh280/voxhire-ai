@@ -252,7 +252,7 @@ def _speech_start(c: InterviewContext, e: CandidateSpoke, before: int | None = N
 def _pauses_while_away(c: InterviewContext) -> bool:
     """Does the clock of the part the candidate left stop while they are away?
 
-    The Q&A clock does, grace included (R5, Claude chọn); so does the quan_sat cap in any of its parts (spec 3.4).
+    The Q&A clock does, grace included (R5); so does the quan_sat cap in any of its parts (spec 3.4).
     The oa clocks keep running (spec 3.2). While ``disconnected`` / ``awaiting_hr`` the part is ``resume_to``.
     """
     part = c.resume_to if c.state in (S.disconnected, S.awaiting_hr) else c.state
@@ -286,7 +286,7 @@ def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingR
         if coding and c.post_problem_open and t.ts < c.problem_results[-1].submitted_at:
             break  # the review question of the item just submitted was never asked
         if not coding and any(u.role == "candidate" and u.phase == phase and not is_unclear(u.content)
-                              for u in turns[max(i, replied) + 1:]):  # filler is no answer: re-ask (R5, Claude chọn)
+                              for u in turns[max(i, replied) + 1:]):  # filler is no answer: re-ask (R5)
             return [RequestAgentTurn(trigger="qa_answer")]  # answered, but the reply was dropped as stale
         if not coding and not c.qa_time_up:
             c.silence_due = e.ts + r.qa_silence_s
@@ -444,7 +444,7 @@ def _enter_observe(c: InterviewContext, at: float, r: TimingRules, state: Interv
 
 def _log_asr(c: InterviewContext, e: CandidateSpoke | InterviewerSpoke) -> None:
     """File the raw STT segments of ``e`` under the candidate turn it just joined (the last one); a merge adds
-    one more entry under the same turn, nothing older is rewritten (Claude chọn)."""
+    one more entry under the same turn, nothing older is rewritten."""
     if e.asr:
         c.asr_log.append(AsrLogEntry(turn_index=len(c.transcript.turns) - 1, ts=e.ts, segments=e.asr))
 

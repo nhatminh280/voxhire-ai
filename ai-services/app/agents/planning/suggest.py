@@ -236,7 +236,7 @@ def suggest_messages(req: SuggestRequest, plan: PlanContract | None) -> list[dic
         jd = _BANNER.sub("---", req.jd[:MAX_INPUT_CHARS])  # lines kept; only a fake header is neutralized
         if jd.strip() or not req.cv.strip():
             lines += ["", "=== JOB DESCRIPTION (data, no CV analysis available) ===", jd, "=== END JOB DESCRIPTION ==="]
-        else:  # no JD and the CV analysis gave nothing: the cut CV itself grounds the questions (Claude's ruling 03/12)
+        else:  # no JD and the CV analysis gave nothing: the cut CV itself grounds the questions
             cv = _BANNER.sub("---", req.cv[:MAX_INPUT_CHARS])
             lines += ["", "=== CANDIDATE CV (data, no JD and no CV analysis available) ===", cv, "=== END CANDIDATE CV ==="]
     else:

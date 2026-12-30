@@ -52,8 +52,8 @@ logger = logging.getLogger("app.orchestrator.grading")
 
 _SCHEMA = "orchestrator"
 BACKOFF_S = 30.0  # after the 1st failed attempt; x4 after each next one: 30 s, 2', 8'... (spec 8.1)
-RATE_LIMIT_S = 30.0  # a rate limit that names no wait (Claude chọn)
-PROVIDER_DOWN_S = 300.0  # the provider refuses every call and names no wait: look again in 5 minutes (Claude chọn)
+RATE_LIMIT_S = 30.0  # a rate limit that names no wait
+PROVIDER_DOWN_S = 300.0  # the provider refuses every call and names no wait: look again in 5 minutes
 POLL_S = 2.0  # the loop looks at the queue at least this often; an enqueue in this process wakes it sooner
 SUMMARY_S = 60.0  # one summary line per minute (counts and timings only)
 _GRADABLE = frozenset({"evaluating", "completed", "failed"})  # a session in another state is not graded (canceled)

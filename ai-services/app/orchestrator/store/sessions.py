@@ -82,10 +82,10 @@ PortsFactory = Callable[[], Ports]
 EventHook = Callable[[InterviewContext, dict], list[dict]]  # ctx after the event, the event -> next events
 ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx, all actions -> kept actions
 
-_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
-_HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it (Claude chọn)
+_HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it
 _GRADED_STATES = frozenset({S.evaluating, S.completed})  # a pending grading job elsewhere (failed, canceled) is left
 # Events the backend sends (the worker never does): the backend cannot speak, so what they make the
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
@@ -230,10 +230,10 @@ class SessionStore(SweepMixin):
         self.registry: Registry = registry if registry is not None else MemoryRegistry()  # replies by event_id (F17)
         self._sessions: dict[str, Session] = {}  # open sessions; ended ones are dropped (R17)
         # Locks are made inside coroutines, never here, so they bind to the running loop.
-        # One small lock per id ever seen (Claude chọn: no eviction, the server checks ids first).
+        # One small lock per id ever seen (no eviction, the server checks ids first).
         self._locks: dict[str, asyncio.Lock] = {}
         # Actions caused by backend events, per interview, read and written under that interview's
-        # lock. In memory: lost on restart (Claude chọn). An entry goes only when a worker call drains it,
+        # lock. In memory: lost on restart. An entry goes only when a worker call drains it,
         # so an ended session keeps its queued ``end`` for the worker still attached.
         self._outbox: dict[str, list[dict]] = {}
         # I1: candidate lines that reached the server while a queued agent question (a ``say`` in the
@@ -522,7 +522,7 @@ class SessionStore(SweepMixin):
                     if ev.asr:
                         held = self._held_asr.setdefault(interview_id, [])
                         held.extend(x.model_dump(mode="json") for x in ev.asr)
-                        del held[ASR_MAX_SEGMENTS:]  # bounded: the first segments are kept (Claude chọn)
+                        del held[ASR_MAX_SEGMENTS:]  # bounded: the first segments are kept
                     self._held_at[interview_id] = now
                     if ev.speech_s is not None:  # the earliest start of the held lines stays
                         started = ev.ts - ev.speech_s
@@ -980,7 +980,7 @@ class SessionStore(SweepMixin):
         """ctx plus whether a crash left a step half done (Session.send finishes it first, #30).
 
         Reads the graph through Session's private fields: Session has no accessor and graph.py
-        is not ours to change (Claude chọn).
+        is not ours to change.
         """
         pending = session._graph.get_state(session._config).next == ("step",)
         return session.ctx, pending

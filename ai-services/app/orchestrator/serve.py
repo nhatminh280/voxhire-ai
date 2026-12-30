@@ -267,7 +267,7 @@ def postgres_checkpointer(dsn: str, shards: int = SAVER_SHARDS) -> tuple[BaseChe
     return (savers[0] if shards == 1 else ShardedSaver(savers)), pool
 
 
-VOICE_QA_SILENCE_S = 30  # R6 (Claude chọn): thesis 20 s + slack, counted from the end of playout (agent_spoke)
+VOICE_QA_SILENCE_S = 30  # R6: thesis 20 s + slack, counted from the end of playout (agent_spoke)
 
 
 def _server_config(env: Mapping[str, str]) -> tuple[str, int, str, bool, TimingRules]:

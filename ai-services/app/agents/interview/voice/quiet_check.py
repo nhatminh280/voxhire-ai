@@ -23,12 +23,12 @@ MIN_ACTIVE_S = 0.3  # a region needs this much active time (drops clicks)
 END_QUIET_S = 1.2  # a region ends after this much consecutive inactive time
 PRE_ROLL_S = 0.3  # audio kept before the first active window (soft onsets)
 # A region is returned only on its own quiet ending. One that reaches this length is noise: dropped (its levels feed the
-# floor, no budget spent). (Claude chọn: the user prefers the AI never cutting in, the "không chen ngang" decision; a whisper
-# joined with constant noise falls back to today's 30 s silence rule.)
+# floor, no budget spent). The user prefers the AI never cutting in (the "không chen ngang" decision); a whisper
+# joined with constant noise falls back to today's 30 s silence rule.
 MAX_REGION_S = 15.0
 AGENT_GUARD_S = 0.5  # nothing accumulates this long after the AI stops (its echo / tail)
 MAX_CHECKS_PER_WAIT = 3  # regions handed back between two AI turns
-MIN_FLOOR_S = 1.0  # no region opens before the floor has this much listening time (Claude chọn)
+MIN_FLOOR_S = 1.0  # no region opens before the floor has this much listening time
 
 _EPS = 1e-6
 _SILENCE_DB = -120.0
@@ -157,7 +157,7 @@ class QuietCheck:
         dropped = active_s + _EPS < MIN_ACTIVE_S or self._checks >= MAX_CHECKS_PER_WAIT
         if cut or dropped:
             # a region that is not speech worth checking (steady noise that stepped up, a click, one cut at MAX_REGION_S)
-            # is background: let the floor learn it, so it cannot reopen a region every MAX_REGION_S (Claude chọn)
+            # is background: let the floor learn it, so it cannot reopen a region every MAX_REGION_S
             self._floor.extend(dbs)
             return None
         self._checks += 1

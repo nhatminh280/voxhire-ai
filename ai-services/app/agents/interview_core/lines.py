@@ -9,7 +9,7 @@ HINT_REFUSAL_QA = "Phần này mình không gợi ý được, mình hỏi lại
 CODING_HINT_FALLBACK = "Bạn cứ thử tiếp theo hướng của bạn nhé."
 CODING_SAFE_LINE = "Mình vẫn đang nghe, bạn nói rõ hơn giúp mình nhé."  # guard blocked both drafts while coding (R2)
 CODING_SAFE_LINE_2 = "Mình ghi nhận rồi, bạn cứ tiếp tục làm bài nhé."  # second one in a row, so it does not repeat (I2)
-# Q&A side lines (R1, R6, quyết định 1); MOVE_ON_CHECK là chữ của người dùng, còn lại Claude chọn
+# Q&A side lines (R1, R6, quyết định 1); MOVE_ON_CHECK là chữ của người dùng, các câu còn lại do dự án đặt
 UNCLEAR = "Mình nghe chưa rõ, bạn nói lại giúp mình nhé?"
 MOVE_ON_CHECK = "Bạn cần thêm thời gian, hay mình chuyển câu nhé?"
 WAIT = "Được, bạn cứ suy nghĩ thêm nhé, sẵn sàng thì trả lời mình."
@@ -50,7 +50,7 @@ ENCOURAGE_UNKNOWN = (
 # A too-short answer to the last follow-up of a main question: keep listening once instead of moving on (the candidate
 # was probably thinking aloud and paused); the brief's own text
 KEEP_GOING = "Bạn cứ nói tiếp nhé, mình đang nghe."
-# D4, D5: no content after the quota or an LLM "next": say the question once more, then move on (Claude chọn)
+# D4, D5: no content after the quota or an LLM "next": say the question once more, then move on
 ANSWER_REASK = "Mình nhắc lại câu hỏi nhé: {main} Bạn cứ trả lời theo cách bạn hiểu là được."
 
 
@@ -60,7 +60,7 @@ def answer_reask_line(main: str) -> str:
     return ANSWER_REASK.format(main=main if main.endswith((".", "?", "!", "…")) else main + "?")
 
 
-# A blocked reply to a question the candidate asked back: say the main question once more, never move on (Claude chọn)
+# A blocked reply to a question the candidate asked back: say the main question once more, never move on
 ASK_BACK_FALLBACK = ("Phần này mình chưa giải thích thêm được. Mình nhắc lại câu hỏi nhé: {main} "
                      "Bạn cứ trả lời theo cách bạn hiểu là được.")
 
@@ -93,6 +93,6 @@ REGEN_REASONS: dict[str, str] = {
     "wrong_language": "câu không nói bằng ngôn ngữ của buổi phỏng vấn, hãy nói đúng ngôn ngữ đó",
 }
 
-# Structure v2: the candidate's questions after the test (Claude chọn)
+# Structure v2: the candidate's questions after the test
 CLOSING_INVITE = "Phần cuối, bạn có câu hỏi nào cho bên mình về vị trí, đội ngũ hay các bước tiếp theo không?"
 CLOSING_DEFER = "Câu này bộ phận nhân sự sẽ phản hồi bạn qua email nhé. Bạn còn câu hỏi nào khác không?"

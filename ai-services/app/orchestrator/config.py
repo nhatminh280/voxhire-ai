@@ -85,16 +85,16 @@ class TimingRules(BaseModel):
     late_window_s: int = 300       # #19 no-show after 5'
     precheck_limit_s: int = 900    # #23
     rejoin_window_s: int = 300     # #5
-    rejoin_hold_s: int = 60        # v2 §3.5: the window stands still this long after the BE hands out a join token (Claude chọn)
+    rejoin_hold_s: int = 60        # v2 §3.5: the window stands still this long after the BE hands out a join token
     hr_timeout_s: int = 86_400     # #20
     warn_before_s: int = 120       # #9
-    qa_answer_grace_s: int = 120   # #9 let the last answer finish, capped (Claude chọn)
-    qa_last_answer_quiet_s: float = 2.0  # R5: the last answer ends Q&A on the first tick this long after its latest fragment (Claude chọn)
-    post_problem_cap_s: int = 120  # I14.6 answer window after each item (Claude chọn)
+    qa_answer_grace_s: int = 120   # #9 let the last answer finish, capped
+    qa_last_answer_quiet_s: float = 2.0  # R5: the last answer ends Q&A on the first tick this long after its latest fragment
+    post_problem_cap_s: int = 120  # I14.6 answer window after each item
     episode_gap_s: float = EPISODE_GAP_S    # #25
     agent_retries: int = 2         # port calls retried before AgentFailed
     qa_silence_s: int = 20         # I21.4 silence in Q&A before the agent nudges
-    coding_silence_s: int = 60     # silence in coding before a nudge (Claude chọn, tune after pilot)
+    coding_silence_s: int = 60     # silence in coding before a nudge (tune after pilot)
     quan_sat_cap_extra_s: int = 900  # v2 §3.4: a quan_sat session ends by itself at duration_minutes + 15'
     cap_warn_before_s: int = 300   # v2 §3.4: a quan_sat session's ``cap_in_5m`` warning comes this long before the cap
     worker_lost_notice_s: int = 15  # v2 §3.6: no worker event this long in a room -> HR is told once
@@ -254,7 +254,7 @@ def retention_days(env: Mapping[str, str]) -> int:
     return days
 
 
-SAVER_SHARDS = 8  # ORCH_SAVER_SHARDS default: one checkpoint lock per shard (final review I3; Claude chọn)
+SAVER_SHARDS = 8  # ORCH_SAVER_SHARDS default: one checkpoint lock per shard (final review I3)
 
 
 def saver_shards(env: Mapping[str, str]) -> int:
@@ -297,10 +297,10 @@ class InterviewRules(BaseModel):
     followups_per_main: int = 2             # I20, I29: every model turn under a main question counts
     hints_per_problem: int = 2              # I14.4
     think_aloud_per_problem: int = 2        # I14.5
-    coding_nudges_per_problem: int = 1      # Claude chọn
+    coding_nudges_per_problem: int = 1
     coding_min_gap_s: int = 120             # I14.2 min gap between coding questions
     consecutive_failures_to_fail: int = 3   # I29: failed turns in a row before the session fails
-    context_word_cap: int = 1100            # Claude chọn
+    context_word_cap: int = 1100
     prompt_version: str = "v5"              # I30
     guard_prompt_version: str = "v1"
     generation_agents: tuple[str, ...] = ("interview", "interview", "interview_fallback")  # I29.4 last try: fallback model
@@ -311,7 +311,7 @@ class InterviewRules(BaseModel):
 
 
 # Mid/senior positions whose name contains one of these get a project, not DSA (case-insensitive).
-# Substring match, so "Reactive systems" counts too: accepted (Claude chọn).
+# Substring match, so "Reactive systems" counts too: accepted.
 PROJECT_KEYWORDS: tuple[str, ...] = ("frontend", "front-end", "full-stack", "fullstack", "react")
 
 

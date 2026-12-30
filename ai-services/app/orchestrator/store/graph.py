@@ -1,4 +1,4 @@
-"""LangGraph loop around the pure FSM (docs/thiet-ke-bo-xuong.md §3.2, Claude chọn cách mỏng).
+"""LangGraph loop around the pure FSM (docs/thiet-ke-bo-xuong.md §3.2, kept thin).
 
 One generic graph: wait for an event (interrupt) → apply it and every follow-up
 event the ports produce (runner) → checkpoint → wait again. The transition table

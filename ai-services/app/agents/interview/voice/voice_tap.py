@@ -53,13 +53,13 @@ from app.proctor.voice_embed import TARGET_RATE, VoiceEmbedder
 
 logger = logging.getLogger("interview-agent")
 
-AGENT_ECHO_TAIL_S = 1.5  # a segment starting this soon after the AI stopped may hold its echo (Claude chọn)
-MAX_EMBED_S = 6.0  # only the first part of a longer segment is embedded; the duration given to the sensor stays real (Claude chọn)
-AGENT_REF_S = 12.0  # the AI's reference voice is taken from the first this-much of its TTS audio (Claude chọn)
-AGENT_CHUNK_S = 3.0  # ... cut into chunks of this length, one reference each (Claude chọn)
-MAX_REF_SOURCES = 4  # observe modes: at most this many interviewers give reference voices (Claude chọn)
-PRE_START_S = 0.3  # frames kept from before a VAD START (it comes late: min_speech_duration, a running STT request) (Claude chọn)
-EMBED_DEFER_S = 8.0  # ai path fallback only (turns the AI does not answer): held segments go this long after the latest hold (Claude chọn)
+AGENT_ECHO_TAIL_S = 1.5  # a segment starting this soon after the AI stopped may hold its echo
+MAX_EMBED_S = 6.0  # only the first part of a longer segment is embedded; the duration given to the sensor stays real
+AGENT_REF_S = 12.0  # the AI's reference voice is taken from the first this-much of its TTS audio
+AGENT_CHUNK_S = 3.0  # ... cut into chunks of this length, one reference each
+MAX_REF_SOURCES = 4  # observe modes: at most this many interviewers give reference voices
+PRE_START_S = 0.3  # frames kept from before a VAD START (it comes late: min_speech_duration, a running STT request)
+EMBED_DEFER_S = 8.0  # ai path fallback only (turns the AI does not answer): held segments go this long after the latest hold
 VAD_END_SILENCE_S = 0.55  # the VAD's trailing silence when the session's VAD does not say (silero min_silence_duration)
 _EPS = 1e-6
 

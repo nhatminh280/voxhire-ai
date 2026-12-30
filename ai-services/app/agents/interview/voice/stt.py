@@ -56,7 +56,7 @@ async def _close_turn_stt(turn_stt: TurnTranscriber | None) -> None:
 
 def _build_quiet_stt(language: str | None) -> QuietTranscriber | None:
     """The quiet check's transcriber of a session (``orchestrator_quiet_check`` and a Vietnamese session; else None): its
-    own client on the session STT's endpoint, model and language. Vietnamese only (Claude chọn, controller ruling): the
+    own client on the session STT's endpoint, model and language. Vietnamese only (controller ruling): the
     accept rule and the filters were measured on Vietnamese; English sessions are as before."""
     if not settings.orchestrator_quiet_check or not (language or "").strip().lower().startswith("vi"):
         return None

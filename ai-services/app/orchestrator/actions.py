@@ -35,7 +35,7 @@ def failed_line(language: str = "vi") -> str:
 
 
 def intro_line(phase: str, items: int, minutes: int, language: str = "vi") -> str | None:
-    """Spoken intro of a part (Claude chọn), in the session language (R2). None: stay silent (quiz, unknown phase)."""
+    """Spoken intro of a part, in the session language (R2). None: stay silent (quiz, unknown phase)."""
     if phase == "qa":
         if language == "en":
             return _en(_QA_INTRO_EN, items, minutes)

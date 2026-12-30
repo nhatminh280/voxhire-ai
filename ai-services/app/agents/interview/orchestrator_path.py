@@ -21,39 +21,39 @@ from app.orchestrator.actions import END_STATES, failed_line
 
 logger = logging.getLogger(__name__)
 
-APOLOGY = "Xin lỗi, mình gặp chút trục trặc. Bạn nói lại giúp mình nhé?"  # (Claude chọn)
+APOLOGY = "Xin lỗi, mình gặp chút trục trặc. Bạn nói lại giúp mình nhé?"
 APOLOGY_EN = "Sorry, I ran into a small problem. Could you say that again?"
 START_RETRY_S = 1.0  # R12: pause between the two create_session attempts
 END_RETRY_S = 1.0  # a backend end that returned False is retried once after this pause
 # I2: ui:problem is the backend's only sync point for current_problem_index, so a ui command that
 # failed (False: 5xx, timeout) is retried once after this pause; a 404 (None) is not.
-UI_RETRY_S = 0.5  # (Claude chọn)
+UI_RETRY_S = 0.5
 BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
-VOCAB_TIMEOUT_S = 2.0  # the session vocabulary is optional: a slow Orchestrator must not hold the worker (Claude chọn)
-VOCAB_CODING_RETRIES = 2  # a failed coding-part fetch is tried again on later in_coding responses, this often (Claude chọn)
-VOCAB_BOOTSTRAP_RETRIES = 2  # same for the bootstrap (Q&A) fetch, on later responses, while no terms are loaded (Claude chọn)
+VOCAB_TIMEOUT_S = 2.0  # the session vocabulary is optional: a slow Orchestrator must not hold the worker
+VOCAB_CODING_RETRIES = 2  # a failed coding-part fetch is tried again on later in_coding responses, this often
+VOCAB_BOOTSTRAP_RETRIES = 2  # same for the bootstrap (Q&A) fetch, on later responses, while no terms are loaded
 # Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
 _READY_MAX_S = 200.0
 # I2: a close does not queue behind a send in flight (a slow turn would let the old candidate_left
 # land after the new worker's candidate_rejoined); R20 of the new worker covers the missing left.
-CLOSE_LOCK_WAIT_S = 0.5  # (Claude chọn)
+CLOSE_LOCK_WAIT_S = 0.5
 # I3: the window-expiry tick may land before the server's own deadline (it stamps candidate_left
 # later than the worker saw the drop): tick again every few seconds, for a bounded time.
-EXPIRY_RETRY_S = 5.0  # (Claude chọn)
-EXPIRY_CAP_S = 60.0  # (Claude chọn)
+EXPIRY_RETRY_S = 5.0
+EXPIRY_CAP_S = 60.0
 # R4: the candidate started speaking again this soon after the agent began PLAYING its reply: they were
 # only pausing, so what they say next continues the same answer (the server merges it and takes the
 # cut reply back). Measured from the agent's first "speaking" state to the candidate's "speaking" state.
-MERGE_AFTER_REPLY_S = 2.5  # (Claude chọn)
+MERGE_AFTER_REPLY_S = 2.5
 # R4: a cut that leads to no turn (noise, a dropped hallucination) must not turn a much later, unrelated
 # turn into a merge: the flag is void when the next turn comes later than this after the cut.
-CONTINUATION_TTL_S = 10.0  # (Claude chọn)
+CONTINUATION_TTL_S = 10.0
 # R4b: the cut came from a hallucinated or empty turn and nothing real follows: the cut reply is played
 # again once. A real turn that starts inside this grace still merges (the replay never happens).
-CUT_RECOVERY_GRACE_S = 1.5  # (Claude chọn)
+CUT_RECOVERY_GRACE_S = 1.5
 # R4b: user_busy stays true ~3 s after the candidate stops (agent.py), longer than the grace, so the check
 # waits for the quiet instead of giving up: re-checks every _CUT_POLL_S, at most this long past the grace.
-CUT_RECOVERY_BUSY_MAX_S = 4.0  # (Claude chọn)
+CUT_RECOVERY_BUSY_MAX_S = 4.0
 _CUT_POLL_S = 0.25
 # R4c: the reply to a turn arrives (~2 s of Orchestrator / LLM) while the candidate, who only paused, has spoken
 # again since the turn closed and still is (livekit "speaking", the STT stream's VAD segment still open, an STT
@@ -66,20 +66,20 @@ _CUT_POLL_S = 0.25
 # R4c: the ttl of every held, never-played reply, measured from the hold, in place of CONTINUATION_TTL_S (the
 # candidate never heard the question: better late than silent); past it the replay guard refuses it ("ttl"), so a
 # late hook cannot ask it arbitrarily late. A reply the candidate cut keeps CONTINUATION_TTL_S.
-HELD_REPLY_MAX_S = 30.0  # (Claude chọn)
+HELD_REPLY_MAX_S = 30.0
 # R4b / R4c: a check refused "busy" looks again after the grace while the reply is pending (no hook may follow: a
 # noise LiveKit drops silently, an undelivered FINAL that expires). The replay guard ends it with "ttl" (after
 # CONTINUATION_TTL_S, or HELD_REPLY_MAX_S for a held reply); this cap on the task's own clock ends each check task's
 # re-checks in any case (a later hook may start a new one, still under the guard).
-CUT_RECHECK_MAX_S = CONTINUATION_TTL_S  # (Claude chọn)
+CUT_RECHECK_MAX_S = CONTINUATION_TTL_S
 # C1: end states after which the worker leaves but does not end the backend interview: the candidate left and
 # did not come back, so HR decides (a clean leave and a network drop behave the same).
 NO_BACKEND_END = frozenset({"awaiting_hr"})
 # F1 (v2, screening/ai): while a tick is held back (the candidate or the AI is speaking) the worker would send nothing
 # for tens of seconds, and the server reads that as a lost worker (spec 3.6, 15 s). After this long without any call
 # it reads the session with the worker key instead: a sighting of the worker, no event, no FSM effect.
-KEEPALIVE_S = 5.0  # (Claude chọn)
-KEEPALIVE_POLL_S = 1.0  # how often the keepalive loop looks at the clock (Claude chọn)
+KEEPALIVE_S = 5.0
+KEEPALIVE_POLL_S = 1.0  # how often the keepalive loop looks at the clock
 OBSERVED_TEXT_MAX = 4000  # InterviewerSpoke.text
 OBSERVED_NAME_MAX = 200  # InterviewerSpoke.name
 _INTERVIEWER_ID = re.compile(INTERVIEWER_ID_PATTERN)
@@ -233,7 +233,7 @@ class OrchestratorClient:
         # R15: one event can take up to 3 x 15 s (agent turn retries) plus the wait for the
         # session lock when another event is running.
         self._timeout = timeout
-        self._transport = transport  # (Claude chọn) injected by tests
+        self._transport = transport  # injected by tests
         self._headers: dict[str, str] = {}
         if contract == "v2":
             key = service_key.strip()  # as the server strips ORCH_KEY_WORKER: a trailing newline must not 401
@@ -325,9 +325,9 @@ class OrchestratorDriver:
         self._speech_open = speech_open
         self._clock = clock
         # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
-        # window from then. Off by default (Claude chọn): the real worker turns it on.
+        # window from then. Off by default: the real worker turns it on.
         self._report_playout = report_playout
-        # M1 (Claude chọn): bumped for every response that carries a say (M6: not for ui-only ones); a cut
+        # M1: bumped for every response that carries a say (M6: not for ui-only ones); a cut
         # line is not replayed when a newer response arrived meanwhile (its lines are the current ones).
         self._responses = 0
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined

@@ -88,7 +88,7 @@ class GenerationFailed(Exception):
         self.latency_s = latency_s  # sum of the failed calls' total_s
 
 
-# Claude chọn: = hạn chót chữ đầu
+# Bằng hạn chót chữ đầu
 MIN_CALL_WINDOW_S = 4.0
 
 _RETRYABLE = (LlmTimeout, LlmTransportError, LlmOutputError)

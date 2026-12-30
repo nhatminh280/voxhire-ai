@@ -95,7 +95,7 @@ from app.orchestrator.report import build_report
 from app.orchestrator.report_v2 import build_integrity, build_report_v2
 
 
-REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording: Claude chọn)
+REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording)
 REJOIN_EN = "Welcome back. Let's continue."
 
 AI_DEGRADED = "ai_degraded"  # kind of the NotifyHr a worker fault produces in a v2 session
@@ -112,7 +112,7 @@ LIVE_FIELDS = (
     "report_texts",  # the revisions belong to the attempt's transcript, which is archived with it
 )
 
-MAX_WORKER_CLOSED = 50  # newest jobs kept (Claude chọn)
+MAX_WORKER_CLOSED = 50  # newest jobs kept
 
 
 def hr_reminder_due(c: InterviewContext, r: TimingRules) -> float | None:
@@ -167,7 +167,7 @@ def _hr_reminder(c: InterviewContext, now: float, r: TimingRules) -> list[Effect
     """A tick found the session still waiting for HR: past ``hr_auto_cancel_hours`` it cancels itself
     (``hr_timeout``); otherwise one reminder, for the latest mark passed.
 
-    The marks passed while the server was down are not sent late one by one (Claude chọn). Never scores anything.
+    The marks passed while the server was down are not sent late one by one. Never scores anything.
     """
     if hr_reminder_due(c, r) is None:
         return []
