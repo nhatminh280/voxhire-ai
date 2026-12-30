@@ -6,7 +6,7 @@
 // final reason (`head_turned`; `no_face` after a continuous absence of `gazeMs`) so the backend can upgrade it to counted.
 import { eyesAway } from './eyeGaze.js'
 
-const BACK_MS = 1000 // away this long without a return closes the mark
+const BACK_MS = 1000 // back in range this long closes the open mark
 
 /** A fresh state; one per page session. */
 export function newGazeState() {

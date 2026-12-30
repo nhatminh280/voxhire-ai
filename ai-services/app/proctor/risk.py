@@ -29,7 +29,7 @@ MULTI_FACE_HIGH_COUNT = 1
 MULTI_FACE_HIGH_S = 3.0
 # (user 01/12) a second screen plugged in is like a tab switch: ONE counted episode is high in every phase
 SECOND_SCREEN_HIGH_COUNT = 1
-PHONE_MEDIUM_COUNT = 1  # a counted phone_detected (3 of 3 detector runs, about 3 s) -> medium
+PHONE_MEDIUM_COUNT = 1  # a counted phone_detected (`phone_k` of the last `phone_n` detector runs, see proctor/video/rules.py) -> medium
 PHONE_HIGH_COUNT = 2  # (user 29/11) this many phones within BURST_WINDOW_S of each other -> high; scattered ones stay medium
 # R2: bursts of one kind inside a sliding window
 BURST_WINDOW_S = 300.0  # 5 minutes

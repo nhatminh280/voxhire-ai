@@ -2,8 +2,8 @@
 
 `ai-services/` holds VoxHire's AI agents and MCP tools. The service has two main surfaces:
 
-- REST APIs the backend calls to produce plans, assignments and
-  evaluation reports.
+- REST APIs (`/api/v1/bridge/*`) the backend calls for follow-up decisions, evaluation
+  reports, question suggestions, candidate ranking, code review and proctoring checks.
 - MCP/SSE tools the LiveKit Interview Agent uses to observe, control and record the
   interview in real time.
 
@@ -15,23 +15,20 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 | Agent | Role |
 | --- | --- |
 | Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs plus a phased question set; reworks the question set from HR feedback (refine) |
-| Assignment Agent | Builds a coding or cognitive assignment from the hiring context |
-| Inspector Agent | Scores the transcript, assignment result and proctoring events against the plan; rolls up question coverage (planned / asked / skipped); renders the markdown/PDF report (en/vi) |
+| Inspector Agent | Scores the transcript, assignment result and proctoring events against the plan; rolls up question coverage (planned / asked / skipped); can render the markdown/PDF report (en/vi); the Orchestrator calls it with rendering off |
 | Interview Agent worker | Joins the LiveKit room, runs STT -> LLM -> TTS, interviews the candidate, publishes the live transcript and phase progress, obeys HR control relays and uses the MCP tools |
 
 ## Use cases
 
-- The backend calls ai-services only through `/api/v1/bridge/*`: `followup`, `evaluate`
-  (grading and the report), `suggest-questions`, `proctor/analyze` and `integrity`. The
-  AI-led voice screening runs through the Orchestrator.
-- `POST /api/v1/assignment/generate` is not called by the backend yet: the online
-  assessment takes its problems from the bank (#70 A2).
-- The Planning Agent has no REST route (#70 A1): CV analysis and question suggestions
-  reuse the planning module in-process.
+- The backend calls ai-services only through `/api/v1/bridge/*` (see [REST API](#rest-api)).
+  The AI-led voice screening runs through the Orchestrator.
+- The online assessment takes its problems from the bank, so there is no assignment
+  generation route.
+- Full plan generation and refine (`run_planning_agent`, `run_refine_agent`) have no REST
+  route and nothing in the app calls them; CV analysis and question suggestions reuse the
+  planning module in-process.
 - The Interview Agent uses `/mcp/sse` to read context, the transcript, code and run logs,
   switch the UI mode, toggle the assistant and end the interview.
-- The Assignment Agent tools at `/assignment-mcp/sse` control the AI coding assistant
-  according to the assignment type.
 
 ## Tech stack
 
@@ -72,7 +69,7 @@ PlanRequest
 ```
 
 The checklist (`InterviewConfig`, from the HR create form) is applied by the
-planning router after whichever runner answered, so it binds the mock provider
+`apply_config` after whichever runner answered, so it binds the mock provider
 too. Refine re-applies it, except the Q&A count: a refine message is newer intent.
 
 Vietnamese sessions run on the Orchestrator. It receives the approved question
@@ -102,12 +99,23 @@ the candidate's answer and never drive the question pacing.
 
 ## REST API
 
+`GET /health` is the liveness probe. Every route under `/api/v1/bridge` needs the
+`X-Service-Key` header to equal `AI_BRIDGE_KEY` (503 when the key is not configured, 401 when
+it is wrong).
+
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/health` | Liveness probe |
-| `POST` | `/api/v1/assignment/generate` | Build a coding/cognitive assignment |
-| `POST` | `/api/v1/hr-assist/transcribe` | HR live question: dictated audio -> text (session-language Whisper) |
-| `POST` | `/api/v1/hr-assist/polish` | HR live question: one question in the session language + duplicate check |
+| `POST` | `/api/v1/bridge/followup` | One follow-up decision for a candidate's answer (never 5xx: on failure `kind="none"`) |
+| `POST` | `/api/v1/bridge/evaluate` | The screening report, graded by the Inspector from the backend's evidence |
+| `POST` | `/api/v1/bridge/code-review` | The Inspector's review of each online-assessment coding task; it never changes a score |
+| `POST` | `/api/v1/bridge/suggest-questions` | 3 technical and 2 behavioral question suggestions from the CV and JD |
+| `POST` | `/api/v1/bridge/rank-candidates` | Rank the candidates of a position after their interview scores |
+| `POST` | `/api/v1/bridge/compare-candidates` | Compare two candidates with the same score as the ranking |
+| `POST` | `/api/v1/bridge/proctor/analyze` | Server re-check of one proctored phase's recorded video (and audio in the online assessment) |
+| `POST` | `/api/v1/bridge/integrity` | Risk level, reasons and findings of one phase from stored integrity events (no model) |
+
+The Orchestrator (`python -m app.orchestrator.serve`, port 8002) has its own REST surface
+for sessions: see `app/orchestrator/serve.py` (v1) and `app/orchestrator/api/serve_v2.py` (v2).
 
 ## MCP tools
 
@@ -133,14 +141,6 @@ Interview tools at `/mcp/sse`:
 The voice agent only gets a whitelisted subset (see `app/infra/mcp_client.py`); tools such
 as `send_message_to_candidate` are left out on purpose because a weak LLM tends to "talk"
 through them instead of speaking.
-
-Assignment tools at `/assignment-mcp/sse`:
-
-| Tool | Role |
-| --- | --- |
-| `enable_coding_assistant` | Enable the AI assistant for a project challenge |
-| `disable_coding_assistant` | Disable the AI assistant for a DSA challenge |
-| `get_coding_assistant_status` | Read the current assistant state |
 
 ## Configuration
 
@@ -196,11 +196,11 @@ source .venv/bin/activate
 python -m app.agents.interview.agent console
 ```
 
-The real worker is usually run with Docker Compose because it needs LiveKit
-(self-hosted under the `[dev]` profile):
+The real worker is usually run with Docker Compose because it needs a LiveKit server
+(set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env`):
 
 ```bash
-docker compose --profile dev up -d --build ai-services interview-agent
+docker compose --profile ai up -d --build ai-services interview-agent
 ```
 
 ## Tests
@@ -212,13 +212,14 @@ python -m pytest                                   # pytest.ini testpaths
 python -m pytest test/console/test_scripted_run.py # question-engine scripted run
 ```
 
-## Orchestrator + Interview core (thesis import)
+## Orchestrator, Interview core and Proctor
 
 `app/orchestrator/`, `app/agents/interview_core/`, `app/llm/` and `app/proctor/` hold the
-interview-flow orchestrator and Interview core imported from the thesis repo. They are not yet
-wired to the backend or the voice worker. Run them with
-`python -m pytest -q test/orchestrator` and `python -m app.orchestrator.run --all --quiet`;
-see [`__document__/orchestrator.md`](__document__/orchestrator.md).
+interview-flow orchestrator, the Interview core and the proctoring logic. The backend and the
+voice worker reach the Orchestrator over HTTP (see below). Run its tests with
+`python -m pytest -q test/orchestrator` and the offline runner with
+`python -m app.orchestrator.run --all --quiet`; see
+[`__document__/orchestrator.md`](__document__/orchestrator.md).
 
 ## Layout
 
@@ -227,13 +228,20 @@ ai-services/
 ├── app/
 │   ├── main.py
 │   ├── config.py
-│   ├── api/
-│   ├── mcp/
+│   ├── api/            # bridge router (/api/v1/bridge/*)
+│   ├── mcp/            # Interview Agent tools (/mcp/sse)
 │   ├── agents/
 │   │   ├── planning/
-│   │   ├── assignment/
 │   │   ├── inspector/
-│   │   └── interview/
+│   │   ├── interview/      # LiveKit worker
+│   │   ├── interview_core/
+│   │   ├── ranking/
+│   │   └── bridge/
+│   ├── orchestrator/   # interview-flow state machine (own service, port 8002)
+│   ├── proctor/
+│   ├── asr_fix/
+│   ├── contracts/
+│   ├── llm/
 │   ├── infra/
 │   ├── schemas/
 │   └── skills/
@@ -258,12 +266,14 @@ ai-services/
 - `otel_sensitive=true` can record prompt/response content in traces; only enable it in a
   safe development environment.
 - Qwen3 served by vLLM must run with thinking disabled server-side (custom chat template),
-  because the agents never send `chat_template_kwargs` — see `deploy/README.md`.
+  because the agents never send `chat_template_kwargs`.
 
 ## Orchestrator (Vietnamese interviews)
 
 `app/orchestrator/` is the interview state machine that drives Vietnamese (`vi`) sessions; the LiveKit worker talks to it over
-HTTP (port 8002) and falls back to the legacy single-LLM path when it is unreachable at session start. Run it with
+HTTP (port 8002). With the v1 contract the worker falls back to the legacy single-LLM path when the Orchestrator is
+unreachable at session start (`ORCHESTRATOR_FALLBACK_LEGACY`); with the v2 contract (`ORCHESTRATOR_CONTRACT=v2`, as in
+`docker-compose.yml`) there is no legacy path. Run it with
 `python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K4) and the slice-1 limits:
-[`__document__/orchestrator.md`](__document__/orchestrator.md). Compose requirement for the infra owner:
-[`../docs/orchestrator/yeu-cau-infra.md`](../docs/orchestrator/yeu-cau-infra.md).
+[`__document__/orchestrator.md`](__document__/orchestrator.md). The `orchestrator` service in
+`../docker-compose.yml` runs it next to its own Postgres database.
