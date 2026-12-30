@@ -231,7 +231,7 @@ job_ai_services() {
   ln -sf "$(dirname "$words")/LICENSE-vi_words.txt" "$COPY/ai-services/app/asr_fix/data/LICENSE-vi_words.txt"
   local base=(env -i PATH="$PATH" HOME="${HOME:-/tmp}" LANG=C.UTF-8)
   local folders=(test/orchestrator test/interview test/inspector test/proctor test/proctor_video test/bridge test/asr_fix test/evaluation
-                 app/test evaluation/live_session/tests evaluation/voice_check/tests evaluation/proctor_video/tests)
+                 test/planning test/ranking test/layout test/inspector_bench test/judge app/test evaluation/live_session/tests evaluation/voice_check/tests evaluation/proctor_video/tests)
   local folder rc=0 deselect vlimit limit=()
   if [[ -n "$TIMEOUT_CMD" ]]; then limit=("$TIMEOUT_CMD" -s KILL 900)
   else warn "no timeout / gtimeout (macOS: brew install coreutils): running without a time limit"; fi

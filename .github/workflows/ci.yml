@@ -130,6 +130,11 @@ jobs:
       - run: python -m pytest -q -p no:cacheprovider test/bridge
       - run: python -m pytest -q -p no:cacheprovider test/asr_fix
       - run: python -m pytest -q -p no:cacheprovider test/evaluation
+      - run: python -m pytest -q -p no:cacheprovider test/planning
+      - run: python -m pytest -q -p no:cacheprovider test/ranking
+      - run: python -m pytest -q -p no:cacheprovider test/layout
+      - run: python -m pytest -q -p no:cacheprovider test/inspector_bench
+      - run: python -m pytest -q -p no:cacheprovider test/judge
       - run: python -m pytest -q -p no:cacheprovider app/test
       - run: python -m pytest -q -p no:cacheprovider evaluation/live_session/tests
       - run: python -m pytest -q -p no:cacheprovider evaluation/voice_check/tests
