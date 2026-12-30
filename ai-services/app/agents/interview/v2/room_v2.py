@@ -96,7 +96,7 @@ def hr_identities(room: Any, sid: str) -> list[str]:
 async def publish_to_hr(room: Any, sid: str, payload: str) -> int:
     """Send ``payload`` to the HR identities only; returns how many were targeted (0 when the send failed).
 
-    Best-effort like v1's ``_ui_publish_to``: a failure is logged (class name only) and never raised."""
+    Best-effort: a failure is logged (class name only) and never raised."""
     identities = hr_identities(room, sid)
     try:
         await room.local_participant.publish_data(payload, reliable=True, destination_identities=identities)
@@ -107,7 +107,7 @@ async def publish_to_hr(room: Any, sid: str, payload: str) -> int:
 
 
 class HrMirrorV2:
-    """v2 twin of the HR part of v1's ``_RoomMirror``: ``ui:hr_questions`` (with text) to HR only, when it changes.
+    """Mirrors the Orchestrator's view for HR: ``ui:hr_questions`` (with text) to HR only, when it changes.
 
     It never sends ``ui:progress`` to the room: in v2 the UI follows the backend's ``session.progress`` webhook."""
 

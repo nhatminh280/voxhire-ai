@@ -1,10 +1,8 @@
 """v2 silent proctoring (plan 2b, task 4; spec 6.3, 5.2): stable mark ids, ``superseded_by`` on merges, the backend's
 server time, marks sent ONLY to the Orchestrator (``proctor_checkpoints``), ``worker_closed`` when the job is done.
 
-Twins of v1 (F13: the duplication is accepted, v1 stays frozen): ``StableCheckpointBook`` is ``CheckpointBook``
-(``app/proctor/checkpoints.py``), ``DebouncedPusher`` is ``_push_loop`` / ``_final_push`` of ``_wire_proctoring``
-(``room/wiring.py``) and ``wire_proctoring_v2`` is ``_wire_proctoring``. v1 pushes to the backend
-(``BackendClient.upsert_proctor_checkpoints``); this module never does.
+``StableCheckpointBook`` is the stable-id form of ``CheckpointBook`` (``app/proctor/checkpoints.py``). The marks go
+to the Orchestrator only; this module never pushes to the backend.
 
 Product rule: marks are silent. Nothing here speaks to the candidate, mutes, or ends anything; only HR sees marks.
 Logs carry counts, types and ids only.
@@ -146,7 +144,7 @@ class StableCheckpointBook:
 
 
 class DebouncedPusher:
-    """v2 twin of v1's ``_push_loop`` / ``_final_push``: one task at a time, at most one request per ``debounce_s``.
+    """The push loop and the final push: one task at a time, at most one request per ``debounce_s``.
 
     The first signal pushes at once; signals that follow wait for the debounce and go in one request. A push takes
     the marks changed since the last one; a failed push puts them back (a later signal or the final push carries
@@ -305,7 +303,7 @@ def wire_proctoring_v2(
     job_id: str,
     local: LocalProctorFeed | None = None,
 ) -> Callable[[], float]:
-    """v2 twin of ``_wire_proctoring``: record the anti-cheat signals the backend relays into the room. Silent.
+    """Record the anti-cheat signals the backend relays into the room. Silent.
 
     Only ``proctor:violation`` messages relayed by the backend (server SDK send, no participant: P12) count; they
     carry the backend's ``server_ts`` (the signal time) and the browser's ``ts``. Each accepted high-severity signal

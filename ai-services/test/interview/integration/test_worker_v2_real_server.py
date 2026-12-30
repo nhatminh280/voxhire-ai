@@ -21,7 +21,6 @@ from livekit import rtc
 from livekit.agents.stt import SpeechEventType
 
 from app.agents.interview import agent as agent_mod
-from app.infra.backend_client import BackendClient
 from app.agents.interview.v2 import speakers_v2, worker_v2
 from app.agents.interview.orchestrator_path import OrchestratorClient, OrchestratorDriver
 from app.agents.interview.voice import session as voice_session
@@ -324,7 +323,6 @@ def ai_ctx(monkeypatch, sid: str, job: str = "AJ_ai-1"):
     ctx = FakeCtx(job_id=job)
     session = FakeSession(ctx.log)
     monkeypatch.setattr(voice_session, "_build_orchestrator_session", lambda config, **kw: session)
-    monkeypatch.setattr(BackendClient, "__init__", lambda *a, **k: pytest.fail("the v2 worker never calls the BE"))
     return ctx, session
 
 

@@ -4,8 +4,8 @@
 v2 contract (``ORCHESTRATOR_CONTRACT=v2``); without that contract such a job only ends (F9: never the mock console path in
 a real room). The worker reads the session type / mode from ``GET /sessions/{id}`` and then:
 
-- ``screening``/``ai``: the voice path of v1 (``_run_orchestrator_session``), told it is v2: no backend, one driver and one
-  ``EventIds`` per job (F2), the v2 proctoring / presence / HR mirror wired there.
+- ``screening``/``ai``: the voice path (``_run_orchestrator_session``): one driver and one ``EventIds`` per job (F2), the
+  v2 proctoring / presence / HR mirror wired there.
 - ``oa`` and ``quan_sat`` (silent modes): no ``AgentSession``. ``oa`` hears nothing; ``quan_sat`` runs one STT stream per
   speaker (``SpeakerTranscriber``); the candidate's own stream also feeds the other-voice sensor (``VoiceTap``, with
   ``PROCTOR_VOICE_CHECK`` and a model; never the interviewers', never in ``oa``). The worker ticks whatever anyone does
@@ -256,7 +256,7 @@ async def run_v2_session(ctx: Any, metadata: dict) -> None:
     job_id = str(getattr(getattr(ctx, "job", None), "id", "") or _JOB_ID_FALLBACK)
     language = _language_of(metadata)
     try:
-        client = OrchestratorClient(settings.orchestrator_url, contract="v2", service_key=settings.orch_key_worker)
+        client = OrchestratorClient(settings.orchestrator_url, service_key=settings.orch_key_worker)
     except ValueError as exc:  # no ORCH_KEY_WORKER
         logger.error("v2 job %s: orchestrator client not built: %s", sid, type(exc).__name__)
         _end_job(ctx, "no worker key")
@@ -286,8 +286,7 @@ async def run_v2_session(ctx: Any, metadata: dict) -> None:
             await voice_session._run_orchestrator_session(
                 ctx,
                 {"interview_id": sid, "config": {"language": language}},  # F8: the id the voice path reads
-                None,
-                v2=V2Start(view=view, client=client, event_ids=event_ids, job_id=job_id),
+                V2Start(view=view, client=client, event_ids=event_ids, job_id=job_id),
             )
         else:
             await _run_silent(ctx, sid, mode, view, client, event_ids, language, job_id)
@@ -316,12 +315,10 @@ async def _run_silent(
     t0_box: list[Callable[[], float | None]] = [lambda: None]  # the proctor t0 exists only after the wiring below
     driver = OrchestratorDriver(
         client,
-        None,
         sid,
         max_failures=settings.orchestrator_max_failures,
         unreachable_s=settings.orchestrator_unreachable_s,
         user_busy=lambda: False,
-        contract="v2",
         event_ids=event_ids,
         t0=lambda: t0_box[0](),
         candidate_in_room=lambda: candidate_present(ctx.room, sid),
@@ -333,7 +330,7 @@ async def _run_silent(
     # other-voice sensor (quan_sat only; ``oa`` hears nothing): the process's prewarmed embedder, else a bounded load
     voice_source, local_feed = (None, None)
     if mode is not WorkerMode.oa:  # the quan_sat modes (screening_observe, human_observe)
-        voice_source, local_feed = voice_session._start_voice_load(view, voice_session._prewarmed_embedder(ctx))
+        voice_source, local_feed = voice_session._start_voice_load(voice_session._prewarmed_embedder(ctx))
     t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, sid, driver.send_event, job_id,
                                    **({"local": local_feed} if local_feed is not None else {}))
     voice_load = None  # the embedder, or its load task (``_begin_voice_load``, right before the ``try``)

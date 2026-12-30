@@ -8,7 +8,6 @@ app.agents.planning.agent
 app.asr_fix.fixer
 app.asr_fix.guard
 app.contracts
-app.infra.backend_client
 app.infra.tts
 app.observability
 app.orchestrator.adapters.live.inspector

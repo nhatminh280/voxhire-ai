@@ -1028,19 +1028,15 @@ async def test_observe_mode_warns_about_missing_references_only_once_an_intervie
 
 # ---------- session wiring ----------
 
-def _v2():
-    return SimpleNamespace(view={"mode": "ai"}, job_id="job-1")
-
-
 def _fake_load(monkeypatch, sink: list) -> None:
     """``VoiceEmbedder.load`` records its path in ``sink`` and answers a ``FakeEmbedder``."""
     load = staticmethod(lambda path: sink.append(path) or FakeEmbedder())
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", load)
 
 
-def _start(v2, embedder=None):
+def _start(embedder=None):
     """What the session does before its ``try``: decide, then begin the load. Returns ``(load, feed)``."""
-    source, feed = voice_session._start_voice_load(v2, embedder)
+    source, feed = voice_session._start_voice_load(embedder)
     return voice_session._begin_voice_load(source), feed
 
 
@@ -1059,25 +1055,24 @@ async def test_no_load_when_the_model_is_missing(monkeypatch):
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
     monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "")
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or None))
-    assert _start(_v2()) == (None, None)
+    assert _start() == (None, None)
     monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "/no/such/model.onnx")
-    assert _start(_v2()) == (None, None)
+    assert _start() == (None, None)
     assert seen == ["", "/no/such/model.onnx"]  # ``load`` is asked synchronously (it only logs one line)
 
 
-async def test_tap_off_for_v1_and_when_switched_off(monkeypatch, model_file):
+async def test_tap_off_when_switched_off(monkeypatch, model_file):
     loaded: list = []
     _fake_load(monkeypatch, loaded)
-    assert _start(None) == (None, None)  # v1 / legacy: unchanged
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
-    assert _start(_v2()) == (None, None)
+    assert _start() == (None, None)
     assert loaded == []  # the model is not even loaded
 
 
 async def test_tap_on_when_the_model_loads(monkeypatch, model_file):
     seen: list = []
     _fake_load(monkeypatch, seen)
-    load, feed = _start(_v2())
+    load, feed = _start()
     assert isinstance(feed, LocalProctorFeed)
     session = SimpleNamespace(vad=SimpleNamespace(min_silence_duration=0.8))
     tap = await voice_session._finish_voice_tap(load, feed, lambda: False, session)
@@ -1098,7 +1093,7 @@ async def test_slow_or_failing_load_means_sensor_off(monkeypatch, model_file, ca
     caplog.set_level(logging.INFO, logger=LOGGER)
     monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 0.1)
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: gate.wait(5) and FakeEmbedder()))
-    load, feed = _start(_v2())
+    load, feed = _start()
     assert await voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()) is None
     assert load.cancelled() or load.done()
     assert any("not ready" in r.getMessage() for r in caplog.records)
@@ -1109,14 +1104,14 @@ async def test_slow_or_failing_load_means_sensor_off(monkeypatch, model_file, ca
         raise RuntimeError("loader")
 
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(boom))
-    load, feed = _start(_v2())
+    load, feed = _start()
     assert await voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()) is None
     assert any("load failed (RuntimeError)" in r.getMessage() for r in caplog.records)
 
 
 async def test_cancel_while_waiting_for_the_model_cancels_the_load(monkeypatch, model_file, gate):
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: gate.wait(5) and FakeEmbedder()))
-    load, feed = _start(_v2())
+    load, feed = _start()
     waiting = asyncio.create_task(voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()))
     await asyncio.sleep(0.05)
     waiting.cancel()
@@ -1169,7 +1164,7 @@ def _v2_rig(monkeypatch, *, loader, view=None):
     agents: list = []
     closed_quiet: list = []
     monkeypatch.setattr(voice_session, "OrchestratorDriver",
-                        lambda client, backend, iid, **kw: setattr(rig, "driver", _V2Driver(rig.log, kw)) or rig.driver)
+                        lambda client, iid, **kw: setattr(rig, "driver", _V2Driver(rig.log, kw)) or rig.driver)
     monkeypatch.setattr(voice_session, "wire_proctoring_v2", lambda *a, **kw: wired.update(kw) or (lambda: 1.0))
     monkeypatch.setattr(voice_session, "wire_voice_reports", lambda *a, **k: None)
     monkeypatch.setattr(voice_session, "HrMirrorV2", lambda room, sid: SimpleNamespace(on_view=None, republish=lambda: None))
@@ -1194,14 +1189,14 @@ def _v2_rig(monkeypatch, *, loader, view=None):
     monkeypatch.setattr(voice_session, "OrchestratorVoiceAgent",
                         lambda *a, **kw: agents.append(original(*a, **kw)) or agents[-1])
     v2 = SimpleNamespace(view={"state": "scheduled", "mode": "ai"}, client=object(), event_ids=object(), job_id="job-1")
-    run = lambda: asyncio.create_task(_run_orchestrator_session(rig.ctx, rig.metadata, None, v2))  # noqa: E731
+    run = lambda: asyncio.create_task(_run_orchestrator_session(rig.ctx, rig.metadata, v2))  # noqa: E731
     return rig, wired, agents, closed_quiet, run
 
 
 async def _run_v2_session(monkeypatch, *, loader) -> tuple[dict, list]:
     """One v2 session that ends at once; returns the keyword args ``wire_proctoring_v2`` got and the voice agent."""
     _, wired, agents, _, run = _v2_rig(monkeypatch, loader=loader)
-    assert await asyncio.wait_for(run(), 5.0) is True
+    await asyncio.wait_for(run(), 5.0)
     return wired, agents
 
 
@@ -1340,7 +1335,7 @@ async def test_prewarmed_embedder_is_taken_at_once_without_an_await(monkeypatch,
     loaded: list = []
     _fake_load(monkeypatch, loaded)
     emb = FakeEmbedder()
-    source, feed = voice_session._start_voice_load(_v2(), emb)
+    source, feed = voice_session._start_voice_load(emb)
     assert source is emb and isinstance(feed, LocalProctorFeed)
     assert voice_session._begin_voice_load(source) is emb  # no task
     coro = voice_session._finish_voice_tap(emb, feed, lambda: False, SimpleNamespace(), vad_tail_s=1.2)
@@ -1352,11 +1347,10 @@ async def test_prewarmed_embedder_is_taken_at_once_without_an_await(monkeypatch,
     await tap.aclose()
 
 
-async def test_prewarmed_embedder_still_needs_the_switch_and_a_v2_job(monkeypatch, model_file):
+async def test_prewarmed_embedder_still_needs_the_switch(monkeypatch, model_file):
     emb = FakeEmbedder()
-    assert voice_session._start_voice_load(None, emb) == (None, None)
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
-    assert voice_session._start_voice_load(_v2(), emb) == (None, None)
+    assert voice_session._start_voice_load(emb) == (None, None)
 
 
 async def test_a_whole_session_uses_the_prewarmed_embedder_and_loads_nothing(monkeypatch, model_file):
@@ -1367,7 +1361,7 @@ async def test_a_whole_session_uses_the_prewarmed_embedder_and_loads_nothing(mon
     begun: list = []
     original = voice_session._begin_voice_load
     monkeypatch.setattr(voice_session, "_begin_voice_load", lambda src: (begun.append(src), original(src))[1])
-    assert await asyncio.wait_for(run(), 5.0) is True
+    await asyncio.wait_for(run(), 5.0)
     tap = agents[0]._voice_tap
     assert isinstance(tap, VoiceTap) and tap._embedder is emb and isinstance(wired["local"], LocalProctorFeed)
     assert loaded == [] and begun == [emb]  # no load task was ever made
@@ -1377,7 +1371,7 @@ async def test_a_whole_session_uses_the_prewarmed_embedder_and_loads_nothing(mon
 async def test_without_a_prewarmed_embedder_the_session_falls_back_to_the_bounded_load(monkeypatch, model_file):
     loaded: list = []
     rig, wired, agents, _, run = _v2_rig(monkeypatch, loader=lambda path: loaded.append(path) or FakeEmbedder())
-    assert await asyncio.wait_for(run(), 5.0) is True  # ``ctx.proc`` is absent in this rig
+    await asyncio.wait_for(run(), 5.0)  # ``ctx.proc`` is absent in this rig
     assert loaded == [model_file] and isinstance(agents[0]._voice_tap, VoiceTap)
 
 

@@ -12,16 +12,10 @@ from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASO
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.mic_watch import MicWatch
-from app.agents.interview.orchestrator_path import (
-    OrchestratorClient,
-    OrchestratorDriver,
-    OrchestratorUnavailable,
-)
-from app.agents.interview.room.publish import _hr_identity, _RoomMirror
+from app.agents.interview.orchestrator_path import OrchestratorDriver
 from app.agents.interview.room.wiring import (
     _AUTO_SUBSCRIBE,
     _wire_end_control,
-    _wire_proctoring,
     _wire_transcript,
 )
 from app.agents.interview.stt_probe import ProbedSTT
@@ -61,7 +55,6 @@ from app.agents.interview.voice.stt import (
 from app.agents.interview.voice.voice_tap import VAD_END_SILENCE_S, VoiceTap
 from app.asr_fix import phonetic
 from app.config import settings
-from app.infra.backend_client import BackendClient
 from app.orchestrator.config import TimingRules
 from app.proctor.voice import VoiceSensor
 from app.proctor.voice_embed import VoiceEmbedder
@@ -69,7 +62,6 @@ from app.proctor.voice_embed import VoiceEmbedder
 logger = logging.getLogger("interview-agent")
 
 _ORCH_TICK_S = 1.0  # Orchestrator path: pause between two ticks
-_ORCH_CLOSE_TIMEOUT_S = 10.0  # R13: how long to wait for candidate_left after leaving the room
 _ORCH_DISCONNECT_TIMEOUT_S = 5.0  # bound for ctx.room.disconnect() when leaving
 _ORCH_BACKGROUND_WAIT_S = 5.0  # bound for in-flight drop/rejoin calls at cleanup
 _REJOIN_GRACE_S = 2.0  # the window timer fires this long after rejoin_window_s (server clock)
@@ -88,25 +80,23 @@ async def _leave_orchestrator_room(
     ctx: JobContext,
     driver: OrchestratorDriver,
     *,
-    candidate_gone: bool | None = None,
-    close_timeout_s: float | None = None,
+    candidate_gone: bool,
+    close_timeout_s: float,
 ) -> None:
     """Leave sequence (R13): disconnect the room (ctx.shutdown() alone does not, in livekit-agents
     1.6.9, so join-token could still see this agent on a reload), then tell the server the
     candidate left, then let the job end.
 
-    v2 (F6) passes ``candidate_gone``: True only when the candidate left on their own, so the worker's own disconnect
-    says nothing about them; ``close_timeout_s`` bounds the wait for that call. v1 passes neither."""
+    F6: ``candidate_gone`` is True only when the candidate left on their own, so the worker's own disconnect
+    says nothing about them; ``close_timeout_s`` bounds the wait for that call."""
     try:
         await asyncio.wait_for(ctx.room.disconnect(), _ORCH_DISCONNECT_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 - leaving anyway
         logger.warning("room disconnect failed or timed out: %r", exc)
-    bound = _ORCH_CLOSE_TIMEOUT_S if close_timeout_s is None else close_timeout_s
     try:
-        closing = driver.on_session_closed() if candidate_gone is None else driver.on_session_closed(candidate_gone=candidate_gone)
-        await asyncio.wait_for(closing, bound)
+        await asyncio.wait_for(driver.on_session_closed(candidate_gone=candidate_gone), close_timeout_s)
     except asyncio.TimeoutError:
-        logger.warning("orchestrator candidate_left did not finish in %.0f s", bound)
+        logger.warning("orchestrator candidate_left did not finish in %.0f s", close_timeout_s)
     ctx.shutdown()
 
 
@@ -166,14 +156,14 @@ def _prewarmed_embedder(ctx) -> VoiceEmbedder | None:  # noqa: ANN001 (livekit J
 
 
 def _start_voice_load(
-    v2: object | None, embedder: VoiceEmbedder | None = None
+    embedder: VoiceEmbedder | None = None,
 ) -> tuple["VoiceEmbedder | str | None", LocalProctorFeed | None]:
     """What the other_voice sensor will use, decided at once (no await), plus the worker-local proctoring feed its marks
-    will use. ``v2`` is any marker of a v2 job (None: v1 / legacy: off); also off without ``proctor_voice_check``.
+    will use. Off without ``proctor_voice_check``.
     ``embedder`` is the process's prewarmed one: used as it is. Without one, the model path of a file that exists (a
     missing one logs one INFO line in ``load`` and costs nothing); ``_begin_voice_load`` then starts the load. Never
     raises. Returns ``(embedder or path or None, feed or None)``."""
-    if v2 is None or not settings.proctor_voice_check:
+    if not settings.proctor_voice_check:
         return None, None
     try:
         if embedder is not None:
@@ -269,29 +259,17 @@ async def _cancel(task: asyncio.Task) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
-async def _run_orchestrator_session(
-    ctx: JobContext, metadata: dict, backend: BackendClient | None, v2: V2Start | None = None
-) -> bool:
-    """Run one interview through the Orchestrator. False = it was unreachable at start (R12):
-    nothing of LiveKit was built, the caller decides (legacy fallback or end).
+async def _run_orchestrator_session(ctx: JobContext, metadata: dict, v2: V2Start) -> None:
+    """Run one screening/ai interview through the Orchestrator (``worker_v2.run_v2_session``).
 
-    ``v2`` (``worker_v2.run_v2_session``, screening/ai only): the session already exists, so there is no backend
-    (``backend`` is None) and no ``start``; the job's one v2 client / ``EventIds`` / first view come with it, and the v2
-    pieces (HR mirror, proctoring, interviewer presence, waiting for the candidate) replace their v1 twins."""
+    The session already exists: the job's one client / ``EventIds`` / first view come in ``v2``; the HR mirror,
+    proctoring, interviewer presence and the wait for the candidate are the ``v2/`` pieces."""
     config = SessionConfig.from_metadata(metadata)
     interview_id = config.interview_id
-    if v2 is None:
-        detail = await backend.fetch_interview_context(interview_id)
-        # KEO TẠM — xoá khi: B8 (BE tạo buổi theo hợp đồng; worker chỉ gửi {"interview_id"} và nhận buổi đã có)
-        body = {
-            "interview_id": interview_id,
-            "voxhire_detail": detail,
-            "default_level": settings.orchestrator_default_level,
-        }
 
     # the other_voice sensor: the process's prewarmed embedder at once, else the model loads in the background from just
     # before the ``try`` below (``_begin_voice_load``); the feed is needed by the proctoring wiring
-    voice_source, local_feed = _start_voice_load(v2, _prewarmed_embedder(ctx) if v2 is not None else None)
+    voice_source, local_feed = _start_voice_load(_prewarmed_embedder(ctx))
     voice_load: "VoiceEmbedder | asyncio.Task | None" = None
     voice_tap: VoiceTap | None = None  # attached after the connect (``_finish_voice_tap``)
     user_busy = _UserBusy()
@@ -300,17 +278,16 @@ async def _run_orchestrator_session(
     # the report STT (v2 screening/ai, Vietnamese, STT_REPORT_BATCH + ASSEMBLYAI_API_KEY; else None): each committed
     # turn re-transcribed by AssemblyAI in the background, its text sent through the driver once the candidate is quiet
     report_stt = build_report_stt(config.language, v2.view.get("mode"), quiet_send(
-        lambda event: driver.send_event(event), busy=user_busy, ended=lambda: driver.ended)) if v2 is not None else None
+        lambda event: driver.send_event(event), busy=user_busy, ended=lambda: driver.ended))
     # the whole-turn re-transcription (None when stt_whole_turn is off): its own client (one request per run, the
     # vocabulary prompt when the fixer exists and the style is not "off"); never the session's STT, so it is not a
     # segment in flight.
     turn_stt = _build_turn_stt(config.language)
     quiet_stt = _build_quiet_stt(config.language)  # None when orchestrator_quiet_check is off
     on_vocabulary = _vocabulary_handler(fixer, _whole_turn_client(turn_stt), report_stt)
-    t0_box: list[Callable[[], float | None]] = [lambda: None]  # v2: the proctor t0 exists after its wiring below
+    t0_box: list[Callable[[], float | None]] = [lambda: None]  # the proctor t0 exists after its wiring below
     driver = OrchestratorDriver(
-        v2.client if v2 is not None else OrchestratorClient(settings.orchestrator_url),
-        backend,
+        v2.client,
         interview_id,
         max_failures=settings.orchestrator_max_failures,
         unreachable_s=settings.orchestrator_unreachable_s,
@@ -327,26 +304,14 @@ async def _run_orchestrator_session(
         language=config.language,  # R2: the worker's own lines (apology, failure) in the session language
         **({"on_vocabulary": on_vocabulary} if on_vocabulary is not None else {}),
         **({"asr_in_flight": lambda: fixer.in_flight} if fixer is not None else {}),
-        **({"contract": "v2", "event_ids": v2.event_ids, "t0": lambda: t0_box[0](),
-            "candidate_in_room": lambda: candidate_present(ctx.room, interview_id)} if v2 is not None else {}),
+        event_ids=v2.event_ids,
+        t0=lambda: t0_box[0](),
+        candidate_in_room=lambda: candidate_present(ctx.room, interview_id),
     )
-    if v2 is not None:
-        driver.set_mode(v2.view)
-    mirror = _RoomMirror(ctx.room, _hr_identity(interview_id)) if v2 is None else HrMirrorV2(ctx.room, interview_id)
-    driver.on_view = mirror.on_view  # every Orchestrator reply: ui:progress + HR's queue
-    try:
-        view = (await driver.start(body)) if v2 is None else v2.view
-    except OrchestratorUnavailable as exc:
-        logger.warning("orchestrator unavailable for interview %s: %s", interview_id, exc)
-        await _close_turn_stt(turn_stt)
-        await _close_quiet_stt(quiet_stt)
-        await close_report_stt(report_stt)
-        return False
-    except BaseException:  # nothing runs the whole-turn STT yet: close its clients before the error goes on
-        await _close_turn_stt(turn_stt)
-        await _close_quiet_stt(quiet_stt)
-        await close_report_stt(report_stt)
-        raise
+    driver.set_mode(v2.view)
+    mirror = HrMirrorV2(ctx.room, interview_id)
+    driver.on_view = mirror.on_view  # every Orchestrator reply: HR's question queue
+    view = v2.view
 
     session = _build_orchestrator_session(config)
     driver.session = session
@@ -364,11 +329,9 @@ async def _run_orchestrator_session(
         if ev.new_state == "speaking":
             driver.note_user_speaking()
 
-    # The pacing clock is legacy-only: the Orchestrator owns timing. The session does not add
-    # the candidate's turn to its chat context (no LLM), so on_turn records it itself.
-    record = _wire_transcript(
-        session, backend, interview_id, TranscriptLog(), record_candidate=False
-    )  # v2: backend None, nothing is flushed (the Orchestrator keeps the transcript)
+    # The Orchestrator owns timing. The session does not add the candidate's turn to its chat context (no LLM),
+    # so on_turn records it itself. Nothing is flushed (the Orchestrator keeps the transcript).
+    record = _wire_transcript(session, TranscriptLog(), record_candidate=False)
 
     async def on_turn(text: str, asr: list[dict] | None = None, ref: str | None = None) -> None:
         if text.strip():
@@ -396,22 +359,20 @@ async def _run_orchestrator_session(
                                    report_stt=report_stt,
                                    turn_refs=TurnRefs(v2.job_id) if report_stt is not None else None)
     closed = asyncio.Event()
-    # v2: the proctoring close push (+ worker_closed) starts on its own event, set only AFTER the leave sequence has sent
+    # the proctoring close push (+ worker_closed) starts on its own event, set only AFTER the leave sequence has sent
     # (or skipped) candidate_left: both use the driver's send lock and candidate_left waits for it only 0.5 s
     proctor_closed = asyncio.Event()
     mic = MicWatch()  # S2: the candidate's own mic mute state
-    if v2 is None:
-        _wire_proctoring(ctx, closed, backend, interview_id)
-    else:  # marks go only to the Orchestrator; the reader of the room's t0 feeds candidate_joined
-        t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, interview_id, driver.send_event, v2.job_id,
-                                       **({"local": local_feed} if local_feed is not None else {}))
-        wire_voice_reports(session, driver, closed)
+    # marks go only to the Orchestrator; the reader of the room's t0 feeds candidate_joined
+    t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, interview_id, driver.send_event, v2.job_id,
+                                   **({"local": local_feed} if local_feed is not None else {}))
+    wire_voice_reports(session, driver, closed)
 
-        @ctx.room.on("disconnected")
-        def _on_room_gone(*_) -> None:  # noqa: ANN002
-            # The worker's own disconnect (kicked by a newer job, room closed): RoomIO does not close the session for
-            # it, so stop the loop here. candidate_out is left alone: nothing is said about the candidate.
-            closed.set()
+    @ctx.room.on("disconnected")
+    def _on_room_gone(*_) -> None:  # noqa: ANN002
+        # The worker's own disconnect (kicked by a newer job, room closed): RoomIO does not close the session for
+        # it, so stop the loop here. candidate_out is left alone: nothing is said about the candidate.
+        closed.set()
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
     @session.on("close")
@@ -429,8 +390,7 @@ async def _run_orchestrator_session(
     # cancels it and the driver sends candidate_rejoined (the server FSM repeats the open line);
     # when the window runs out the server gets one tick (its deadline fires) and we leave.
     away = False
-    candidate_out = False  # v2 (F6): the candidate is out of the room right now: the only reason for candidate_left at close
-    expiring = False  # the timer fired: too late for a rejoin, we are leaving
+    candidate_out = False  # F6: the candidate is out of the room right now: the only reason for candidate_left at close
     rejoin_timer: asyncio.Task | None = None
     background: set[asyncio.Task] = set()
     presence_lock = asyncio.Lock()  # left / rejoined reach the driver in the order they happened
@@ -467,9 +427,7 @@ async def _run_orchestrator_session(
         _report_mic()  # the server cleared the mic state when the candidate left
 
     async def _rejoin_expired() -> None:
-        nonlocal expiring
         await asyncio.sleep(_rejoin_window_s() + _REJOIN_GRACE_S)
-        expiring = True
         logger.info("interview %s: candidate did not come back in time — leaving", interview_id)
         await driver.on_window_expired()
         closed.set()
@@ -477,7 +435,7 @@ async def _run_orchestrator_session(
     @ctx.room.on("participant_disconnected")
     def _on_participant_left(participant) -> None:  # noqa: ANN001 (livekit Participant)
         nonlocal away, rejoin_timer, candidate_out
-        if v2 is not None and _is_candidate(participant):
+        if _is_candidate(participant):
             candidate_out = True
         if not _is_candidate(participant) or closed.is_set() or driver.ended or away:
             return
@@ -490,16 +448,15 @@ async def _run_orchestrator_session(
 
     @ctx.room.on("participant_connected")
     def _on_participant_back(participant) -> None:  # noqa: ANN001 (livekit Participant)
-        nonlocal away, rejoin_timer, candidate_out, expiring
-        if v2 is not None and _is_candidate(participant):
+        nonlocal away, rejoin_timer, candidate_out
+        if _is_candidate(participant):
             candidate_out = False
         if not closed.is_set():
             mirror.republish()  # a reloaded page or a late HR observer gets the state again
-        # v1: after the local window ran out the return is ignored. v2 (M2): the server's rejoin hold may still accept
-        # them, so it decides: candidate_rejoined goes out and its reply says if it is too late (an end state ends the job)
-        if not _is_candidate(participant) or closed.is_set() or not away or (expiring and v2 is None):
+        # M2: after the local window ran out the server's rejoin hold may still accept them, so it decides:
+        # candidate_rejoined goes out and its reply says if it is too late (an end state ends the job)
+        if not _is_candidate(participant) or closed.is_set() or not away:
             return
-        expiring = False
         away = False
         if rejoin_timer is not None:
             rejoin_timer.cancel()
@@ -526,17 +483,16 @@ async def _run_orchestrator_session(
             _mic_event(participant, publication, True)
 
     closed_wait: asyncio.Task | None = None
-    if v2 is not None:
-        # F1: the keepalive starts here, before the connect and the wait for the candidate, so both are covered (nothing
-        # awaits between the driver and here: the voice model loads in a task started just below, awaited in the try).
-        # M3: it stops on any exit of the try below (``except``) or of the leave.
-        driver.start_keepalive()
+    # F1: the keepalive starts here, before the connect and the wait for the candidate, so both are covered (nothing
+    # awaits between the driver and here: the voice model loads in a task started just below, awaited in the try).
+    # M3: it stops on any exit of the try below (``except``) or of the leave.
+    driver.start_keepalive()
     voice_load = _begin_voice_load(voice_source)  # R2: the last statement before the ``try`` that cancels it
     try:
         await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
-        if v2 is not None:  # interviewers / HR joining or leaving, told to the Orchestrator (spec 5.2)
-            wire_interviewer_presence(ctx.room, interview_id, driver.send_event)
-            candidate_out = not candidate_present(ctx.room, interview_id)
+        # interviewers / HR joining or leaving, told to the Orchestrator (spec 5.2)
+        wire_interviewer_presence(ctx.room, interview_id, driver.send_event)
+        candidate_out = not candidate_present(ctx.room, interview_id)
         if fixer is not None:
             # the first G2P call loads the model (milliseconds, more on a cold disk): do it here, not on the first candidate turn
             try:
@@ -554,14 +510,13 @@ async def _run_orchestrator_session(
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
         )
-        if v2 is not None:
-            # F4: the Q&A resumes only once the candidate is in the room; the view is read again after the wait
-            view = await await_candidate_view(
-                ctx.room, interview_id, view, driver.fetch_view, closed, driver.on_candidate_absent
-            )
-            if view is None:  # the session ended (or the job closed) while nobody was there: nothing to tell the server
-                candidate_out = False
-                closed.set()
+        # F4: the Q&A resumes only once the candidate is in the room; the view is read again after the wait
+        view = await await_candidate_view(
+            ctx.room, interview_id, view, driver.fetch_view, closed, driver.on_candidate_absent
+        )
+        if view is None:  # the session ended (or the job closed) while nobody was there: nothing to tell the server
+            candidate_out = False
+            closed.set()
         if view is not None:
             # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
             await driver.bootstrap(view)
@@ -582,8 +537,7 @@ async def _run_orchestrator_session(
                 pass
     except BaseException:
         _cancel_voice_load(voice_load)
-        if v2 is not None:  # M3: the job failed before the leave: nothing else would stop the keepalive
-            driver.mark_ended()
+        driver.mark_ended()  # M3: the job failed before the leave: nothing else would stop the keepalive
         await _close_turn_stt(turn_stt)
         await _close_quiet_stt(quiet_stt)  # never raises: the error goes on as it was
         await _close_voice_tap(voice_tap)  # never raises
@@ -597,31 +551,29 @@ async def _run_orchestrator_session(
 
     try:
         # R13a: leave the room, tell the server, then end the job.
-        if v2 is None:
-            await _leave_orchestrator_room(ctx, driver)
-        else:  # F6: candidate_left only if the candidate is the one who left, not when this worker was kicked
-            try:
-                await _leave_orchestrator_room(
-                    ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S
-                )
-                # report STT: no turn can commit any more; the revisions still on their way go out BEFORE worker_closed
-                # (the server packs the evidence after it), bounded by REPORT_DRAIN_S, the rest keep the live text
-                # (their AssemblyAI ids go to the cleanup, which worker_closed never waits for: it goes from its own
-                # task once proctor_closed is set below).
-                # Budget: LiveKit gives the entrypoint 15 s from the start of the shutdown, then cancels it. Started by
-                # our ctx.shutdown() above: this 4 s + the background wait 5 s + the report close (cleanups up to
-                # 11 s after the drain began, then <= 2,5 s of file work) <= ~13,5 s; worker_closed (push 5 s + 4 s)
-                # starts at +4 s. Started by LiveKit (room gone, worker shutting down): the disconnect 5 s +
-                # candidate_left 4 s came first, 5 + 4 + 4 + 5 + 1 = 19 s > 15 s, so the entrypoint can be cancelled.
-                # Then the turns already sent keep their live (Groq) text, the finally below still sets proctor_closed
-                # (the push and worker_closed go from their own task; proctor_v2's shutdown callback awaits them after
-                # the entrypoint), and the report close saves the AssemblyAI ids left to the pending-delete file at
-                # once. A cancel still in the loop above never sets proctor_closed: that shutdown callback sends
-                # worker_closed.
-                await drain_report_stt(report_stt)
-            finally:
-                driver.mark_ended()  # M3: also when the leave was cut short: the keepalive must not outlive the job
-                proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
+        # F6: candidate_left only if the candidate is the one who left, not when this worker was kicked
+        try:
+            await _leave_orchestrator_room(
+                ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S
+            )
+            # report STT: no turn can commit any more; the revisions still on their way go out BEFORE worker_closed
+            # (the server packs the evidence after it), bounded by REPORT_DRAIN_S, the rest keep the live text
+            # (their AssemblyAI ids go to the cleanup, which worker_closed never waits for: it goes from its own
+            # task once proctor_closed is set below).
+            # Budget: LiveKit gives the entrypoint 15 s from the start of the shutdown, then cancels it. Started by
+            # our ctx.shutdown() above: this 4 s + the background wait 5 s + the report close (cleanups up to
+            # 11 s after the drain began, then <= 2,5 s of file work) <= ~13,5 s; worker_closed (push 5 s + 4 s)
+            # starts at +4 s. Started by LiveKit (room gone, worker shutting down): the disconnect 5 s +
+            # candidate_left 4 s came first, 5 + 4 + 4 + 5 + 1 = 19 s > 15 s, so the entrypoint can be cancelled.
+            # Then the turns already sent keep their live (Groq) text, the finally below still sets proctor_closed
+            # (the push and worker_closed go from their own task; proctor_v2's shutdown callback awaits them after
+            # the entrypoint), and the report close saves the AssemblyAI ids left to the pending-delete file at
+            # once. A cancel still in the loop above never sets proctor_closed: that shutdown callback sends
+            # worker_closed.
+            await drain_report_stt(report_stt)
+        finally:
+            driver.mark_ended()  # M3: also when the leave was cut short: the keepalive must not outlive the job
+            proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
         if background:  # let an in-flight drop/rejoin finish before cancelling what is left
             await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)
         for task in list(background):
@@ -631,4 +583,3 @@ async def _run_orchestrator_session(
         await _close_quiet_stt(quiet_stt)  # after the leave: the session (and its stt_node) is gone by now
         await _close_voice_tap(voice_tap)  # the pending embeddings are cancelled, the vectors dropped
         await close_report_stt(report_stt)
-    return True

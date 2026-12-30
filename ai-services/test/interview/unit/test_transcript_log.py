@@ -45,22 +45,6 @@ def test_append_accepts_hr_role_untagged():
     assert turn.question_id is None
 
 
-def test_incremental_flush_tracks_pending():
-    log = TranscriptLog()
-    log.append("agent", "q1", ts=1.0)
-    log.append("candidate", "a1", ts=2.0)
-    log.append("agent", "q2", ts=3.0)
-
-    # Three unflushed turns.
-    assert [t.content for t in log.pending()] == ["q1", "a1", "q2"]
-
-    log.mark_flushed(2)         # backend accepted the first two
-    assert [t.content for t in log.pending()] == ["q2"]
-
-    log.append("candidate", "a2", ts=4.0)
-    assert [t.content for t in log.pending()] == ["q2", "a2"]
-
-
 def test_append_with_engine_tags_round_trips():
     log = TranscriptLog()
     log.append(

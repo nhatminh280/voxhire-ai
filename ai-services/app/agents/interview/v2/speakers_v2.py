@@ -1,10 +1,9 @@
 """v2 ``quan_sat`` (plan 2b, task 5; spec 6.1, 6.2, 5.2): one transcript per speaker, interviewer presence, and the
 throttled ``worker_degraded``. The AI never speaks here.
 
-Twin of v1 (F13: the duplication is accepted, v1 stays frozen): ``SpeakerTranscriber`` is the HR voice sidecar of
-``_wire_transcript`` (``room/wiring.py``): one STT stream per microphone publication, de-duplicated by ``track.sid``, existing
-tracks scanned at start, ``end_input`` when the audio is gone. Differences: it serves every speaker (not only HR),
-and a failure is reported through ``on_failure``.
+``SpeakerTranscriber`` runs one STT stream per microphone publication, de-duplicated by ``track.sid``, existing
+tracks scanned at start, ``end_input`` when the audio is gone. It serves every speaker, and a failure is reported
+through ``on_failure``.
 
 Identities (spec 6.2): ``candidate-<sid>`` is the candidate; ``iv-<sid>-*`` and ``hr-<sid>-*`` are interviewers (an HR
 tab that publishes a mic is transcribed as an interviewer, its name is the LiveKit name); ``agent-<sid>`` and strangers

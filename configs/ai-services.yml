@@ -189,6 +189,5 @@ interview-agent:
   # ========== ORCHESTRATOR ==========
   # Voice worker -> AI Orchestrator (FSM service).
   orchestrator_url: "http://localhost:8002"
-  orchestrator_default_level: "junior"   # seniority when the VoxHire detail carries none
   orchestrator_max_failures: 3           # failed candidate turns answered with an apology before ending
   orchestrator_unreachable_s: 60         # seconds of failed ticks before the worker ends the call

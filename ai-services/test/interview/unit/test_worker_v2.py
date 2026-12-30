@@ -5,8 +5,7 @@ with ONE driver (F2, F8), waiting for the candidate (F4), silent modes that keep
 proctoring push (real driver, no seam).
 
 Fakes only: no LiveKit, no network, no real STT / TTS. Every wait is bounded.
-Pin tests (green as soon as the module exists; they guard v1 staying as it was): the v1 rows of
-``test_entrypoint_routes_v2_only_with_contract_and_session_id`` and ``test_wire_transcript_with_a_backend_still_flushes``.
+Pin test (green as soon as the module exists): the non-v2 rows of ``test_entrypoint_routes_v2_only_with_contract_and_session_id``.
 """
 
 import asyncio
@@ -24,7 +23,6 @@ from livekit import rtc
 from livekit.agents import AutoSubscribe
 
 from app.agents.interview import agent as agent_mod
-from app.infra.backend_client import BackendClient
 from app.agents.interview import orchestrator_path as op
 from app.agents.interview.room import wiring as wiring_mod
 from app.agents.interview.v2 import worker_v2
@@ -894,7 +892,6 @@ def ai_setup(monkeypatch, state="in_qa", script=None):
     monkeypatch.setattr(voice_session, "_ORCH_TICK_S", 0.01)
     monkeypatch.setattr(voice_session, "_REJOIN_GRACE_S", 0.0)
     monkeypatch.setattr(voice_session, "_rejoin_window_s", lambda: 5.0)
-    monkeypatch.setattr(BackendClient, "__init__", lambda *a, **k: pytest.fail("the v2 worker never calls the BE"))
     return client, ctx, session
 
 
@@ -1011,41 +1008,17 @@ async def test_ai_mode_hr_mirror_sends_questions_to_hr_only(monkeypatch):
     await finish(task)
 
 
-# ---------- _wire_transcript without a backend ----------
+# ---------- _wire_transcript ----------
 
-async def test_wire_transcript_without_backend_does_not_flush(monkeypatch):  # F20: not vacuous
-    flushed: list = []
-
-    async def flush(*a, **k):
-        flushed.append(1)
-
-    monkeypatch.setattr(wiring_mod, "_flush", flush)
-    room = FakeRoom()
+async def test_wire_transcript_records_and_flushes_nothing():  # F20: not vacuous
     log = TranscriptLog()
-    record = wiring_mod._wire_transcript(FakeSession([]), None, SID, log, room=room, record_candidate=False)
+    record = wiring_mod._wire_transcript(FakeSession([]), log, record_candidate=False)
     record("candidate", "em chào anh")
     record("agent", "chào bạn")
     for _ in range(5):
         await asyncio.sleep(0)
-    assert flushed == []  # no flush task
-    assert [t.role for t in log.pending()] == ["candidate", "agent"]  # still recorded, never flushed
-    shown = [(m["role"], m["text"]) for m, _ in room.sent if m["type"] == "ui:transcript"]
-    assert shown == [("candidate", "em chào anh"), ("agent", "chào bạn")]  # still shown in the room
+    assert [t.role for t in log.turns()] == ["candidate", "agent"]  # recorded, and kept: the Orchestrator has the transcript
     assert {t for t in asyncio.all_tasks() if t is not asyncio.current_task()} == set()  # nothing left running
-
-
-async def test_wire_transcript_with_a_backend_still_flushes(monkeypatch):  # pin: v1 unchanged
-    flushed: list = []
-
-    async def flush(backend, interview_id, transcript, lock):
-        flushed.append(interview_id)
-
-    monkeypatch.setattr(wiring_mod, "_flush", flush)
-    record = wiring_mod._wire_transcript(FakeSession([]), object(), "iv-1", TranscriptLog(), None,
-                                         record_candidate=False)
-    record("candidate", "x")
-    await asyncio.sleep(0.01)
-    assert flushed == ["iv-1"]
 
 
 # ---------- F15(a): the driver's reply reaches the proctoring push (real driver, no seam) ----------
