@@ -47,8 +47,7 @@ class CodingChallenge(BaseModel):
     )
     # DSA: graded against these verbatim. project: acceptance checks (may be empty).
     test_cases: list[TestCase] = Field(default_factory=list)
-    # Derived from mode: dsa -> False, project -> True. The runtime flips the
-    # in-machine coding assistant to match (see app/mcp/assignment_tools.py).
+    # Derived from mode: dsa -> False, project -> True.
     ai_assistant_enabled: bool = Field(
         description="Whether the candidate may use the AI coding assistant"
     )

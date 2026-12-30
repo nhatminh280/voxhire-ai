@@ -334,7 +334,7 @@ services:
         limits: { memory: 256m }
     networks: [app]
 
-  # The AI service's REST server: the backend's bridge (/api/v1/bridge/*) and the MCP toolbox the worker calls.
+  # The AI service's REST server: the backend's bridge (/api/v1/bridge/*).
   ai-services:
     <<: *ai-image
     profiles: ["ai"]
@@ -342,7 +342,6 @@ services:
     restart: unless-stopped
     environment:
       VOXHIRE_REPO_ROOT: /app
-      BACKEND_URL: http://backend:8000
       # The LLM: any OpenAI-compatible endpoint (OpenRouter by default, the same provider as configs/llm.toml). One
       # model id for every agent (AI_LLM_MODEL); each purpose can still be set on its own.
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://openrouter.ai/api/v1}
@@ -426,7 +425,6 @@ services:
       # A LiveKit project is shared: the first worker with a matching name takes the job, so every machine needs its own
       # AGENT_NAME (default: your login name).
       AGENT_NAME: ${AGENT_NAME:-interview-agent-${USER:-dev}}
-      MCP_SSE_URL: http://ai-services:8001/mcp/sse
       LIVEKIT_URL: ${LIVEKIT_URL:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}

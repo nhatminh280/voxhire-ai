@@ -104,10 +104,9 @@ def _wire_end_control(
 ) -> None:
     """Leave the meeting when the backend broadcasts ``control:end``.
 
-    The agent ends the interview by calling the ``end_interview`` MCP tool, which
-    hits the backend ``/end`` endpoint; the backend then broadcasts ``control:end``
-    to the room. Setting ``closed`` stops the pacing loop, the entrypoint returns,
-    and the worker disconnects — i.e. the agent leaves the meeting.
+    When the backend's server SDK publishes ``control:end`` to the room, setting
+    ``closed`` stops the pacing loop, the entrypoint returns, and the worker
+    disconnects — i.e. the agent leaves the meeting.
 
     Only the backend's server-SDK relay is honored (P12): a room participant
     publishing a ``control:end`` (a candidate token can publish data) would

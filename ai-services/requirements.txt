@@ -1,8 +1,3 @@
-# v1 API only: the code imports mcp.server.fastmcp.FastMCP, which mcp 2.x
-# removed (renamed to MCPServer). Without a ceiling a fresh build pulled 2.x
-# and ai-services crashed at boot. This also constrains the transitive `mcp`
-# pulled in by livekit-agents[mcp]. Migrate to mcp 2.x before raising this.
-mcp[cli]>=1.27,<2
 httpx==0.28.1
 pydantic-settings==2.14.1
 PyYAML==6.0.3
@@ -22,8 +17,8 @@ fpdf2==2.8.7
 # (headless) and pulls in numpy/pillow.
 matplotlib==3.9.2
 
-# Interview worker — LiveKit Agents (STT/LLM/TTS cascade + MCP client)
-livekit-agents[openai,silero,turn-detector,mcp]~=1.5
+# Interview worker — LiveKit Agents (STT/LLM/TTS cascade)
+livekit-agents[openai,silero,turn-detector]~=1.5
 
 # Monitoring: OpenTelemetry exporter → Arize Phoenix UI
 opentelemetry-exporter-otlp-proto-http

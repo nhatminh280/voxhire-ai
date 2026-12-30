@@ -24,7 +24,6 @@ _DOTENV_SECRET_FIELDS = {
     "elevenlabs_api_key",
     "kokoro_api_key",
     "tts_vi_api_key",
-    "internal_service_key",
     "orch_key_worker",
     "ai_bridge_key",
     "tracing_secret_key",
@@ -86,11 +85,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # MCP server (Interview Agent tools)
-    backend_url: str = "http://backend:8000"
-    internal_service_key: str = Field("", repr=False)
     # Bridge for the team backend (/api/v1/bridge/*): the same value as the backend's AI_BRIDGE_KEY. Empty: 503.
     ai_bridge_key: str = Field("", repr=False)
+    # Bind address of the ai-services REST server (app.main). The names keep the "mcp_" prefix for config compatibility.
     mcp_host: str = "0.0.0.0"
     mcp_port: int = 8001
 
@@ -200,8 +197,7 @@ class Settings(BaseSettings):
     tts_vi_fallback_model: str = "tts-1"
     tts_vi_fallback_voice: str = ""
 
-    # Interview worker — MCP toolbox URL and session defaults
-    mcp_sse_url: str = "http://localhost:8001/mcp/sse"
+    # Interview worker — identity and session defaults
     agent_name: str = "interview-agent"
     language: str = "en"
 

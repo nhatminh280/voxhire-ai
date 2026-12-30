@@ -10,7 +10,6 @@ def test_non_secret_defaults_from_yaml():
     s = Settings(_env_file=None)
     yaml_defaults = _load_yaml_config()
 
-    assert s.backend_url == "http://localhost:8000"
     # The LLM endpoint and model ids are branch-specific (main carries the
     # self-hosted Qwen defaults, glm-api empties them to env-required), so
     # assert they track the yml config rather than a literal.
@@ -37,14 +36,6 @@ def test_dotenv_only_loads_openai_api_key(tmp_path):
     # (branch-specific literals — see test_non_secret_defaults_from_yaml).
     assert s.openai_base_url == yaml_defaults["openai_base_url"]
     assert s.planning_model == yaml_defaults["planning_model"]
-
-
-def test_process_env_can_override_runtime_config(monkeypatch):
-    monkeypatch.setenv("BACKEND_URL", "http://host.docker.internal:8000")
-
-    s = Settings(_env_file=None)
-
-    assert s.backend_url == "http://host.docker.internal:8000"
 
 
 def test_llm_provider_defaults(monkeypatch):

@@ -151,7 +151,7 @@ def test_no_model_means_no_corrector(monkeypatch):
 
 def test_settings_repr_never_shows_secrets(monkeypatch):
     fake = "FAKE-SECRET-VALUE-0123"
-    secrets = {name: f"{fake}-{name}" for name in ("internal_service_key", "openai_api_key", "livekit_api_key",
+    secrets = {name: f"{fake}-{name}" for name in ("openai_api_key", "livekit_api_key",
                                                    "livekit_api_secret", "stt_api_key", "stt_vi_api_key", "kokoro_api_key",
                                                    "tts_vi_api_key")}
     text = repr(_settings(monkeypatch, **secrets)) + str(_settings(monkeypatch, **secrets))

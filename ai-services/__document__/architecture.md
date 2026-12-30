@@ -147,9 +147,6 @@ Both paths return a *validated* `InterviewPlan`. See [§5](#5-the-two-output-pat
    ║   └────────────────────────────────────┬─────────────────────────────────────────┘    ║
    ║                                         │ validated InterviewPlan                        ║
    ║   ┌─────────────────────────────────────┘                                                ║
-   ║   │ also mounted on the same app, SEPARATE subsystem:                                    ║
-   ║   │   /mcp/*  ← MCP/SSE tools the *Interview* agent uses live (interview_tools.py)        ║
-   ║   └──────────────────────────────────────────────────────────────────────────────────  ║
    ║                                                                                         ║
    ║   observability: setup_observability() at import time → OTel spans → Arize Phoenix      ║
    ╚═════════════════════════════════════════│═══════════════════════════════════════════════╝
@@ -166,7 +163,7 @@ All paths are under `ai-services/`.
 
 | Symbol / file | Role |
 | --- | --- |
-| `app/main.py` | Service entrypoint. One FastAPI app on **port 8001** with two surfaces (REST + MCP). Calls `setup_observability()` **before** any agent is built. |
+| `app/main.py` | Service entrypoint. One FastAPI app on **port 8001** (REST). Calls `setup_observability()` **before** any agent is built. |
 | `app/api/planning_router.py` → `create_plan()` | The REST route `POST /api/v1/planning/plan`. Validates the body into `PlanRequest`, calls the agent, returns the plan. Currently maps **any** error to HTTP 500 (see [known-issues](known-issues.md) #2). |
 | `app/agents/planning_agent.py` | The heart of the subsystem. See the breakdown below. |
 | `app/schemas/plan.py` | `PlanRequest` (input) and `InterviewPlan` + nested models (output) — the public contract. See [schema.md](schema.md). |
@@ -174,7 +171,6 @@ All paths are under `ai-services/`.
 | `app/skills/interview_planning/scripts/planning_tools.py` | `match_skills`, `search_problem_bank` tools + the in-code `_CODING_PROBLEMS` bank. |
 | `app/config.py` → `settings` | All configuration (model, endpoint, temperature, token cap, OTel). Pydantic-settings, read from `.env`. |
 | `app/observability.py` → `setup_observability()` | Wires MAF's OTel instrumentation to an OTLP exporter (Arize Phoenix). |
-| `app/mcp/interview_tools.py` | **Separate subsystem** — the live-interview tools (see [§7](#7-the-second-surface-mcp-tools-for-the-interview-agent)). |
 
 ### Inside `planning_agent.py`
 
@@ -253,28 +249,15 @@ Nothing is hardcoded.
 | `planning_temperature` | YAML / process env | `0.4` | Low → stable, fact-anchored plans. |
 | `planning_max_tokens` | YAML / process env | `1536` | Output ceiling — must fit a full plan or JSON truncates (see #7 in known-issues). |
 | `mcp_host` / `mcp_port` | YAML / process env | `0.0.0.0` / `8001` | Bind for the uvicorn server. |
-| `backend_url` | YAML / process env | `http://localhost:8000` | Used by the MCP interview tools. |
 | `otel_*` | YAML / process env | (see [observability](observability.md)) | Tracing switches. |
 
 ---
 
-## 7. The second surface: MCP tools for the Interview Agent
+## 7. The second surface (removed)
 
-`app/main.py` serves **two unrelated surfaces on the same port 8001**:
-
-- `/api/v1/planning/plan` — REST, **this** subsystem (backend → Planning Agent).
-- `/mcp/*` — MCP/SSE tools that the **live Interview Agent** (a different agent,
-  running elsewhere) calls during an actual interview.
-
-The MCP tools (`app/mcp/interview_tools.py`, a `FastMCP` server) are thin HTTP
-proxies to the backend's `/api/v1/interviews` API. They let the live interviewer
-observe and drive a session: `list_active_interviews`, `get_interview_context`,
-`get_transcript`, `get_candidate_code`, `get_code_run_logs`, `switch_mode`
-(interview ↔ code), `send_message_to_candidate`, and `get_live_snapshot`.
-
-> This surface is **out of scope** for the Planning Agent docs — it is documented
-> here only so you understand what else lives in the same process. The Planning
-> Agent does not call it, and it does not call the Planning Agent.
+`app/main.py` once also served MCP/SSE tools (`/mcp/*`) for the legacy Interview
+Agent session. That server and its settings were removed; the voice worker now
+runs only against the Orchestrator.
 
 ---
 

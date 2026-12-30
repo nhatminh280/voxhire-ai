@@ -9,7 +9,7 @@ mocking layer in the routers.
 
 Scope (deliberate): this spec serves NO LLM clients — the three client
 factories raise. Under mock, any code path that tries to build one (a voice
-session, a coding-assistant chat, the MCP code review) is out of mock scope
+session, a coding-assistant chat) is out of mock scope
 and fails fast instead of silently reaching an endpoint.
 
 Runners stay DETERMINISTIC: fixture content plus light derivation from the
@@ -54,8 +54,8 @@ MOCK_AGENTS = ("planning", "planning_refine", "assignment", "inspector")
 
 _NO_CLIENTS_MSG = (
     "the mock provider serves canned agent runners (planning/assignment/"
-    "inspector) and builds no LLM clients — voice sessions, coding-assistant "
-    "chat, and MCP code review are out of mock scope"
+    "inspector) and builds no LLM clients — voice sessions and the "
+    "coding-assistant chat are out of mock scope"
 )
 
 # First line of a plan's assignment_brief, e.g.
