@@ -31,8 +31,7 @@ def _bridge_livekit_env() -> None:
     ``config.Settings`` loads the repo-root ``.env`` into our settings object,
     but the LiveKit CLI reads ``LIVEKIT_*`` straight from ``os.environ`` and does
     not load that file. Bridge the values across so a single ``.env`` stays the
-    source of truth. ``console`` mode runs fully local (mic/speakers) and never
-    dials the server, so fall back to dev placeholders to keep it zero-config.
+    source of truth. Dev placeholders keep a local run zero-config.
     """
     os.environ.setdefault(
         "LIVEKIT_URL", settings.livekit_url or "ws://localhost:7880"

@@ -19,7 +19,7 @@ from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorUnavailable
 from app.agents.interview.room.publish import _RoomMirror
-from app.agents.interview.room.wiring import _wire_end_control, _wire_transcript
+from app.agents.interview.room.wiring import _build_turn_handling, _wire_end_control, _wire_transcript
 from app.agents.interview.voice import agent as voice_agent
 from app.agents.interview.voice import session as voice_session
 from app.agents.interview.voice import stt as voice_stt
@@ -592,11 +592,34 @@ def test_end_control_calls_on_end():
     assert closed.is_set() and calls == ["end"]
 
 
-def test_end_control_default_keeps_legacy_behaviour():
+def test_end_control_default_without_on_end():
     room, closed = _Room(), asyncio.Event()
     _wire_end_control(SimpleNamespace(room=room), closed)
     room.emit("data_received", _data({"type": "control:end"}))
     assert closed.is_set()
+
+
+def test_end_control_from_a_room_participant_is_dropped():
+    """Only the backend's server-SDK relay (no participant) may end the session: a candidate token can publish
+    data, so a ``control:end`` from any room identity, even an hr- one, is a spoof."""
+    room, closed = _Room(), asyncio.Event()
+    _wire_end_control(SimpleNamespace(room=room), closed)
+    for identity in ("candidate-iv-1", "hr-iv-1"):
+        packet = SimpleNamespace(
+            data=json.dumps({"type": "control:end"}).encode(), participant=SimpleNamespace(identity=identity))
+        room.emit("data_received", packet)
+    assert not closed.is_set()
+    room.emit("data_received", _data({"type": "control:end"}))
+    assert closed.is_set()
+
+
+def test_vietnamese_turn_handling_uses_vad_and_configured_silence():
+    cfg = SessionConfig(interview_id="iv", language="vi", silence_threshold_ms=1500, barge_in=True)
+    opts = _build_turn_handling(cfg)
+    assert opts["turn_detection"] == "vad"
+    assert opts["endpointing"]["min_delay"] == 1.5
+    assert opts["interruption"]["enabled"] is True
+    assert opts["preemptive_generation"]["enabled"] is False
 
 
 async def test_orchestrator_session_wires_silent_proctoring(monkeypatch):
@@ -760,7 +783,7 @@ async def test_orchestrator_path_reports_playout(monkeypatch):
 
 async def test_transcript_record_posts_each_turn_once():
     session, backend = _Session([]), _Backend()
-    record = _wire_transcript(session, backend, "iv-1", TranscriptLog(), None, record_candidate=False)
+    record = _wire_transcript(session, backend, "iv-1", TranscriptLog(), record_candidate=False)
     record("candidate", "em chào anh")
     # the session's own events: the agent line is recorded, the candidate one is not (no duplicate)
     session.emit("conversation_item_added", SimpleNamespace(
@@ -2001,9 +2024,8 @@ async def test_proctoring_through_the_real_orchestrator_wiring_is_silent_and_pus
     gets the checkpoints; the candidate hears nothing, the session is not ended, nothing is muted.
 
     6 high ``tab_switch`` signals (more than the old limit of 5 that used to end the interview), one ``info`` signal
-    and one high signal from a candidate identity (spoofed, dropped). The legacy ``entrypoint`` path is pinned
-    by the signature and source check in ``test_proctoring_silent.py`` and by the wiring having no session
-    parameter; a full legacy rig (prepare_session, agent, AgentSession) is not worth its cost here.
+    and one high signal from a candidate identity (spoofed, dropped). The signature and source check in
+    ``test_proctoring_silent.py`` pins the wiring call.
     """
     rig = _Rig(monkeypatch)
     rig.ctx.job = SimpleNamespace(

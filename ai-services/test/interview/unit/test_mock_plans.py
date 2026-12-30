@@ -1,0 +1,64 @@
+"""Verify the mock plan fixtures match the real InterviewPlan contract.
+
+These JSON files stand in for the planning agent's output (the mock LLM provider serves them). They must
+validate against the v2 schema (3 briefs + the phases question set).
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.agents.interview.domain.plan_models import InterviewPlan
+
+MOCK_DIR = Path(__file__).resolve().parents[3] / "mock"
+PLAN_FILES = sorted(MOCK_DIR.glob("plan_*.json"))
+
+
+def test_mock_plans_exist():
+    assert PLAN_FILES, f"no mock plan_*.json found in {MOCK_DIR}"
+
+
+@pytest.mark.parametrize("path", PLAN_FILES, ids=lambda p: p.stem)
+def test_mock_plan_validates(path):
+    payload = json.loads(path.read_text())
+    # pydantic silently drops unknown keys (extra="ignore"), so check the raw
+    # key set too: the mocks must carry exactly the schema's fields.
+    assert set(payload) == set(InterviewPlan.model_fields)
+
+    plan = InterviewPlan(**payload)
+
+    assert plan.interview_brief.strip()
+    assert plan.evaluation_brief.strip()
+    assert plan.assignment_brief.strip()
+    # Design constraint: mock screens are 15-minute conversations.
+    assert plan.duration_minutes == 15
+    assert plan.source == "mock"
+    # The brief carries the topics as markdown.
+    assert "## Topics" in plan.interview_brief
+
+    # v2 question set: non-empty, ordered phases with code-assigned ids.
+    assert plan.phases, f"{path.stem} carries no phases"
+    assert len(plan.phases) <= 4
+    for n, phase in enumerate(plan.phases, 1):
+        assert phase.id == f"phase-{n}"
+        assert phase.questions
+        for m, question in enumerate(phase.questions, 1):
+            assert question.id == f"{phase.kind}-{m}"
+
+
+@pytest.mark.parametrize("path", PLAN_FILES, ids=lambda p: p.stem)
+def test_mock_plan_phase_kinds_match_assignment_type(path):
+    # The repair gates, frozen into the fixtures: a coding-phase only for a
+    # coding assignment, a quiz-phase only for a cognitive one.
+    plan = InterviewPlan(**json.loads(path.read_text()))
+    kinds = [p.kind for p in plan.phases]
+    directive = plan.assignment_brief.split("\n", 1)[0]
+
+    if "type: cognitive" in directive:
+        assert "coding" not in kinds
+        assert "quiz" in kinds
+    else:
+        assert "type: coding" in directive
+        assert "coding" in kinds
+        assert "quiz" not in kinds

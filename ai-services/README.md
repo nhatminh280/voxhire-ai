@@ -87,7 +87,7 @@ LiveKit dispatch metadata: { session_id, config }   (a dispatch without session_
      answers; each candidate turn goes to the Orchestrator as an event and comes back as actions
      (say a line, end the session, ...)
   -> online assessment and observed sessions run silently: ticks and proctoring signals only
-  -> proctoring signals are pushed to the backend as checkpoints
+  -> proctoring signals go to the Orchestrator, which decides what HR sees
 ```
 
 The worker needs `ORCHESTRATOR_CONTRACT=v2` (as in `docker-compose.yml`); with any other value it
@@ -128,15 +128,12 @@ Interview tools at `/mcp/sse`:
 | `switch_mode` | Switch the UI between `interview` and `code` |
 | `end_interview` | End the interview and leave the room |
 | `send_message_to_candidate` | Send a message over the LiveKit data channel |
-| `append_transcript_turn` | Write one conversation turn to the backend (roles `agent` / `candidate` only — `hr` turns come from the worker's sidecar, never the LLM) |
+| `append_transcript_turn` | Write one conversation turn to the backend (roles `agent` / `candidate` only) |
 | `set_coding_assistant` | Enable/disable the coding assistant in the UI |
 | `get_live_snapshot` | A combined snapshot for decision-making |
 | `get_sandbox_files` | Files from the Sandpack project (project mode) |
 | `analyze_candidate_code` | LLM review of the candidate's code with suggested follow-up questions |
 
-The voice agent only gets a whitelisted subset (see `app/infra/mcp_client.py`); tools such
-as `send_message_to_candidate` are left out on purpose because a weak LLM tends to "talk"
-through them instead of speaking.
 
 ## Configuration
 
