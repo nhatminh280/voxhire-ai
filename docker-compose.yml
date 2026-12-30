@@ -426,7 +426,6 @@ services:
       # A LiveKit project is shared: the first worker with a matching name takes the job, so every machine needs its own
       # AGENT_NAME (default: your login name).
       AGENT_NAME: ${AGENT_NAME:-interview-agent-${USER:-dev}}
-      BACKEND_URL: http://backend:8000
       MCP_SSE_URL: http://ai-services:8001/mcp/sse
       LIVEKIT_URL: ${LIVEKIT_URL:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}

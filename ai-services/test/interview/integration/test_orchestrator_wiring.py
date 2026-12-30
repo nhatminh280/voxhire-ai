@@ -1,6 +1,6 @@
 """Wiring of the Orchestrator path into the LiveKit worker (language switch, no real room).
 
-Fakes stand in for the room, the AgentSession, the backend and the driver; events are driven by
+Fakes stand in for the room, the AgentSession and the driver; events are driven by
 hand. Every wait is bounded so a bug in the wiring cannot hang the suite.
 """
 
@@ -17,9 +17,9 @@ from livekit.agents import Agent, AutoSubscribe, stt
 from app.agents.interview import agent as agent_mod
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
-from app.agents.interview.orchestrator_path import OrchestratorUnavailable
-from app.agents.interview.room.publish import _RoomMirror
+from app.agents.interview.orchestrator_path import EventIds
 from app.agents.interview.room.wiring import _build_turn_handling, _wire_end_control, _wire_transcript
+from app.agents.interview.v2.worker_v2 import V2Start
 from app.agents.interview.voice import agent as voice_agent
 from app.agents.interview.voice import session as voice_session
 from app.agents.interview.voice import stt as voice_stt
@@ -103,41 +103,10 @@ class _Ctx:
         self.log.append("shutdown")
 
 
-class _Backend:
-    def __init__(self) -> None:
-        self.turns: list[tuple] = []
-        self.ended: list[str] = []
-
-    async def fetch_interview_context(self, interview_id: str) -> dict:
-        return {"id": interview_id, "candidate": "x"}
-
-    async def append_transcript_turn(
-        self,
-        interview_id,
-        role,
-        content,
-        ts=None,
-        *,
-        phase_id=None,
-        question_id=None,
-        kind=None,
-        by=None,
-    ) -> bool:
-        # Mirrors BackendClient.append_transcript_turn on main: the question
-        # engine (P10b) and skip attribution (P12) added the keyword tags.
-        self.turns.append((role, content))
-        return True
-
-    async def end_interview(self, interview_id: str) -> bool:
-        self.ended.append(interview_id)
-        return True
-
-
 class _Driver:
-    def __init__(self, log: list, kwargs: dict, *, start_exc=None, view=None) -> None:
+    def __init__(self, log: list, kwargs: dict, *, view=None) -> None:
         self.log = log
         self.kwargs = kwargs
-        self.start_exc = start_exc
         self.view = view or {"state": "scheduled"}
         self.session = None
         self.ended = False
@@ -176,12 +145,20 @@ class _Driver:
     def turn_has_text(self) -> bool:
         return self.has_text
 
-    async def start(self, body: dict) -> dict:
-        self.log.append("start")
-        self.body = body
-        if self.start_exc:
-            raise self.start_exc
+    def set_mode(self, view: dict) -> None:
+        pass
+
+    def start_keepalive(self) -> None:
+        self.log.append("keepalive")
+
+    async def send_event(self, event: dict) -> bool:
+        return True
+
+    async def fetch_view(self) -> dict:
         return self.view
+
+    async def on_candidate_absent(self) -> bool:
+        return False
 
     async def bootstrap(self, view: dict) -> None:
         self.log.append(f"bootstrap:{view['state']}")
@@ -213,8 +190,9 @@ class _Driver:
     async def on_reconnected(self) -> None:
         self.log.append("reconnected")
 
-    async def on_session_closed(self) -> None:
+    async def on_session_closed(self, *, candidate_gone: bool) -> None:
         self.log.append("closed")
+        self.closed_with = candidate_gone
         self.ended = True
 
     def mark_ended(self) -> None:
@@ -223,42 +201,55 @@ class _Driver:
 
 
 class _Rig:
-    def __init__(self, monkeypatch, *, start_exc=None, view=None, window: float = 5.0,
-                 client=None) -> None:
+    """A v2 screening/ai session on fakes. ``client`` given: the real driver on top of that scripted client."""
+
+    def __init__(self, monkeypatch, *, view=None, window: float = 5.0, client=None) -> None:
         self.log: list = []
         self.ctx = _Ctx(self.log)
-        self.backend = _Backend()
         self.session = _Session(self.log)
         self.driver: _Driver | None = None
         self.built_sessions = 0
+        self.wired: dict = {}  # what ``wire_proctoring_v2`` was called with
+        self.transcript = TranscriptLog()  # the session's own log of the turns it records
         rig = self
         # the ASR fixer and layer 1 are on by default (Task 12); these rigs test the session wiring around them, so they
         # start with both off and the tests that exercise them switch them on after building the rig
         monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
         monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "off")
 
-        def make_driver(client, backend, interview_id, **kwargs):
-            rig.driver = _Driver(rig.log, kwargs, start_exc=start_exc, view=view)
+        def make_driver(client, interview_id, **kwargs):
+            rig.driver = _Driver(rig.log, kwargs, view=view)
             return rig.driver
 
         def build_session(config):
             rig.built_sessions += 1
             return rig.session
 
+        async def candidate_here(room, sid, view, fetch, closed, on_absent=None):
+            return view
+
         if client is None:
             monkeypatch.setattr(voice_session, "OrchestratorDriver", make_driver)
-            monkeypatch.setattr(voice_session, "OrchestratorClient", lambda url, **kw: object())
-        else:  # the real driver on top of a scripted client
-            monkeypatch.setattr(voice_session, "OrchestratorClient", lambda url, **kw: client)
         monkeypatch.setattr(voice_session, "_build_orchestrator_session", build_session)
+        monkeypatch.setattr(voice_session, "TranscriptLog", lambda: self.transcript)
         monkeypatch.setattr(voice_session, "_ORCH_TICK_S", 0.01)
         monkeypatch.setattr(voice_session, "_REJOIN_GRACE_S", 0.0)
         monkeypatch.setattr(voice_session, "_rejoin_window_s", lambda: window)
+        # the v2 pieces have their own tests (test_proctor_v2, test_room_v2, test_speakers_v2, test_worker_v2)
+        monkeypatch.setattr(voice_session, "wire_proctoring_v2",
+                            lambda *a, **kw: self.wired.update(args=a, kwargs=kw) or (lambda: 1.0))
+        monkeypatch.setattr(voice_session, "wire_voice_reports", lambda *a, **k: None)
+        monkeypatch.setattr(voice_session, "HrMirrorV2",
+                            lambda room, sid: SimpleNamespace(on_view=None, republish=lambda: None))
+        monkeypatch.setattr(voice_session, "wire_interviewer_presence", lambda *a, **k: None)
+        monkeypatch.setattr(voice_session, "candidate_present", lambda room, sid: True)
+        monkeypatch.setattr(voice_session, "await_candidate_view", candidate_here)
         self.metadata = {"interview_id": "iv-1", "config": {"language": "vi"}}
+        self.v2 = V2Start(view=view or {"state": "scheduled"}, client=client or object(),
+                          event_ids=EventIds("job-1"), job_id="job-1")
 
     def run(self) -> asyncio.Task:
-        return asyncio.create_task(
-            _run_orchestrator_session(self.ctx, self.metadata, self.backend))
+        return asyncio.create_task(_run_orchestrator_session(self.ctx, self.metadata, self.v2))
 
     async def until(self, entry: str) -> None:
         async def poll() -> None:
@@ -266,8 +257,8 @@ class _Rig:
                 await asyncio.sleep(0.005)
         await asyncio.wait_for(poll(), WAIT)
 
-    async def finish(self, task: asyncio.Task) -> bool:
-        return await asyncio.wait_for(task, WAIT)
+    async def finish(self, task: asyncio.Task) -> None:
+        await asyncio.wait_for(task, WAIT)
 
 
 CLIENT_INITIATED = 1  # rtc.DisconnectReason.CLIENT_INITIATED: a clean leave / reload
@@ -421,16 +412,6 @@ async def test_voice_agent_drops_blocklisted_turn():
     assert got == ["em chào anh"]
 
 
-async def test_bootstrap_failure_falls_back_to_legacy(monkeypatch):
-    rig = _Rig(monkeypatch, start_exc=OrchestratorUnavailable("down"))
-    assert await rig.finish(rig.run()) is False  # R12
-    assert rig.built_sessions == 0  # no AgentSession built
-    assert rig.log == ["start"]  # no connect, no shutdown
-    assert rig.driver.body["interview_id"] == "iv-1"
-    assert rig.driver.body["voxhire_detail"] == {"id": "iv-1", "candidate": "x"}
-    assert "default_level" in rig.driver.body
-
-
 async def test_bootstrap_is_called_even_when_the_view_is_precheck(monkeypatch):
     rig = _Rig(monkeypatch, view={"state": "precheck"})
     task = rig.run()
@@ -458,9 +439,10 @@ async def test_close_leaves_room_then_sends_left(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)  # reload / leave
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     # R13a: leave the room, then left, then the job ends
     assert rig.log.index("room.disconnect") < rig.log.index("closed") < rig.log.index("shutdown")
+    assert rig.driver.closed_with is False  # F6: the candidate did not leave, so nothing is said about them
 
 
 async def test_clean_leave_is_left_by_the_close_path_only(monkeypatch):
@@ -470,8 +452,9 @@ async def test_clean_leave_is_left_by_the_close_path_only(monkeypatch):
     # LiveKit fires participant_disconnected BEFORE the session closes on a clean leave
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1", CLIENT_INITIATED))
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert "dropped" not in rig.log and rig.log.count("closed") == 1
+    assert rig.driver.closed_with is True  # F6: the candidate left on their own
     assert rig.log.index("room.disconnect") < rig.log.index("closed") < rig.log.index("shutdown")
 
 
@@ -499,7 +482,7 @@ async def test_leave_survives_a_failing_room_disconnect(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert "closed" in rig.log and "shutdown" in rig.log
 
 
@@ -510,7 +493,7 @@ async def test_slow_tick_does_not_delay_leaving(monkeypatch):
     rig.driver.tick_delay = 30.0  # the next tick hangs
     await asyncio.sleep(0.1)
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True  # bounded by WAIT, not by the tick
+    await rig.finish(task)  # bounded by WAIT, not by the tick
     assert rig.driver.tick_cancelled
 
 
@@ -535,7 +518,7 @@ async def test_network_drop_window_expires_leaves(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
-    assert await rig.finish(task) is True  # R13: the window ran out, no reconnect
+    await rig.finish(task)  # R13: the window ran out, no reconnect
     order = ["dropped", "expired", "room.disconnect", "closed", "shutdown"]
     assert [rig.log.index(e) for e in order] == sorted(rig.log.index(e) for e in order)
 
@@ -546,7 +529,7 @@ async def test_worker_waits_for_window_expiry_to_finish_before_leaving(monkeypat
     await rig.until("bootstrap:scheduled")
     rig.driver.expire_delay = 0.2  # I3: still ticking (server still disconnected)
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     order = ["dropped", "expired", "expired.done", "room.disconnect", "closed", "shutdown"]
     assert [rig.log.index(e) for e in order] == sorted(rig.log.index(e) for e in order)
 
@@ -580,7 +563,7 @@ async def test_control_end_marks_driver_ended(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.ctx.room.emit("data_received", _data({"type": "control:end"}))
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert "mark_ended" in rig.log
     assert rig.log.index("mark_ended") < rig.log.index("shutdown")
 
@@ -637,14 +620,15 @@ def test_vietnamese_never_uses_the_multilingual_turn_detector(monkeypatch):
 
 async def test_orchestrator_session_wires_silent_proctoring(monkeypatch):
     rig = _Rig(monkeypatch)
-    seen: dict = {}
-    monkeypatch.setattr(voice_session, "_wire_proctoring", lambda *a, **kw: seen.update(args=a, kwargs=kw))
     task = rig.run()
     await rig.until("bootstrap:scheduled")
-    assert seen["args"][2] is rig.backend and len(seen["args"]) == 4
-    assert seen["kwargs"] == {}  # silent proctoring: nothing but the room, the close event, the backend and the id
+    ctx, proctor_closed, interview_id, send_event, job_id = rig.wired["args"]
+    assert ctx is rig.ctx and interview_id == "iv-1" and job_id == "job-1" and send_event == rig.driver.send_event
+    assert not proctor_closed.is_set()  # the close push waits for the leave sequence
+    assert rig.wired["kwargs"] == {}  # no voice feed: PROCTOR_VOICE_CHECK is off here
     rig.session.emit("close", None)
     await rig.finish(task)
+    assert proctor_closed.is_set()
 
 
 # ---------- R7: user_busy ----------
@@ -794,22 +778,16 @@ async def test_orchestrator_path_reports_playout(monkeypatch):
 
 # ---------- transcript ----------
 
-async def test_transcript_record_posts_each_turn_once():
-    session, backend = _Session([]), _Backend()
-    record = _wire_transcript(session, backend, "iv-1", TranscriptLog(), record_candidate=False)
+async def test_transcript_records_each_turn_once():
+    session, log = _Session([]), TranscriptLog()
+    record = _wire_transcript(session, log, record_candidate=False)
     record("candidate", "em chào anh")
     # the session's own events: the agent line is recorded, the candidate one is not (no duplicate)
     session.emit("conversation_item_added", SimpleNamespace(
         item=SimpleNamespace(role="user", text_content="em chào anh")))
     session.emit("conversation_item_added", SimpleNamespace(
         item=SimpleNamespace(role="assistant", text_content="chào bạn")))
-
-    async def poll() -> None:
-        while len(backend.turns) < 2:
-            await asyncio.sleep(0.005)
-    await asyncio.wait_for(poll(), WAIT)
-    await asyncio.sleep(0.05)
-    assert sorted(backend.turns) == [("agent", "chào bạn"), ("candidate", "em chào anh")]
+    assert [(t.role, t.content) for t in log.turns()] == [("candidate", "em chào anh"), ("agent", "chào bạn")]
 
 
 # ---------- settings ----------
@@ -817,7 +795,6 @@ async def test_transcript_record_posts_each_turn_once():
 def test_settings_defaults():
     s = Settings()
     assert s.orchestrator_url == "http://localhost:8002"
-    assert s.orchestrator_default_level == "junior"
     assert s.orchestrator_max_failures == 3
     assert s.orchestrator_unreachable_s == 60
 
@@ -825,12 +802,12 @@ def test_settings_defaults():
 # ---------- the server-driven end survives a close mid-goodbye (R21) ----------
 
 class _ScriptedClient:
-    """create_session / send for the REAL driver: a terminal reply with a closing line on tick."""
+    """send for the REAL driver: a terminal reply with a closing line on tick."""
 
     def __init__(self) -> None:
         self.events: list[str] = []
 
-    async def create_session(self, body: dict) -> dict:
+    async def get_session(self, session_id: str) -> dict:
         return {"state": "scheduled", "actions": []}
 
     async def send(self, interview_id: str, event: dict) -> dict:
@@ -840,7 +817,7 @@ class _ScriptedClient:
         return {"state": "in_qa", "actions": []}
 
 
-async def test_close_mid_goodbye_ends_the_interview_once_without_left(monkeypatch):
+async def test_close_mid_goodbye_sends_no_left(monkeypatch):
     client = _ScriptedClient()
     rig = _Rig(monkeypatch, client=client)
     task = rig.run()
@@ -849,10 +826,11 @@ async def test_close_mid_goodbye_ends_the_interview_once_without_left(monkeypatc
         while not rig.session.said:
             await asyncio.sleep(0.005)
     await asyncio.wait_for(said(), WAIT)  # the tick's closing line is playing
-    rig.session.emit("close", None)  # the candidate closes the tab during it
-    assert await rig.finish(task) is True
-    assert rig.backend.ended == ["iv-1"]  # ended exactly once, by VoxHire
-    assert "candidate_left" not in client.events
+    # the candidate leaves on their own (a clean leave) during it, then the session closes
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1", CLIENT_INITIATED))
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    assert "candidate_left" not in client.events  # the terminal reply ends it: no "left" on top
 
 
 # ---------- S2: the candidate's own mic ----------
@@ -996,35 +974,6 @@ async def test_stt_node_reports_an_empty_segment_once_and_kept_text(monkeypatch)
     out = [e async for e in voice.stt_node(None, None)]
     assert empties == [1] and texts == [1]
     assert len(out) == 5  # all but the hallucinated final still pass
-
-
-# ---------- the room mirror (ui:progress to all, ui:hr_questions to HR only) ----------
-
-class _PubRoom:
-    def __init__(self) -> None:
-        self.sent: list[tuple[dict, list | None]] = []
-        self.local_participant = self
-
-    async def publish_data(self, payload, *, reliable, destination_identities=None) -> None:
-        self.sent.append((json.loads(payload), destination_identities))
-
-
-async def test_room_mirror_publishes_changes_only_and_hr_text_to_hr_only():
-    room = _PubRoom()
-    mirror = _RoomMirror(room, "hr-iv")
-    progress = {"phase": "qa", "parts": [], "accepts_hr_questions": True}
-    hr = [{"id": "hr-1", "text": "Câu HR?", "phase": "qa", "status": "queued"}]
-    mirror.on_view({"state": "in_qa", "progress": progress, "hr_questions": hr})
-    mirror.on_view({"state": "in_qa", "progress": progress, "hr_questions": hr})  # no change
-    await asyncio.sleep(0)
-    assert room.sent == [
-        ({"type": "ui:progress", **progress}, None),
-        ({"type": "ui:hr_questions", "items": hr}, ["hr-iv"]),
-    ]
-    mirror.republish()  # someone (re)joined
-    await asyncio.sleep(0)
-    assert [m["type"] for m, _ in room.sent[2:]] == ["ui:progress", "ui:hr_questions"]
-    assert all("Câu HR?" not in json.dumps(m) for m, to in room.sent if to is None)
 
 
 # ---------- the candidate's pending turn ----------
@@ -1333,7 +1282,7 @@ def _quiet_driver(fixer, sent: list):
             return {"state": "in_qa", "actions": [], "rejected": []}
 
     driver = OrchestratorDriver(
-        Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
+        Client(), "iv-1", max_failures=3, unreachable_s=60.0,
         user_busy=lambda: False,  # outside the quiet window
         stt_in_flight=lambda: fixer.in_flight)
     driver._ready.set()
@@ -1490,7 +1439,7 @@ async def test_orchestrator_path_wires_the_fixer(monkeypatch):
     await voice._on_turn("dạ", None)
     await asyncio.sleep(0.02)
     assert sent == [("em dùng FastAPI", [seg]), ("dạ", None)]
-    assert ("candidate", "em dùng FastAPI") in rig.backend.turns
+    assert ("candidate", "em dùng FastAPI") in [(t.role, t.content) for t in rig.transcript.turns()]
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -1587,7 +1536,7 @@ class _FakeTurnClient:
         self.closed += 1
 
 
-def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True, start_exc: BaseException | None = None):
+def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
     built: list[_FakeTurnClient] = []
 
     def fake_client(settings, language):
@@ -1596,7 +1545,7 @@ def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True, start_exc: Ba
 
     monkeypatch.setattr(voice_stt, "build_whole_turn_client", fake_client)
     monkeypatch.setattr(voice_session.phonetic, "keys", lambda texts: ["k"] * len(texts))
-    rig = _Rig(monkeypatch, start_exc=start_exc)
+    rig = _Rig(monkeypatch)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", fixer_on)  # after the rig, which switches both off
     monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", style)
     seen: dict = {}
@@ -1689,8 +1638,13 @@ async def test_the_whole_turn_client_is_never_the_sessions_stt(monkeypatch):
     await rig.finish(task)
 
 
-async def test_whole_turn_client_is_closed_when_the_driver_fails_to_start(monkeypatch):
-    rig, built, _seen = _layer1_rig(monkeypatch, style="natural", start_exc=RuntimeError("boom"))
+async def test_whole_turn_client_is_closed_when_the_session_fails_to_start(monkeypatch):
+    rig, built, _seen = _layer1_rig(monkeypatch, style="natural")
+
+    async def broken(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(voice_session, "await_candidate_view", broken)  # the first thing the session awaits after the connect
     task = rig.run()
     with pytest.raises(RuntimeError):
         await rig.finish(task)
@@ -1703,7 +1657,7 @@ async def test_whole_turn_stt_is_closed_with_the_session(monkeypatch):
     await rig.until("bootstrap:scheduled")
     assert built[0].closed == 0
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert built[0].closed == 1  # once, after the leave
 
 
@@ -1724,7 +1678,7 @@ def _lost_rig(sess: _CommitSess, *, fixer=None):
 
     voice_box: list = []
     driver = OrchestratorDriver(
-        Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
+        Client(), "iv-1", max_failures=3, unreachable_s=60.0,
         user_busy=lambda: False, stt_in_flight=lambda: 0,
         undelivered_finals=lambda: voice_box[0].undelivered_finals())
     driver.session = sess
@@ -2028,72 +1982,6 @@ async def test_a_short_follow_up_contained_in_the_turn_text_stays_tracked(monkey
         await _settled(voice)
     assert voice.undelivered_finals() == 0 and _lost_warnings(caplog) == []
     assert sess.commits == []
-
-
-# ---------- silent proctoring through the real wiring ----------
-
-async def test_proctoring_through_the_real_orchestrator_wiring_is_silent_and_pushes(monkeypatch):
-    """Signals sent through the real ``_run_orchestrator_session`` wiring (the ``_Rig``): HR is told and the backend
-    gets the checkpoints; the candidate hears nothing, the session is not ended, nothing is muted.
-
-    6 high ``tab_switch`` signals (more than the old limit of 5 that used to end the interview), one ``info`` signal
-    and one high signal from a candidate identity (spoofed, dropped). The signature and source check in
-    ``test_proctoring_silent.py`` pins the wiring call.
-    """
-    rig = _Rig(monkeypatch)
-    rig.ctx.job = SimpleNamespace(
-        room=SimpleNamespace(name="room-1", metadata=json.dumps({"proctor_t0": 1000.0})))
-    published: list[tuple] = []
-
-    async def publish_data(payload, *, reliable, destination_identities=None):
-        published.append((json.loads(payload), destination_identities))
-
-    rig.ctx.room.local_participant = SimpleNamespace(publish_data=publish_data)
-    upserts: list[tuple] = []
-
-    async def upsert_proctor_checkpoints(interview_id, cps):
-        upserts.append((interview_id, list(cps)))
-        return True
-
-    rig.backend.upsert_proctor_checkpoints = upsert_proctor_checkpoints
-
-    task = rig.run()
-    await rig.until("bootstrap:scheduled")
-    said = list(rig.session.said)
-
-    def send(payload: dict, participant=None) -> None:
-        rig.ctx.room.emit(
-            "data_received", SimpleNamespace(data=json.dumps(payload).encode(), participant=participant))
-
-    for i in range(6):
-        send({"type": "proctor:violation", "kind": "tab_switch", "severity": "high", "ts": 1012.0 + 20.0 * i})
-    send({"type": "proctor:violation", "kind": "detection_unsupported", "severity": "info", "ts": 1500.0})
-    send({"type": "proctor:violation", "kind": "phone_detected", "severity": "high", "ts": 1600.0},
-         participant=SimpleNamespace(identity="candidate-iv-1"))
-
-    async def until(cond, bound: float = WAIT) -> None:
-        async def poll() -> None:
-            while not cond():
-                await asyncio.sleep(0.01)
-        await asyncio.wait_for(poll(), bound)
-
-    await until(lambda: upserts)
-    assert rig.session.said == said  # nothing said to the candidate
-    assert rig.backend.ended == []
-    assert "shutdown" not in rig.log and not task.done()
-    await until(lambda: any(m.get("type") == "ui:proctor_count" and m["count"] == 6 for m, _ in published))
-    hr_messages = [(m, dest) for m, dest in published if str(m.get("type", "")).startswith("ui:proctor_")]
-    assert hr_messages and all(dest == ["hr-iv-1"] for _, dest in hr_messages)
-    assert not any(str(m.get("type", "")).startswith("control:mic") for m, _ in published)
-    first = upserts[0][1][0]
-    assert first.start_s == 12.0  # t0 came from the job snapshot, before connect
-    assert all(iv == "iv-1" for iv, _ in upserts)
-
-    rig.session.emit("close", None)
-    await rig.finish(task)
-    await until(lambda: len(upserts[-1][1]) == 6, bound=5.0)
-    assert {cp.kind for cp in upserts[-1][1]} == {"tab_switch"}
-    assert rig.backend.ended == []  # the close did not end the interview either
 
 
 async def test_only_a_probed_session_stt_counts_segment_words(monkeypatch):

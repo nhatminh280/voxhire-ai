@@ -251,11 +251,10 @@ class Settings(BaseSettings):
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
     orchestrator_url: str = "http://localhost:8002"
-    orchestrator_default_level: str = "junior"
     orchestrator_max_failures: int = 3
     orchestrator_unreachable_s: int = 60
-    # Contract the worker speaks to the Orchestrator: "" / "v1" = the old one (no headers, no event_id), "v2" = the
-    # v2 contract (needs ORCH_KEY_WORKER). Set it in the process env; ORCH_KEY_WORKER is read from .env like other keys.
+    # Contract the worker speaks to the Orchestrator: only "v2" runs (needs ORCH_KEY_WORKER); with any other value the
+    # worker ends the jobs it is dispatched. Set it in the process env; ORCH_KEY_WORKER is read from .env like other keys.
     orchestrator_contract: Literal["", "v1", "v2"] = ""
     orch_key_worker: str = Field("", repr=False)
     # S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)

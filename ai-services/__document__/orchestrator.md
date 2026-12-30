@@ -114,7 +114,7 @@ trong hai stack, không chạy cùng lúc (trùng container name, cổng). Stack
 | `ORCHESTRATOR_URL` | worker | Địa chỉ Orchestrator; mặc định `http://localhost:8002` (compose đặt `http://orchestrator:8002`) |
 
 Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè bằng biến cùng tên viết hoa): `orchestrator_languages`,
-`orchestrator_default_level`, `orchestrator_max_failures`, `orchestrator_unreachable_s`, `orchestrator_fallback_legacy`.
+`orchestrator_max_failures`, `orchestrator_unreachable_s`, `orchestrator_fallback_legacy`.
 
 ### Công tắc ngôn ngữ và luồng cũ (R12)
 

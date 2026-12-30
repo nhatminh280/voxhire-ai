@@ -16,7 +16,7 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 | --- | --- |
 | Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs plus a phased question set; reworks the question set from HR feedback (refine) |
 | Inspector Agent | Scores the transcript, assignment result and proctoring events against the plan; rolls up question coverage (planned / asked / skipped); can render the markdown/PDF report (en/vi); the Orchestrator calls it with rendering off |
-| Interview Agent worker | Joins the LiveKit room, runs STT -> LLM -> TTS, interviews the candidate, publishes the live transcript and phase progress, obeys HR control relays and uses the MCP tools |
+| Interview Agent worker | Joins the LiveKit room, runs STT and TTS (the words come from the Orchestrator), interviews the candidate, and sends what it hears and the proctoring marks to the Orchestrator, which decides what to say next; it obeys the HR end-of-session control |
 
 ## Use cases
 

@@ -1,6 +1,6 @@
 """OrchestratorDriver / OrchestratorClient: the worker sends events and runs the actions it gets back.
 
-Fakes stand in for the Orchestrator, the LiveKit session and the backend. Rejoin responses come
+Fakes stand in for the Orchestrator and the LiveKit session. Rejoin responses come
 from a real mock ``Session`` (FSM rule I32), so the tests do not restate what the server says.
 """
 
@@ -16,7 +16,6 @@ from app.agents.interview.orchestrator_path import (
     APOLOGY,
     OrchestratorClient,
     OrchestratorDriver,
-    OrchestratorUnavailable,
     supersede,
 )
 from app.contracts import (
@@ -52,12 +51,12 @@ def view(state: str, actions: list[dict] | None = None, rejected: list[str] | No
 class FakeClient:
     """Scripted Orchestrator: ``script[event type]`` is a list of views/exceptions, popped in order."""
 
+    record_event_ids = False  # True: ``events`` keep the ``event_id`` the driver stamped
+
     def __init__(self, script: dict[str, list] | None = None, default_state: str = "in_qa") -> None:
         self.script = {k: list(v) for k, v in (script or {}).items()}
         self.default_state = default_state
         self.events: list[dict] = []
-        self.created: list[dict] = []
-        self.create_results: list = []
         self.delay = 0.0
         self.in_flight = 0
         self.max_in_flight = 0
@@ -82,18 +81,12 @@ class FakeClient:
             raise self.vocab_error
         return {"interview_id": interview_id, "phase": "qa", "terms": list(self.vocab_terms)}
 
-    async def create_session(self, body: dict) -> dict:
-        self.created.append(body)
-        result = self.create_results.pop(0)
-        if isinstance(result, Exception):
-            raise result
-        return result
-
     async def send(self, interview_id: str, event: dict) -> dict:
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         try:
-            self.events.append(event)
+            # the driver stamps every non-tick event with an id: most tests compare the event without it
+            self.events.append(event if self.record_event_ids else {k: v for k, v in event.items() if k != "event_id"})
             await asyncio.sleep(self.delay)
         finally:
             self.in_flight -= 1
@@ -141,29 +134,6 @@ class FakeSession:
         return Handle()
 
 
-class FakeBackend:
-    def __init__(self, log: list[str]) -> None:
-        self.log = log
-        self.calls: list[tuple] = []
-        self.ui_result = True  # what ui_command answers: True / None (404) / False
-        self.ui_results: list = []  # when non-empty, answers in order (then ui_result)
-
-    async def switch_mode(self, interview_id: str, mode: str) -> bool:
-        self.calls.append(("switch_mode", mode))
-        self.log.append(f"switch:{mode}")
-        return True
-
-    async def ui_command(self, interview_id: str, type: str, payload: dict):
-        self.calls.append(("ui_command", interview_id, type, payload))
-        self.log.append(f"ui:{type}")
-        return self.ui_results.pop(0) if self.ui_results else self.ui_result
-
-    async def end_interview(self, interview_id: str) -> bool:
-        self.calls.append(("end",))
-        self.log.append("end")
-        return True
-
-
 class FakeClock:
     def __init__(self) -> None:
         self.t = 0.0
@@ -181,10 +151,10 @@ async def _cancel_pending_cut_checks():
     _RIGS.clear()
     yield
     for rig in _RIGS:
-        task = rig.driver._cut_task
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.wait([task], timeout=1)
+        for task in (rig.driver._cut_task, rig.driver._keepalive_task):
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.wait([task], timeout=1)
     _RIGS.clear()
 
 
@@ -194,14 +164,13 @@ class Rig:
                  in_flight=0, on_vocabulary=None, language="vi") -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
-        self.backend = FakeBackend(self.log)
         self.session = FakeSession(self.log)
         self.clock = FakeClock()
         self.busy = busy
         self.agent_is_busy = agent_busy
         self.in_flight = in_flight  # G2: STT requests running
         self.driver = OrchestratorDriver(
-            self.client, self.backend, "iv-1", max_failures=max_failures,
+            self.client, "iv-1", max_failures=max_failures,
             unreachable_s=unreachable_s, user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
             stt_in_flight=lambda: self.in_flight,
             clock=self.clock, report_playout=report_playout, on_vocabulary=on_vocabulary, language=language)
@@ -213,10 +182,6 @@ class Rig:
     @property
     def said(self) -> list[str]:
         return self.session.said
-
-    @property
-    def calls(self) -> list[tuple]:
-        return self.backend.calls
 
 
 # ---------- real responses from a mock Session ----------
@@ -258,23 +223,6 @@ def _rejoin_view_qa() -> tuple[dict, str]:
 
 # ---------- start (R12) ----------
 
-async def test_start_retries_then_raises_unavailable(monkeypatch):
-    monkeypatch.setattr(op, "START_RETRY_S", 0)
-    rig = Rig()
-    rig.client.create_results = [httpx.ConnectError("down"), httpx.ConnectError("still down")]
-    with pytest.raises(OrchestratorUnavailable):
-        await rig.driver.start({"interview_id": "iv-1"})
-    assert len(rig.client.created) == 2
-
-
-async def test_start_succeeds_on_second_attempt(monkeypatch):
-    monkeypatch.setattr(op, "START_RETRY_S", 0)
-    rig = Rig()
-    rig.client.create_results = [httpx.ConnectError("down"), view("scheduled")]
-    assert (await rig.driver.start({"interview_id": "iv-1"}))["state"] == "scheduled"
-    assert len(rig.client.created) == 2
-
-
 # ---------- bootstrap ----------
 
 async def test_fresh_bootstrap_sends_joined_only():
@@ -296,17 +244,7 @@ async def test_rejoin_runs_server_actions_once():
     await rig.driver.bootstrap(view("disconnected"))
     assert rig.client.events == [{"type": "candidate_rejoined"}]
     assert rig.said == [REJOIN, q0]  # welcome-back line comes from the server only
-    assert rig.calls == []
-
-
-async def test_rejoin_into_coding_switches_once():
-    s, t = _coding_session()
-    s.send(CandidateLeft(ts=t + 20))
-    rejoin = _real_view(s, CandidateRejoined(ts=t + 60))
-    rig = Rig({"candidate_rejoined": [rejoin]})
-    await rig.driver.bootstrap(view("disconnected"))
-    assert rig.calls == [("switch_mode", "code")]
-    assert rig.said[0] == REJOIN
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_worker_restart_mid_session():
@@ -332,7 +270,7 @@ async def test_worker_restart_after_session_expired_ends():
     await rig.driver.bootstrap(view("in_qa"))
     assert rig.client.events == [{"type": "candidate_left"}]  # session over: no rejoin
     assert rig.said == [THANKS]
-    assert rig.calls == [("end",)]  # R21: exactly once
+    assert rig.driver.ended and rig.driver._end_sent  # R21
     assert rig.driver.ended
 
 
@@ -340,20 +278,8 @@ async def test_bootstrap_end_state_ends_once():
     rig = Rig()
     await rig.driver.bootstrap(view("completed"))
     await rig.driver.bootstrap(view("completed"))
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
     assert rig.client.events == []
-
-
-async def test_bootstrap_awaiting_hr_leaves_backend_interview_open(caplog):
-    # C1: "HR decides": the worker stops but the backend interview is not ended by it
-    rig = Rig()
-    with caplog.at_level(logging.INFO):
-        await rig.driver.bootstrap(view("awaiting_hr"))
-    assert rig.calls == [] and rig.said == [] and rig.client.events == []
-    assert rig.driver.ended
-    assert any("awaiting HR decision: backend interview left open" in r.getMessage() for r in caplog.records)
-    await rig.driver.on_session_closed()
-    assert rig.calls == []
 
 
 async def test_reconnect_sends_rejoined():
@@ -372,7 +298,6 @@ async def test_rejoin_too_late_ends():
     rig = Rig({"candidate_rejoined": [late]})
     await rig.driver.bootstrap(view("disconnected"))
     assert rig.said == []
-    assert rig.calls == []  # C1: awaiting_hr is "HR decides": the worker leaves, the backend interview stays open
     assert rig.driver.ended
 
 
@@ -381,23 +306,21 @@ async def test_end_state_without_end_action_still_ends():
     rig = Rig({"tick": [view("completed", [{"say": "Tạm biệt"}])]})
     await rig.driver.tick_once()
     assert rig.said == ["Tạm biệt"]
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 async def test_awaiting_hr_stops_the_worker_without_backend_end():
     rig = Rig({"tick": [view("awaiting_hr", [{"say": "Tạm biệt"}, {"end": True}])]})
     await rig.driver.tick_once()
     assert rig.said == ["Tạm biệt"] and rig.driver.ended
-    assert rig.calls == []
     await rig.driver.on_session_closed()  # the room closes afterwards: still no backend end
-    assert rig.calls == []
 
 
 @pytest.mark.parametrize("state", ["evaluating", "completed", "failed", "canceled", "awaiting_review"])
-async def test_other_end_states_still_end_the_backend_once(state):
+async def test_other_end_states_still_end_the_call(state):
     rig = Rig({"tick": [view(state, [{"end": True}])]})
     await rig.driver.tick_once()
-    assert rig.calls == [("end",)] and rig.driver.ended
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 # ---------- bootstrap failures and ordering ----------
@@ -410,7 +333,8 @@ async def test_bootstrap_send_is_retried_once(monkeypatch):
     rig = Rig({"candidate_joined": [BOOM, view("in_qa", [{"say": "Chào bạn"}])]}, ready=False)
     await rig.driver.bootstrap(view("scheduled"))
     assert len(rig.client.events) == 2
-    assert rig.said == ["Chào bạn"] and rig.calls == []
+    assert rig.said == ["Chào bạn"]
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 @pytest.mark.parametrize("state,script", [
@@ -425,7 +349,7 @@ async def test_bootstrap_failing_twice_says_failed_line_and_ends(monkeypatch, st
     rig = Rig(script, ready=False)
     await rig.driver.bootstrap(view(state))
     assert rig.said == [FAILED_LINE]
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 async def test_bootstrap_holds_the_line_between_left_and_rejoined():
@@ -457,124 +381,41 @@ async def test_says_allow_interruptions():
 async def test_say_is_played_out_before_end():
     rig = Rig({"candidate_spoke": [view("completed", [{"say": "Cảm ơn"}, {"end": True}])]})
     await rig.driver.on_candidate_turn(ANSWER)
-    assert rig.log == ["say:Cảm ơn", "playout", "end"]
+    assert rig.log == ["say:Cảm ơn", "playout"] and rig.driver.ended
 
 
 async def test_say_after_close_does_not_raise():
     rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "A"}, {"say": "B"}, {"switch_mode": "code"}])]})
     rig.session.closed = True
     await rig.driver.on_candidate_turn(ANSWER)  # no exception
-    assert rig.said == [] and rig.calls == []  # stops the run
+    assert rig.said == []  # stops the run
+    assert not rig.driver._end_sent  # the end was not sent
 
 
-async def test_switch_mode_runs_in_order_with_says():
+async def test_switch_mode_is_ignored_and_the_says_run_in_order():
     rig = Rig({"candidate_spoke": [view("in_coding", [{"say": "Sang phần code"}, {"switch_mode": "code"},
                                                       {"say": "Đề trên màn hình"}])]})
     await rig.driver.on_candidate_turn(ANSWER)
-    assert rig.log == ["say:Sang phần code", "playout", "switch:code", "say:Đề trên màn hình", "playout"]
+    assert rig.log == ["say:Sang phần code", "playout", "say:Đề trên màn hình", "playout"]
 
 
-# ---------- ui actions ----------
+# ---------- ui actions (ignored: the screen follows session.progress) ----------
 
 UI_PROBLEM = {"ui": {"type": "ui:problem", "payload": {"index": 0, "total": 2, "deadline": 1000.0}}}
 UI_WARN = {"ui": {"type": "ui:timer_warning", "payload": {"phase": "coding"}}}
 
 
-async def test_worker_runs_ui_action():
-    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, {"say": "Bài 1"}, UI_WARN])]})
-    await rig.driver.on_candidate_turn(ANSWER)
-    assert rig.calls == [
-        ("ui_command", "iv-1", "ui:problem", {"index": 0, "total": 2, "deadline": 1000.0}),
-        ("ui_command", "iv-1", "ui:timer_warning", {"phase": "coding"})]
-    assert rig.log == ["ui:ui:problem", "say:Bài 1", "playout", "ui:ui:timer_warning"]  # in order
-
-
-async def test_ui_command_404_disables_ui_for_session(caplog):
-    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM]), view("in_coding", [UI_WARN, UI_WARN])]})
-    rig.backend.ui_result = None  # the backend has no ui-command endpoint yet
-    with caplog.at_level(logging.WARNING):
-        await rig.driver.on_candidate_turn(ANSWER)
-        await rig.driver.on_candidate_turn(ANSWER)
-    assert len(rig.calls) == 1  # one try, then the session stops calling
-    assert sum("ui-command" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records) == 1
-
-
-async def test_ui_command_failure_does_not_disable_ui(monkeypatch):
-    monkeypatch.setattr(op, "UI_RETRY_S", 0)
-    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, UI_WARN])]})
-    rig.backend.ui_result = False  # a transient error: the next ui action still tries
-    await rig.driver.on_candidate_turn(ANSWER)
-    assert len(rig.calls) == 4  # each action: one try plus one retry
-
-
-async def test_ui_command_false_is_retried_once(monkeypatch):
-    monkeypatch.setattr(op, "UI_RETRY_S", 0)
-    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, {"say": "Bài 2"}])]})
-    rig.backend.ui_results = [False, True]  # 5xx / timeout once, then sent
-    await rig.driver.on_candidate_turn(ANSWER)
-    assert [c[2] for c in rig.calls] == ["ui:problem", "ui:problem"]
-    assert rig.log == ["ui:ui:problem", "ui:ui:problem", "say:Bài 2", "playout"]  # retried before the line
-
-
-async def test_ui_command_failing_twice_is_logged_and_skipped(monkeypatch, caplog):
-    monkeypatch.setattr(op, "UI_RETRY_S", 0)
-    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, {"say": "Bài 2"}])]})
-    rig.backend.ui_result = False
-    with caplog.at_level(logging.ERROR):
-        await rig.driver.on_candidate_turn(ANSWER)
-    assert len(rig.calls) == 2 and rig.said == ["Bài 2"]  # no third try; the interview goes on
-    assert any("ui:problem" in r.getMessage() and r.levelno == logging.ERROR for r in caplog.records)
-
-
-async def test_ui_command_404_is_not_retried(monkeypatch):
-    monkeypatch.setattr(op, "UI_RETRY_S", 0)
-    rig = Rig()
-    rig.backend.ui_result = None
-    await rig.driver.run([UI_PROBLEM])
-    assert len(rig.calls) == 1
-
-
 async def test_ui_action_dropped_when_not_speaking():
     rig = Rig()
     await rig.driver.run([UI_PROBLEM, {"say": "x"}], speak=False)
-    assert rig.calls == [] and rig.said == []
+    assert rig.said == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_ui_action_does_not_block_end():
     rig = Rig()
-    rig.backend.ui_result = None
     await rig.driver.run([UI_PROBLEM, {"end": True}])
-    assert rig.calls == [("ui_command", "iv-1", "ui:problem", {"index": 0, "total": 2, "deadline": 1000.0}),
-                         ("end",)]
-
-
-# ---------- BackendClient.ui_command ----------
-
-async def test_backend_ui_command_posts_type_and_payload(monkeypatch):
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append((request.method, request.url.path, json.loads(request.content)))
-        return httpx.Response(200, json={})
-
-    ok = await _backend_with(monkeypatch, handler).ui_command("iv-1", "ui:problem", {"index": 0})
-    assert ok is True
-    assert seen == [("POST", "/api/v1/interviews/iv-1/ui-command",
-                     {"type": "ui:problem", "payload": {"index": 0}})]
-
-
-async def test_backend_ui_command_404_returns_none(monkeypatch):
-    backend = _backend_with(monkeypatch, lambda r: httpx.Response(404))
-    assert await backend.ui_command("iv-1", "ui:problem", {}) is None
-
-
-async def test_backend_ui_command_other_errors_return_false(monkeypatch):
-    assert await _backend_with(monkeypatch, lambda r: httpx.Response(500)).ui_command("iv-1", "t", {}) is False
-
-    def boom(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("down")
-
-    assert await _backend_with(monkeypatch, boom).ui_command("iv-1", "t", {}) is False
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 # ---------- candidate turns (R6) ----------
@@ -606,7 +447,7 @@ async def test_turn_failures():
     for _ in range(4):
         await rig.driver.on_candidate_turn(ANSWER)
     assert rig.said == [APOLOGY] * 3
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 async def test_english_session_says_english_apology_and_failed_line(monkeypatch):
@@ -622,7 +463,7 @@ async def test_english_session_says_english_apology_and_failed_line(monkeypatch)
     monkeypatch.setattr(op, "BOOTSTRAP_RETRY_S", 0)
     rig = Rig({"candidate_joined": [BOOM, BOOM]}, ready=False, language="en-US")
     await rig.driver.bootstrap(view("scheduled"))
-    assert rig.said == [FAILED_LINE_EN] and rig.calls == [("end",)]
+    assert rig.said == [FAILED_LINE_EN] and rig.driver.ended and rig.driver._end_sent
 
 
 async def test_vietnamese_apology_is_unchanged():
@@ -636,7 +477,7 @@ async def test_success_resets_failure_count():
     for _ in range(6):
         await rig.driver.on_candidate_turn(ANSWER)
     assert rig.said == [APOLOGY, APOLOGY, "Tiếp", APOLOGY, APOLOGY, APOLOGY]
-    assert rig.calls == [] and not rig.driver.ended
+    assert not rig.driver.ended
 
 
 # ---------- tick (R7) ----------
@@ -663,7 +504,7 @@ async def test_no_tick_while_agent_speaking():
 async def test_agent_busy_defaults_to_never_busy():
     rig = Rig()
     driver = OrchestratorDriver(
-        rig.client, rig.backend, "iv-2", max_failures=3, unreachable_s=60.0, user_busy=lambda: False)
+        rig.client, "iv-2", max_failures=3, unreachable_s=60.0, user_busy=lambda: False)
     driver._ready.set()
     await driver.tick_once()
     assert rig.client.events == [{"type": "tick"}]
@@ -680,9 +521,10 @@ async def test_tick_failure_is_silent_and_not_counted_as_turn_failure():
     rig = Rig({"tick": [boom, boom]}, max_failures=1, unreachable_s=60)
     await rig.driver.tick_once()
     await rig.driver.tick_once()
-    assert rig.said == [] and rig.calls == []
+    assert rig.said == []
+    assert not rig.driver._end_sent  # the end was not sent
     await rig.driver.on_candidate_turn(ANSWER)  # a turn failure count starts from zero
-    assert rig.calls == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_tick_outage_ends_after_unreachable_s():
@@ -691,10 +533,10 @@ async def test_tick_outage_ends_after_unreachable_s():
     await rig.driver.tick_once()  # t=0: outage starts
     rig.clock.t = 59
     await rig.driver.tick_once()
-    assert rig.calls == []
+    assert not rig.driver._end_sent  # the end was not sent
     rig.clock.t = 60
     await rig.driver.tick_once()
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 async def test_tick_success_resets_outage_mark():
@@ -705,7 +547,7 @@ async def test_tick_success_resets_outage_mark():
     await rig.driver.tick_once()  # ok: mark reset
     rig.clock.t = 100
     await rig.driver.tick_once()  # new outage starts at t=100
-    assert rig.calls == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_any_successful_send_resets_the_tick_outage_mark():
@@ -715,7 +557,7 @@ async def test_any_successful_send_resets_the_tick_outage_mark():
     await rig.driver.on_candidate_turn(ANSWER)  # the server answered: reachable again
     rig.clock.t = 100
     await rig.driver.tick_once()  # a new outage starts here, 100 s after the first
-    assert rig.calls == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 # ---------- end / leave ----------
@@ -727,7 +569,6 @@ async def test_external_end_stops_forwarding():
     await rig.driver.tick_once()
     await rig.driver.on_reconnected()
     assert rig.client.events == []
-    assert rig.calls == []  # VoxHire ended the session itself (R14)
     assert rig.driver.ended
 
 
@@ -762,16 +603,16 @@ async def test_terminal_response_in_flight_still_ends_after_session_closed():
     rig.driver._run_lock.release()
     await asyncio.wait_for(turn, 2)
     assert rig.said == []  # the room is gone: no speech
-    assert rig.calls == [("end",)]  # but the interview is still ended, once
+    assert rig.driver.ended and rig.driver._end_sent  # but the call is still ended
 
 
 async def test_end_after_session_closed_goes_through_once():
     rig = Rig({"candidate_left": [view("awaiting_hr")]})
     await rig.driver.on_session_closed()
-    assert rig.calls == []  # response of the left event is not acted on
+    assert not rig.driver._end_sent  # the end was not sent
     await rig.driver.run([{"end": True}])
     await rig.driver.run([{"end": True}])
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 @pytest.mark.parametrize("call,bad_event", [
@@ -801,7 +642,8 @@ async def test_no_worker_decided_end_after_the_candidate_left():
     rig.session.said.clear()
     await rig.driver.on_session_closed()
     await rig.driver.on_candidate_turn(ANSWER)  # ignored: ended
-    assert rig.calls == [] and rig.said == []
+    assert rig.said == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_failed_turn_in_flight_when_candidate_leaves_does_not_end():
@@ -818,7 +660,8 @@ async def test_failed_turn_in_flight_when_candidate_leaves_does_not_end():
     await asyncio.sleep(0.02)
     await rig.driver.on_session_closed()  # waits for the send lock, then marks ended
     await asyncio.wait_for(turn, 2)
-    assert rig.calls == [] and rig.said == []
+    assert rig.said == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_tick_outage_in_flight_when_candidate_leaves_does_not_end():
@@ -835,7 +678,7 @@ async def test_tick_outage_in_flight_when_candidate_leaves_does_not_end():
     await asyncio.sleep(0.02)
     await rig.driver.on_session_closed()
     await asyncio.wait_for(tick, 2)
-    assert rig.calls == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_network_drop_sends_left_without_ending_and_pauses_ticks():
@@ -868,9 +711,9 @@ async def test_session_closed_after_drop_does_not_resend_left():
 async def test_drop_with_terminal_response_ends_once():
     rig = Rig({"candidate_left": [view("completed")]})
     await rig.driver.on_dropped()
-    assert rig.calls == [("end",)]  # R21: an end state always ends the call
+    assert rig.driver.ended and rig.driver._end_sent  # R21: an end state always ends the call
     await rig.driver.on_session_closed()
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 async def test_drop_after_end_sends_nothing():
@@ -893,10 +736,10 @@ async def test_window_expired_sends_one_tick_while_away_and_ends_on_terminal_rep
     assert [e["type"] for e in rig.client.events] == ["candidate_left"]
     await rig.driver.on_window_expired()
     assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick"]
-    assert rig.calls == [("end",)]  # server-driven end (R21), once
+    assert rig.driver.ended and rig.driver._end_sent  # server-driven end (R21)
     await rig.driver.on_session_closed()
     assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick"]
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 async def test_window_expiry_retries_until_not_disconnected():
@@ -904,7 +747,7 @@ async def test_window_expiry_retries_until_not_disconnected():
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
     assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick", "tick", "tick"]
-    assert rig.calls == [] and rig.driver.ended  # C1: awaiting_hr: HR decides, the backend end is not sent
+    assert rig.driver.ended  # awaiting_hr: the worker leaves
     assert "candidate_rejoined" not in [e["type"] for e in rig.client.events]  # away: no heal
 
 
@@ -915,7 +758,7 @@ async def test_window_expiry_gives_up_after_cap(caplog):
         await rig.driver.on_window_expired(retry_s=0.01, cap_s=0.05)
     ticks = [e for e in rig.client.events if e["type"] == "tick"]
     assert 2 <= len(ticks) <= 6  # bounded: it stopped by itself
-    assert rig.calls == []
+    assert not rig.driver._end_sent  # the end was not sent
     assert any("iv-1" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
 
 
@@ -924,7 +767,6 @@ async def test_window_expiry_single_tick_when_server_moves():
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
     assert [e["type"] for e in rig.client.events].count("tick") == 1
-    assert rig.calls == []  # C1: the network-drop path ends like the clean leave: HR decides
 
 
 async def test_window_expiry_retries_after_a_failed_tick():
@@ -932,14 +774,15 @@ async def test_window_expiry_retries_after_a_failed_tick():
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
     assert [e["type"] for e in rig.client.events].count("tick") == 2
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent
 
 
 async def test_window_expired_with_non_terminal_reply_does_not_end():
     rig = Rig()
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired()
-    assert rig.client.events[-1] == {"type": "tick"} and rig.calls == []
+    assert not rig.driver._end_sent  # the end was not sent
+    assert rig.client.events[-1] == {"type": "tick"}
 
 
 async def test_window_expired_after_end_sends_nothing_and_never_raises():
@@ -1062,14 +905,15 @@ async def test_window_expired_does_not_speak_to_an_empty_room():
     rig = Rig({"tick": [view("in_qa", [{"say": "Bạn còn đó không?"}, {"switch_mode": "code"}])]})
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired()
-    assert rig.said == [] and rig.calls == []
+    assert rig.said == []
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_window_expired_terminal_reply_ends_without_speaking():
     rig = Rig({"tick": [view("completed", [{"say": THANKS}, {"end": True}])]})
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired()
-    assert rig.said == [] and rig.calls == [("end",)]
+    assert rig.said == [] and rig.driver.ended and rig.driver._end_sent
 
 
 async def test_close_during_a_terminal_say_still_ends_once_without_left():
@@ -1082,85 +926,12 @@ async def test_close_during_a_terminal_say_still_ends_once_without_left():
     tick.cancel()  # the wiring cancels a slow tick when the session closes
     await asyncio.gather(tick, return_exceptions=True)
     rig.driver._run_lock.release()
-    assert rig.calls == []  # the trailing end never ran
+    assert not rig.driver._end_sent  # the trailing end never ran
     await rig.driver.on_session_closed()
-    assert rig.calls == [("end",)]
+    assert rig.driver.ended and rig.driver._end_sent  # the close path ends it
     assert [e["type"] for e in rig.client.events] == ["tick"]  # no candidate_left
     await rig.driver.on_session_closed()
-    assert rig.calls == [("end",)]
-
-
-async def test_cancel_during_end_interview_still_ends_exactly_once():
-    rig = Rig({"tick": [view("completed", [{"end": True}])]})
-    finished = []
-
-    async def slow_end(interview_id: str) -> bool:
-        rig.calls.append(("end",))
-        await asyncio.sleep(0.1)
-        finished.append(1)
-        return True
-
-    rig.backend.end_interview = slow_end
-    tick = asyncio.create_task(rig.driver.tick_once())
-    while not rig.calls:
-        await asyncio.sleep(0.01)
-    tick.cancel()
-    await asyncio.gather(tick, return_exceptions=True)
-    await rig.driver.on_session_closed()
-    await asyncio.sleep(0.2)
-    assert finished == [1] and rig.calls == [("end",)]  # the shielded end completed, once
-    assert [e["type"] for e in rig.client.events] == ["tick"]
-
-
-async def test_session_closed_waits_for_the_end_still_in_flight():
-    rig = Rig({"tick": [view("completed", [{"end": True}])]})
-    finished = []
-
-    async def slow_end(interview_id: str) -> bool:
-        rig.calls.append(("end",))
-        await asyncio.sleep(0.1)
-        finished.append(1)
-        return True
-
-    rig.backend.end_interview = slow_end
-    tick = asyncio.create_task(rig.driver.tick_once())
-    while not rig.calls:
-        await asyncio.sleep(0.01)
-    tick.cancel()
-    await asyncio.gather(tick, return_exceptions=True)
-    assert finished == []  # still in flight
-    await rig.driver.on_session_closed()
-    assert finished == [1] and rig.calls == [("end",)]  # done before on_session_closed returned
-
-
-async def test_end_is_retried_once_when_the_backend_returns_false(monkeypatch):
-    monkeypatch.setattr(op, "END_RETRY_S", 0.01)
-    rig = Rig({"candidate_spoke": [view("completed", [{"end": True}])]})
-    answers = [False, True]
-
-    async def flaky_end(interview_id: str) -> bool:
-        rig.calls.append(("end",))
-        return answers.pop(0)
-
-    rig.backend.end_interview = flaky_end
-    await rig.driver.on_candidate_turn(ANSWER)
-    await rig.driver.run([{"end": True}])  # still one logical end
-    assert rig.calls == [("end",), ("end",)]
-
-
-async def test_end_failing_twice_logs_an_error(monkeypatch, caplog):
-    monkeypatch.setattr(op, "END_RETRY_S", 0.01)
-    rig = Rig({"candidate_spoke": [view("completed", [{"end": True}])]})
-
-    async def failing_end(interview_id: str) -> bool:
-        rig.calls.append(("end",))
-        return False
-
-    rig.backend.end_interview = failing_end
-    with caplog.at_level("ERROR"):
-        await rig.driver.on_candidate_turn(ANSWER)
-    assert rig.calls == [("end",), ("end",)]
-    assert any("iv-1" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
+    assert rig.driver.ended
 
 
 async def test_waiting_for_bootstrap_is_capped(monkeypatch):
@@ -1188,21 +959,20 @@ async def test_events_are_sent_in_order():
 # ---------- OrchestratorClient (HTTP) ----------
 
 def _client(handler) -> OrchestratorClient:
-    return OrchestratorClient("http://orch:8000/", transport=httpx.MockTransport(handler))
+    return OrchestratorClient("http://orch:8000/", service_key="wk", transport=httpx.MockTransport(handler))
 
 
-async def test_client_posts_session_and_events():
+async def test_client_posts_events():
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, request.content))
-        return httpx.Response(200, json=view("scheduled"))
+        return httpx.Response(200, json=view("in_qa"))
 
     client = _client(handler)
-    assert (await client.create_session({"interview_id": "iv-1"}))["state"] == "scheduled"
-    await client.send("iv-1", {"type": "tick"})
-    assert [(m, p) for m, p, _ in seen] == [("POST", "/sessions"), ("POST", "/sessions/iv-1/events")]
-    assert seen[1][2] == b'{"type":"tick"}'
+    assert (await client.send("iv-1", {"type": "tick"}))["state"] == "in_qa"
+    assert [(m, p) for m, p, _ in seen] == [("POST", "/sessions/iv-1/events")]
+    assert seen[0][2] == b'{"type":"tick"}'
 
 
 async def test_client_vocabulary_get():
@@ -1231,35 +1001,7 @@ async def test_client_raises_on_http_error():
 
 
 def test_client_default_timeout_covers_three_turns_plus_lock_wait():
-    assert OrchestratorClient("http://x")._timeout == 75.0
-
-
-# ---------- BackendClient.switch_mode ----------
-
-def _backend_with(monkeypatch, handler):
-    from app.infra.backend_client import BackendClient
-
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        "app.infra.backend_client.httpx.AsyncClient",
-        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-    return BackendClient("http://backend/")
-
-
-async def test_backend_switch_mode_posts_mode_as_query(monkeypatch):
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append((request.method, request.url.path, dict(request.url.params)))
-        return httpx.Response(200, json={})
-
-    assert await _backend_with(monkeypatch, handler).switch_mode("iv-1", "code") is True
-    assert seen == [("POST", "/api/v1/interviews/iv-1/switch-mode", {"mode": "code"})]
-
-
-async def test_backend_switch_mode_failure_returns_false(monkeypatch):
-    backend = _backend_with(monkeypatch, lambda r: httpx.Response(500))
-    assert await backend.switch_mode("iv-1", "code") is False
+    assert OrchestratorClient("http://x", service_key="wk")._timeout == 75.0
 
 
 # ---------- R6: the silence clock counts from the end of playout ----------
@@ -1563,7 +1305,7 @@ class _RealClient:
         self._ts = T0 + 140
 
     async def send(self, interview_id: str, event: dict) -> dict:
-        self.events.append(event)
+        self.events.append({k: v for k, v in event.items() if k != "event_id"})  # the driver's id is not what these read
         if event["type"] != "candidate_spoke":  # left / rejoined: nothing to run in these tests
             return view(self.session.ctx.state.value)
         self._ts += 3
@@ -1986,8 +1728,7 @@ async def test_continuation_drops_only_the_says_not_the_other_actions():
     rig = _cut_rig(1.2, script={"candidate_spoke": [
         view("in_qa", [{"say": "Được"}, {"say": "Về việc dùng chỉ mục"}, {"ui": timer}, {"say": "Hết"}])]})
     await rig.driver.on_candidate_turn("A")
-    assert rig.said == ["Được"] and rig.driver._continuation  # no later say
-    assert ("ui_command", "iv-1", "ui:timer_warning", {"phase": "qa"}) in rig.calls  # the ui still ran
+    assert rig.said == ["Được"] and rig.driver._continuation  # no later say; the ui action (ignored) does not stop the run
 
 
 # ---- final review I1: only a plain reply (says, at most a timer warning) can become a continuation ----
@@ -2644,7 +2385,7 @@ async def test_non_mergeable_reply_not_held(fast_cut, caplog, extra):
     rig.clock.t = 10.0
     with caplog.at_level(logging.INFO, logger=op.logger.name):
         await rig.driver.on_candidate_turn("A")
-    assert rig.said == ["Một"] and len(rig.calls) == 1  # runs as before R4c
+    assert rig.said == ["Một"]  # runs as before R4c
     assert HELD not in _messages(caplog) and not rig.driver._continuation
 
 
@@ -3115,7 +2856,8 @@ async def test_worker_restart_in_the_closing_part_rejoins_like_any_part():
                "candidate_rejoined": [view("in_closing", [{"say": REJOIN}, {"say": CLOSING_INVITE}])]})
     await rig.driver.bootstrap(view("in_closing"))
     assert rig.client.events == [{"type": "candidate_left"}, {"type": "candidate_rejoined"}]
-    assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []
+    assert rig.said == [REJOIN, CLOSING_INVITE]
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 async def test_worker_restart_in_the_closing_part_with_a_real_session():
@@ -3141,7 +2883,8 @@ async def test_worker_restart_in_the_closing_part_with_a_real_session():
     rig = Rig({"candidate_left": [left], "candidate_rejoined": [rejoined]})
     await rig.driver.bootstrap(view("in_closing"))
     assert rig.client.events == [{"type": "candidate_left"}, {"type": "candidate_rejoined"}]
-    assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []
+    assert rig.said == [REJOIN, CLOSING_INVITE]
+    assert not rig.driver._end_sent  # the end was not sent
 
 
 # ---------- G2: the open turn (turn_has_text) and the STT work in flight (_stt_busy) ----------
@@ -3431,7 +3174,7 @@ def _real_client_rig(*, delay: float = 0.0):
     bodies: list[dict] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        bodies.append(json.loads(request.content))
+        bodies.append({k: v for k, v in json.loads(request.content).items() if k != "event_id"})
         if delay:
             await asyncio.sleep(delay)
         extra = {"retracted": 1} if len(bodies) > 1 else {}

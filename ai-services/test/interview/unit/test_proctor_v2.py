@@ -18,6 +18,7 @@ from app.agents.interview.v2.proctor_v2 import (
     wire_proctoring_v2,
 )
 from app.contracts import ProctorCheckpoints, WorkerClosed
+from app.proctor.episodes import EPISODE_GAP_S
 
 SID = "s1"
 T0 = 1000.0
@@ -555,6 +556,20 @@ async def test_hr_live_messages_go_to_hr_prefix_only():
     assert rig.room.of_type("ui:proctor_checkpoint")[0][0]["checkpoint"]["session_id"] == SID
 
 
+async def test_marks_are_silent_for_the_candidate_and_never_end_the_session():
+    rig = Rig()
+    t = time.time()
+    for i in range(12):  # separate episodes, more than twice the limit that once ended an interview
+        rig.signal("tab_switch", server_ts=t + i * (EPISODE_GAP_S + 5))
+    await _until(lambda: len(rig.room.of_type("ui:proctor_checkpoint")) == 12)
+    await asyncio.sleep(0.1)
+    assert not rig.closed.is_set()  # nothing ends the session
+    for msg, to in rig.room.local_participant.sent:  # nothing for the whole room, the candidate or the mic
+        assert to and all(i.startswith("hr-s1-") for i in to), msg
+        assert msg["type"].startswith("ui:proctor_"), msg
+    assert {e["type"] for e in rig.sender.events} == {"proctor_checkpoints"}
+
+
 async def test_a_merge_tells_hr_the_marks_again_and_the_count_drops():
     rig = Rig()
     t = time.time()
@@ -711,6 +726,92 @@ async def test_t0_from_the_room_is_kept_and_not_saved_again():
 async def test_no_room_api_still_works():
     rig = Rig(with_api=False)
     assert rig.t0() > 0
+
+
+async def test_t0_survives_a_new_job_from_the_job_snapshot():
+    """The voice path wires proctoring BEFORE ctx.connect(): the live room metadata is still empty and the previous
+    job's t0 is only in the job's room snapshot."""
+    saved: list = []
+
+    async def update_room_metadata(request) -> None:
+        saved.append(request)
+
+    room = _Room("")
+    room.name = ""
+    sender = _Sender()
+    ctx = SimpleNamespace(
+        room=room, add_shutdown_callback=lambda cb: None,
+        api=SimpleNamespace(room=SimpleNamespace(update_room_metadata=update_room_metadata)),
+        job=SimpleNamespace(room=SimpleNamespace(name="room-1", metadata=json.dumps({"proctor_t0": 1000.0}))))
+    closed = asyncio.Event()
+    t0 = wire_proctoring_v2(ctx, closed, SID, sender, "AJ_job1")
+    assert t0() == 1000.0
+    room.emit("data_received", _Packet({"type": "proctor:violation", "kind": "tab_switch", "severity": "high",
+                                        "server_ts": 1012.0}))
+    await _until(lambda: sender.of_type("proctor_checkpoints"))
+    (cp,) = sender.of_type("proctor_checkpoints")[0]["checkpoints"]
+    assert cp["start_s"] == 12.0
+    await asyncio.sleep(0.05)
+    assert saved == []  # the snapshot's t0 is kept, nothing is saved
+    closed.set()
+    await _until(lambda: sender.of_type("worker_closed"))
+
+
+async def test_t0_is_saved_with_the_job_room_name_before_connect():
+    """Before connect the live room has no name: the job's room name is used, the snapshot's other keys are kept."""
+    saved: list = []
+
+    async def update_room_metadata(request) -> None:
+        saved.append(request)
+
+    room = _Room("")
+    room.name = ""
+    ctx = SimpleNamespace(
+        room=room, add_shutdown_callback=lambda cb: None,
+        api=SimpleNamespace(room=SimpleNamespace(update_room_metadata=update_room_metadata)),
+        job=SimpleNamespace(room=SimpleNamespace(name="room-1", metadata=json.dumps({"other": 7}))))
+    closed = asyncio.Event()
+    before = time.time()
+    wire_proctoring_v2(ctx, closed, SID, _Sender(), "AJ_job1")
+    await _until(lambda: saved)
+    closed.set()
+    await asyncio.sleep(0.05)
+    (request,) = saved
+    assert request.room == "room-1"
+    meta = json.loads(request.metadata)
+    assert meta["other"] == 7 and before <= meta["proctor_t0"] <= time.time()
+
+
+async def test_logs_carry_no_detail_text(caplog):
+    caplog.set_level(logging.DEBUG)
+    rig = Rig()
+    rig.room.emit("data_received", _Packet({"type": "proctor:violation", "kind": "gaze_away", "severity": "high",
+                                            "server_ts": time.time(), "detail": "SECRET-DETAIL-TEXT looked at the phone"}))
+    await _until(lambda: rig.sender.of_type("proctor_checkpoints"))
+    await rig.close()
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "SECRET-DETAIL-TEXT" not in text and "looked at" not in text
+    assert "proctoring violation: gaze_away (high)" in text
+    assert "proctoring checkpoints pushed: 1" in text
+
+
+async def test_a_failed_push_is_logged_once_by_the_worker(caplog):
+    caplog.set_level(logging.DEBUG)
+    rig = Rig(_Sender(results=[False]))
+    rig.signal("gaze_away", server_ts=time.time())
+    await _until(lambda: rig.sender.of_type("proctor_checkpoints"))
+    await asyncio.sleep(0.1)
+    msgs = [r.getMessage() for r in caplog.records if r.name == "interview-agent"]
+    assert msgs.count("proctoring checkpoints push failed: 1") == 1
+    assert not [m for m in msgs if "push error" in m]
+
+
+async def test_shutdown_without_closed_leaves_no_pending_watcher():
+    rig = Rig()
+    await asyncio.wait_for(rig.shutdown_callbacks[0](), 2.0)
+    await asyncio.sleep(0.05)
+    leftover = [t for t in asyncio.all_tasks() if "_on_closed" in repr(t) and not t.done()]
+    assert leftover == []  # the close-watcher was cancelled with the job
 
 
 def test_the_v1_push_to_the_backend_is_not_used_here():
