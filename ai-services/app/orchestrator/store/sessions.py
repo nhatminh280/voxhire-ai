@@ -109,18 +109,13 @@ class SessionView(BaseModel):
     retracted: int = 0  # S4: agent lines a merged candidate turn took back (the worker drops that many)
     progress: dict | None = None  # parts + question number, no question text (broadcast to the room)
     hr_questions: list[dict] = Field(default_factory=list)  # the HR observer's live questions (HR only)
-    # v2 only (spec 4.2); a v1 view leaves them at their defaults and the v1 route serves ``V1_VIEW_FIELDS``
+    # v2 only (spec 4.2); a v1 view leaves them at their defaults
     session_type: str | None = None
     mode: str | None = None
     duplicate: bool = False
     last_seq: int = 0  # seq of the newest webhook BUILT (0 = none yet, F19); the BE may see it ahead of delivery
     hr_decision: dict | None = None  # {"reason", "since", "options"} while the session waits for HR
     idle: bool = Field(default=False, exclude=True)  # a tick that changed nothing; never on the wire (sweep count)
-
-
-# What a v1 caller has always got from a view: the v1 route returns only these.
-V1_VIEW_FIELDS = frozenset({"interview_id", "state", "created", "actions", "rejected", "queued", "retracted",
-                            "progress", "hr_questions"})
 
 
 class SessionVocabulary(BaseModel):

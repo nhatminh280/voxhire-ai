@@ -16,17 +16,12 @@ from pydantic import ValidationError
 
 from app.contracts import SessionCreate
 from app.orchestrator.api.auth import Caller, ServiceKeys, caller_for, check_actor, check_event_type
-from app.orchestrator.api.errors import BadRequest, Unauthorized, call as _call, safe_errors
+from app.orchestrator.api.errors import BadRequest, Unauthorized, call, safe_errors
 from app.orchestrator.store.sessions import SessionStore, SessionView, SessionVocabulary
 
 logger = logging.getLogger("app.orchestrator.serve_v2")
 
 CONTRACT_VERSION = "2.0"
-
-
-async def call(coro) -> Any:
-    """``errors.call`` with the fixed 500 text: a v2 500 never carries the error's message."""
-    return await _call(coro, fixed_500=True)
 
 
 def view_json_v2(view: SessionView) -> dict[str, Any]:

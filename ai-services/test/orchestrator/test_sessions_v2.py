@@ -13,7 +13,7 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.api.errors import BadRequest, Conflict
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.store.runner import Runner
-from app.orchestrator.store.sessions import V1_VIEW_FIELDS, SessionStore, SessionView
+from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import RULES, V2_T0, FakeClock, make_request, make_spec
 from test.orchestrator.test_sessions import _candidate_lines, _state
 
@@ -126,9 +126,6 @@ async def test_view_of_oa_has_no_mode(store):
 async def test_v1_view_has_no_v2_fields(store):
     view = await store.create("i1", make_request())
     assert (view.session_type, view.mode, view.hr_decision) == (None, None, None)
-    assert V1_VIEW_FIELDS == {"interview_id", "state", "created", "actions", "rejected", "queued", "retracted",
-                              "progress", "hr_questions"}
-    assert V1_VIEW_FIELDS < set(SessionView.model_fields)
 
 
 async def test_v2_silent_session_never_returns_say(store):
