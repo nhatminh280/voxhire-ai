@@ -21,7 +21,7 @@ def _fresh_word_cache():
 
 
 def _cv_text(f: dict) -> str:
-    """Cách ghép của keo VoxHire (adapters/voxhire.py): summary, skills nối ", ", experience, education."""
+    """Cách ghép của keo VoxHire cũ (đã bị xóa): summary, skills nối ", ", experience, education."""
     return "\n".join(t for t in (f.get("summary"), ", ".join(f.get("skills") or []), f.get("experience"),
                                  f.get("education")) if t)
 
