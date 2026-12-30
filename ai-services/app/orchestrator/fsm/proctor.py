@@ -19,7 +19,7 @@ from app.orchestrator.fsm.common import _expect, IN_SESSION, is_v2, phase_of, Re
 from app.orchestrator.report_v2 import build_integrity
 
 
-MAX_CHECKPOINTS = 1000  # per session (Claude chọn); a worker pushes at most 100 per event
+MAX_CHECKPOINTS = 1000  # per session; a worker pushes at most 100 per event
 
 
 def _signal(c: InterviewContext, e: SignalReceived, r: TimingRules) -> list[Effect]:

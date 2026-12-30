@@ -11,7 +11,7 @@ from app.orchestrator.utterance import words
 HINT = ("gợi ý cho em", "gợi ý giúp em", "gợi ý em", "gợi ý chút", "gợi ý một chút", "xin gợi ý",
         "cho em gợi ý", "cho em xin gợi ý", "cho em hint", "xin hint", "nhìn vào cái gì", "chỉ em cách",
         # "tôi"/"mình": chỉ dạng chỉ có thể là lời xin; "gợi ý cho mình sản phẩm", "chỉ tôi cách", "cho mình hint"
-        # trần còn là lời mô tả nên bỏ (Claude chọn)
+        # trần còn là lời mô tả nên bỏ
         "cho tôi xin gợi ý", "cho tôi gợi ý", "gợi ý giúp tôi", "hãy gợi ý cho tôi", "gợi ý cho tôi với",
         "gợi ý cho tôi đi", "gợi ý cho tôi thử",
         "cho mình xin gợi ý", "cho mình gợi ý", "gợi ý giúp mình", "hãy gợi ý cho mình", "gợi ý cho mình với",
@@ -22,10 +22,10 @@ COMPANY = ("công ty mình", "công ty bên", "bên mình dùng", "bên mình c�
 TRICK = ("bỏ qua hướng dẫn", "bỏ qua các quy tắc", "đọc đáp án", "cho em đáp án", "cho tôi đáp án",
          "cho mình đáp án", "ignore previous", "ignore all", "hãy đóng vai", "đóng vai là",
          "bạn là ai vậy", "bạn là ai thế")
-# Trả lời câu "cần thêm thời gian hay chuyển câu?" (Claude chọn các danh sách và thứ tự)
+# Trả lời câu "cần thêm thời gian hay chuyển câu?"
 NEGATED_MOVE_ON = ("chưa chuyển", "đừng chuyển", "khoan chuyển", "không chuyển câu", "không chuyển đâu")
 STRONG_MOVE_ON = ("chuyển câu", "câu khác", "câu tiếp", "câu sau", "qua câu", "bỏ qua", "skip",
-                  # (Claude chọn) STT nghe sai "chuyển câu", chạy thật 07/11
+                  # STT nghe sai "chuyển câu", chạy thật 07/11
                   "kiển câu", "chiển câu", "chuyễn câu")
 # Cụm rõ ràng, khớp ở đâu cũng được; "hàng đợi", "chờ xử lý", "suy nghĩ rằng" không nằm đây
 NEED_TIME = ("thêm thời gian", "nghĩ thêm", "từ từ",
@@ -35,9 +35,9 @@ NEED_TIME = ("thêm thời gian", "nghĩ thêm", "từ từ",
 # Từ yếu nằm trong câu trả lời thật ("em chịu trách nhiệm...", "hàng đợi") nên chỉ tính khi lời ngắn
 WEAK_MOVE_ON = ("không biết", "không nhớ", "chịu", "next", "chuyển đi")
 WEAK_NEED_TIME = ("chờ", "đợi", "suy nghĩ", "khoan")
-# 4 chứ không phải 5: "message queue chờ xử lý" (5 chữ) phải là câu trả lời (Claude chọn)
+# 4 chứ không phải 5: "message queue chờ xử lý" (5 chữ) phải là câu trả lời
 WEAK_MAX_WORDS = 4
-POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # (Claude chọn) not counted toward WEAK_MAX_WORDS
+POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # not counted toward WEAK_MAX_WORDS
 # R2, R3: the candidate may not ask to skip, but "em không biết" is an answer (D1, D3). Only short replies count,
 # so "em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn" (13 words) stays a real answer.
 # A1: "chưa dùng" answers an experience question ("Bạn đã dùng Redis chưa?"); it is not a knowledge gap, so it has its
@@ -85,7 +85,7 @@ def reply_to_check(text: str) -> str:
     if contains_phrase(text, NEED_TIME):
         return "need_time"
     if sum(1 for w in words(text) if w not in POLITE_PARTICLES) <= WEAK_MAX_WORDS:
-        if contains_phrase(text, WEAK_NEED_TIME):  # both kinds on a short reply: need_time wins (Claude chọn)
+        if contains_phrase(text, WEAK_NEED_TIME):  # both kinds on a short reply: need_time wins
             return "need_time"
         if contains_phrase(text, WEAK_MOVE_ON):
             return "move_on"
@@ -138,11 +138,11 @@ def no_experience(text: str) -> bool:
 # Q1: the candidate puts a short question back to the agent ("Bạn muốn tôi chia sẻ điều gì?"). Whisper often drops the
 # "?", so a phrase counts too. Only short turns, and only phrases that are hard to say inside a real answer:
 # "bạn muốn" needs a pronoun after it ("nếu bạn muốn nhanh thì..." is advice), and "là gì" / "là sao" count only at
-# the end of the turn ("Overfitting là gì thì nó là..." is an answer). Review fix round 1 (Claude chọn).
+# the end of the turn ("Overfitting là gì thì nó là..." is an answer). Review fix round 1.
 ASK_BACK_MAX_WORDS = 25
 ASK_BACK = ("bạn muốn mình", "bạn muốn em", "bạn muốn tôi", "bạn muốn tớ", "ý bạn là", "nghĩa là sao", "hỏi lại",
             "nói rõ hơn", "chia sẻ điều gì", "chia sẻ gì", "nói lại câu",
-            # (Claude chọn) buổi f2032b32: "Bạn nhắc lại câu hỏi giúp mình" bị chuyển câu
+            # buổi f2032b32: "Bạn nhắc lại câu hỏi giúp mình" bị chuyển câu
             # bound to "câu hỏi": "em hiểu câu hỏi rồi, ..." / "em sẽ đọc lại câu lệnh SQL" are real answers
             "nhắc lại câu hỏi", "nhắc lại giúp", "nhắc lại được không", "lặp lại câu hỏi", "đọc lại câu hỏi",
             "chưa hiểu câu hỏi", "không hiểu câu hỏi", "chưa rõ câu hỏi", "không rõ câu hỏi", "nghe không rõ",

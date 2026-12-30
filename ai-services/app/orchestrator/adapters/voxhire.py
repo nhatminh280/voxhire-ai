@@ -38,7 +38,7 @@ _SRC_PROBLEM = "voxhire"
 _SRC_NO_PROBLEM = "voxhire-no-problem"
 _HR_SKILL = "HR"  # label of an HR must-ask question, or of an approved question with no competency
 _MAX_APPROVED = 40  # HrOverrides.qa_questions cap
-_DEFAULT_CLOSING_MIN = 5  # the candidate's questions when HR set no minutes (Claude chọn)
+_DEFAULT_CLOSING_MIN = 5  # the candidate's questions when HR set no minutes
 
 
 # KEO TẠM — xoá khi: B8 (JD/CV toàn văn), B1 (cấp) — K1: GET /interviews/{id} -> InterviewRequest
@@ -99,7 +99,7 @@ def _difficulty(raw: Any) -> Difficulty:
     try:
         return Difficulty(str(raw or "").strip().lower())
     except ValueError:
-        return Difficulty.medium  # unknown label: the middle one (Claude chọn)
+        return Difficulty.medium  # unknown label: the middle one
 
 
 def _problem(raw: dict) -> CodingProblem:

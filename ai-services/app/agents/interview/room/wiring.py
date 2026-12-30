@@ -419,8 +419,8 @@ def _room_metadata(ctx: JobContext) -> str | None:
 
 
 # Silent proctoring: a burst of re-reported signals becomes at most two pushes, and the close push is bounded.
-PUSH_DEBOUNCE_S = 1.0  # Claude chose: wait this long before pushing signals that came in during a push
-FINAL_PUSH_TIMEOUT_S = 3.0  # Claude chose: the push on close never holds the job longer than this
+PUSH_DEBOUNCE_S = 1.0  # wait this long before pushing signals that came in during a push
+FINAL_PUSH_TIMEOUT_S = 3.0  # the push on close never holds the job longer than this
 PROCTOR_T0_KEY = "proctor_t0"  # room metadata: when the interview began (wall-clock s), shared by every job of the room
 
 

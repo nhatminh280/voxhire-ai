@@ -1,7 +1,7 @@
 """The quiet check's one STT request: a wav region the VAD missed, sent to the session's OpenAI-compatible endpoint as
 ``verbose_json`` so each segment's confidence comes back with the words.
 
-Why verbose_json (Claude chọn): replay of the m-ngan2 recording with Groq: real whispers scored avg_logprob -0.19 ... -0.57,
+Why verbose_json: replay of the m-ngan2 recording with Groq: real whispers scored avg_logprob -0.19 ... -0.57,
 noise turned into words -0.93 ... -1.02. The caller drops a result that fails the accept rule below (outcome ``unsure``).
 Never retried: a retry would land after the candidate was already waiting on the AI.
 """
@@ -17,7 +17,7 @@ from app.infra.stt import stt_endpoint
 
 MIN_AVG_LOGPROB = -0.8  # a result whose worst segment is below this is not trusted
 MAX_NO_SPEECH_PROB = 0.5  # ... nor one whose most silent segment is above this
-# (Claude chọn) a later answer misses the 1.5-2 s goal anyway, and the AI waits meanwhile
+# a later answer misses the 1.5-2 s goal anyway, and the AI waits meanwhile
 _TIMEOUT = httpx.Timeout(4.0, connect=3.0)
 
 

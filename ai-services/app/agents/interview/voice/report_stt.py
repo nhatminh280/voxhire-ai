@@ -37,11 +37,11 @@ from app.orchestrator.utterance import is_hallucination
 
 logger = logging.getLogger("interview-agent")
 
-# Claude chọn: AssemblyAI gửi file 4,4–8,8 s mỗi câu ngắn (opus, 23 câu: p50 5,6 s, max 7,8 s); each request starts
+# AssemblyAI gửi file 4,4–8,8 s mỗi câu ngắn (opus, 23 câu: p50 5,6 s, max 7,8 s); each request starts
 # at its commit, so by the leave most are done. Bounded inside LiveKit's shutdown budget (see voice/session.py).
 REPORT_DRAIN_S = 4.0
 REPORT_CLOSE_WAIT_S = 1.0  # aclose: cancelled requests get this long to unwind; the cleanups too, with no drain before
-# Claude chọn: the cleanups may run until this long after the drain began. Our own leave calls ctx.shutdown() just
+# The cleanups may run until this long after the drain began. Our own leave calls ctx.shutdown() just
 # before the drain, and LiveKit gives the entrypoint 15 s from there: 11 s + a sweep's file operation (1,5 s) + the file
 # write (lock wait 1 s) + the client close = at most ~13,5 s. A request cancelled at the drain has then had >= 11 s
 # since its commit (AssemblyAI p50 5,6 s, max 7,8 s). When LiveKit started the shutdown the entrypoint may be cancelled

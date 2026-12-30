@@ -28,21 +28,21 @@ from app.orchestrator.config import InterviewRules, switches_for
 from app.orchestrator.utterance import FILLERS, PARTICLES, is_unclear, words
 
 NOT_COUNTED = "not_counted"
-# Lines that do not use a follow-up slot; the nudge still does, as benchmarked in v7 (Claude chọn)
+# Lines that do not use a follow-up slot; the nudge still does, as benchmarked in v7
 UNCOUNTED_MOVES = (QA_SIDE_MOVES - {"nudge"}) | {"reask"}
 _NEG_INF = float("-inf")
-# Q1: the agent's reply to a question the candidate put back is free, two per main question (Claude chọn).
+# Q1: the agent's reply to a question the candidate put back is free, two per main question.
 ANSWERS_QUESTION_NOTE = "answers_candidate_question"
 FREE_ANSWERS_PER_MAIN = 2
-# Q2: fewer words than this since the main question is "no content yet" (Claude chọn, tune after a real run).
+# Q2: fewer words than this since the main question is "no content yet" (tune after a real run).
 THIN_ANSWER_WORDS = 12
-# D4: the one extra chance of a main question is the re-ask, or a `lower` the model chose (final fix, Claude chọn);
+# D4: the one extra chance of a main question is the re-ask, or a `lower` the model chose (final fix);
 # KL: or the encouragement said on the first "không biết" (design 25/11: one or the other, never both)
 ENCOURAGE_MOVE = "encourage_unknown"
 CHANCE_MOVES = frozenset({"answer_reask", "lower", ENCOURAGE_MOVE})
 # A too-short answer to the last question of a main (the quota is spent, or it is the announced last question) is
-# answered once with a fixed "keep talking" line instead of moving on: fewer content words than this (Claude chọn,
-# tune after a real run). The line is a side line: no follow-up slot, no chance (D4), never a follow-up in the report.
+# answered once with a fixed "keep talking" line instead of moving on: fewer content words than this
+# (tune after a real run). The line is a side line: no follow-up slot, no chance (D4), never a follow-up in the report.
 KEEP_GOING_MOVE = "keep_going"
 KEEP_GOING_WORDS = 5
 
@@ -166,7 +166,7 @@ def answer_words_since_main(ctx: InterviewContext) -> int:
 
 def _is_chance(q: QuestionLog) -> bool:
     """Is this line the one extra chance (D4)? A ``lower`` that only answered a question back (free note) is not."""
-    return q.move in CHANCE_MOVES and q.note != ANSWERS_QUESTION_NOTE  # (Claude chọn) buổi f2032b32
+    return q.move in CHANCE_MOVES and q.note != ANSWERS_QUESTION_NOTE  # buổi f2032b32
 
 
 def _chance_used(p: QaProgress) -> bool:
@@ -177,8 +177,8 @@ def _chance_used(p: QaProgress) -> bool:
 def _encouraged_last(p: QaProgress) -> QuestionLog | None:
     """KL: the latest chance line of this main question when it is the encouragement, else ``None``.
     After it a short real attempt is a normal answer (never thin) and silence moves on at once. When a model
-    ``lower`` came after the encouragement the latest chance is that ``lower``, so the old D5 rules apply
-    (Claude chọn)."""
+    ``lower`` came after the encouragement the latest chance is that ``lower``, so the old D5 rules apply.
+    """
     chances = [q for q in p.since_main if _is_chance(q)]
     return chances[-1] if chances and chances[-1].move == ENCOURAGE_MOVE else None
 
@@ -391,7 +391,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             and last_move not in ("move_on_check", "audio_check") and not found):
         # KL: the first "không biết" of a main question (or of its follow-ups) is encouraged once, on the same main
         # question and with no follow-up slot; the one extra chance (D4) or the announced last question / time up
-        # (the time-up flag too, Claude chọn: the FSM never asks for a turn then, this is only a guard) keeps the
+        # (the time-up flag too: the FSM never asks for a turn then, this is only a guard) keeps the
         # move-on below
         said_since = {q.move for q in p.since_main}
         if D.no_experience(last_said):
@@ -400,7 +400,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             return Scripted(reply=next_main_reply(ctx, bridge=L.UNKNOWN_ACK, move="admits_unknown"))
         if D.admits_unknown(last_said):
             # no encouragement either after a skip refusal or a "wait" on this main (it would be a second "think
-            # more" line in a row, Claude chọn); then the move-on is today's
+            # more" line in a row); then the move-on is today's
             if not (_chance_used(p) or ctx.qa_last_question or ctx.qa_time_up
                     or said_since & {"skip_refused", "wait"}):
                 return Scripted(reply=fixed_encouragement(ctx))
@@ -514,7 +514,7 @@ def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decis
             return Silent()
         return _generate_code(log, rules, "")
     if trigger == "coding_speech":
-        # B4: Whisper bỏ "?", nên mọi lời có chữ đều được đáp, không chờ 120 s (Claude chọn);
+        # B4: Whisper bỏ "?", nên mọi lời có chữ đều được đáp, không chờ 120 s;
         # tiếng đệm lúc đang code là đang nghĩ nên im.
         if is_unclear(_last_candidate_text(ctx)):
             return Silent()

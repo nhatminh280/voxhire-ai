@@ -83,7 +83,7 @@ MIC_OFF_EN = "It looks like your microphone is off. Could you turn it on for me?
 MIC_BACK = "Micro của bạn bật lại rồi, mình nhắc lại câu hỏi nhé."  # S2 (user's wording)
 MIC_BACK_EN = "Your microphone is back on. Let me repeat the question."
 
-MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
+MAX_HR_LIVE_QUESTIONS = 5  # per attempt: HR adds a few, the plan stays the backbone
 
 _BEFORE_QA = frozenset({S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz})
 
@@ -226,7 +226,7 @@ def _mic(c: InterviewContext, e: CandidateMic, r: TimingRules) -> list[Effect]:
     if said and c.state in (S.in_qa, S.in_coding) and _waiting(c):
         back = Say(text=in_session_language(c, MIC_BACK, MIC_BACK_EN))
         return [back] + _resume(c, e, r, [], trigger="mic_back")
-    if c.silence_due is not None:  # Claude chọn: the window counts again from the unmute
+    if c.silence_due is not None:  # the window counts again from the unmute
         c.silence_due = e.ts + (r.coding_silence_s if c.state == S.in_coding else r.qa_silence_s)
     return []
 

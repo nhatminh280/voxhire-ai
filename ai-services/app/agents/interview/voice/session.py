@@ -110,11 +110,11 @@ async def _leave_orchestrator_room(
     ctx.shutdown()
 
 
-VOICE_MODEL_LOAD_TIMEOUT_S = 3.0  # how long the session start waits for the voice model before going on without it (Claude chọn)
+VOICE_MODEL_LOAD_TIMEOUT_S = 3.0  # how long the session start waits for the voice model before going on without it
 
 
 VOICE_EMBEDDER_KEY = "voice_embedder"  # ``proc.userdata`` key of the embedder the worker process loaded at prewarm
-PREWARM_LOAD_TIMEOUT_S = 5.0  # the prewarm gives up on the load after this long (Claude chọn; livekit allows 10 s)
+PREWARM_LOAD_TIMEOUT_S = 5.0  # the prewarm gives up on the load after this long (livekit allows 10 s)
 
 
 def prewarm_voice_embedder(proc) -> None:  # noqa: ANN001 (livekit JobProcess)

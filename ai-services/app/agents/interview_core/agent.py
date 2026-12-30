@@ -333,7 +333,7 @@ class LiveInterview:
                 branch = "hint"
                 reply = fixed_reply(L.CODING_HINT_FALLBACK, "hint",
                                     **{**no_move, "note": "not_counted", "final_source": "fixed"})
-            elif trigger == "coding_speech":  # (Claude chọn) own move, source fixed: no quota, no 2' gap
+            elif trigger == "coding_speech":  # own move, source fixed: no quota, no 2' gap
                 branch = "safe_line"
                 reply = fixed_reply(_safe_line_text(ctx), "safe_line",
                                     **{**no_move, "source": QuestionSource.fixed,

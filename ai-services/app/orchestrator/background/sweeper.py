@@ -25,7 +25,7 @@ logger = logging.getLogger("app.orchestrator.sweeper")
 
 RETENTION_BATCH = 100  # finished sessions looked at per query of the retention sweep
 # Failed tries in a row to put one grading job in the queue before its grading fails (``enqueue_failed``, final review
-# C1): about 10 s of sweeps. A queue that is down for longer fails the session; HR rescores it (Claude chọn).
+# C1): about 10 s of sweeps. A queue that is down for longer fails the session; HR rescores it.
 ENQUEUE_MAX_FAILURES = 3
 
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
@@ -44,7 +44,7 @@ class Watch:
     """The worker clock of one v2 session in a room: when its last event came, and how far the check went.
 
     ``stage``: 0 nothing said, 1 HR told that the worker is missing, 2 nothing more to do (the 2' step ran, or the
-    session is not screening/ai). Kept in memory only (Claude chọn): an idle tick writes no checkpoint, so the
+    session is not screening/ai). Kept in memory only: an idle tick writes no checkpoint, so the
     time cannot live in the ctx, and after a restart ``reopen`` gives every room a fresh 15 s.
     """
 

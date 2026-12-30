@@ -23,7 +23,7 @@ _LEVEL_EN = {Difficulty.easy: "easy", Difficulty.medium: "medium", Difficulty.ha
 _CODE_PHASES = (SessionPhase.coding, SessionPhase.project)
 _NOT_ASKED = ("hint", "think_aloud", "explain", "review")  # own counters or scripted lines, not "đã hỏi"
 _CV_FALLBACK_CHARS = 300
-_KINDS_SHOWN = 12  # Claude chọn: the kinds line stays short in a long session
+_KINDS_SHOWN = 12  # the kinds line stays short in a long session
 
 # The context text in each session language; the Vietnamese one is the benchmark layout above, the English one
 # mirrors it label for label.

@@ -42,11 +42,11 @@ _ORCH_USER_QUIET_S = 3.0  # R7: the candidate counts as busy this long after the
 # since the candidate's LAST activity (the newest FINAL, the last start / end of a speech segment) with nobody speaking
 # and no STT request or fix running: it is then forgotten and ONE warning with counts is logged, so a dropped turn can
 # never keep the session pending. Measured from the newest activity, not the oldest FINAL: a long answer in several
-# segments commits 1.5 s after its last one, long after the first FINAL (review I1). Claude chọn: 8 s.
+# segments commits 1.5 s after its last one, long after the first FINAL (review I1). Set to 8 s.
 UNDELIVERED_TTL_S = 8.0
 _BUSY_RECHECK_S = 1.0  # a busy candidate / STT holds the expiry; it is looked at again this often
 # An empty segment let go of more than PRE_ROLL_S minus this after its END: the lead-in kept may miss the answer's onset
-# (re-review of the final fix wave). Claude chọn per the controller: 0.5 s of margin for VAD's START delay.
+# (re-review of the final fix wave). 0.5 s of margin for VAD's START delay.
 _LATE_DROP_MARGIN_S = 0.5
 _OPEN_SPEECH_MAX_S = 60.0  # a START_OF_SPEECH without its end holds the expiry at most this long (a lost END event)
 
@@ -124,7 +124,7 @@ class OrchestratorVoiceAgent(Agent):
         # FINAL that reaches LiveKit just after its commit forms a second turn; until that one is delivered the
         # candidate's answer is not complete). With the fixer each carries its audit record (``_segments``). LiveKit
         # does not say when it clears a turn (an interrupted answer), so deliver_turn takes the turn's
-        # run of FINALs and reports the older ones it steps over (Claude chọn). In memory only, never logged.
+        # run of FINALs and reports the older ones it steps over. In memory only, never logged.
         self._held: list[_Held] = []
         self._undelivered_handle: asyncio.TimerHandle | None = None  # the expiry check
         self._busy = busy  # the candidate speaks / an STT request runs (the worker's view); the fixer is read here
@@ -394,7 +394,7 @@ class OrchestratorVoiceAgent(Agent):
                 outcome = "unsure"
             elif is_hallucination(text):
                 outcome = "hallucination"
-            elif is_unclear(text):  # only fillers ("à à"): more often noise than an answer (Claude chọn, m-ngan2 replay)
+            elif is_unclear(text):  # only fillers ("à à"): more often noise than an answer (m-ngan2 replay)
                 outcome = "filler"
             elif (epoch != self._segment_epoch or agent_epoch != self._agent_epoch or self._held
                   or self._agent_speaking_now() or self._fix_or_words_on_way()):
@@ -676,7 +676,7 @@ class OrchestratorVoiceAgent(Agent):
         ``on_text`` (so the driver sees the turn as pending the whole time: the fix counts as an STT request in
         flight). The generator is sequential: events after a FINAL wait for its fix (at most the fixer's cap), so
         the next segment's ``vad segment`` log line can come up to that much late; the audio and the next STT
-        request keep running in StreamAdapter meanwhile (Claude chọn: no second task, no reordering of FINALs).
+        request keep running in StreamAdapter meanwhile (no second task, no reordering of FINALs).
 
         Whole-turn STT (only with a ``turn_stt``): every audio frame and each START / END also go to the transcriber.
 
