@@ -129,7 +129,7 @@ def test_budget_per_wait():
 
 
 def test_max_region_is_dropped_not_cut():
-    # a region that reaches MAX_REGION_S is treated as noise: nothing is returned, no budget spent (Claude chọn)
+    # a region that reaches MAX_REGION_S is treated as noise: nothing is returned, no budget spent
     f = Feeder()
     f.quiet(2.0)
     f.feed(-35.0, 20.0)

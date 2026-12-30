@@ -59,7 +59,7 @@ def test_coding_plan_by_level_and_position(level, position, mode, diffs, minutes
 def test_coding_plan_edge_positions():
     assert coding_plan(L.mid, "").mode == CodingMode.dsa
     assert coding_plan(L.mid, "FRONT-END lead").mode == CodingMode.project
-    assert coding_plan(L.mid, "Reactive systems").mode == CodingMode.project  # chứa "react": chấp nhận (Claude chọn)
+    assert coding_plan(L.mid, "Reactive systems").mode == CodingMode.project  # chứa "react": chấp nhận
 
 
 def test_hr_mode_override_wins():

@@ -2,7 +2,7 @@
 
 Chỉ thư viện chuẩn, không import `app` (chạy được trước khi app/ được chép vào image). Đọc giấy phép trên trang nguồn lúc
 tải; khác bảng (CC BY-SA 4.0 kèm GFDL) thì thoát mã 1 và không ghi gì. Nguồn dự phòng hermitdave/FrequencyWords chỉ có
-âm tiết đơn nên bị bộ lọc 2-4 âm tiết loại hết: không dùng ở đây (Claude chọn).
+âm tiết đơn nên bị bộ lọc 2-4 âm tiết loại hết: không dùng ở đây.
 
 Dùng: python scripts/fetch_vi_words.py --out <thư mục>   ->  <thư mục>/vi_words.txt, <thư mục>/LICENSE-vi_words.txt
 """
@@ -23,12 +23,12 @@ DATA_URL = "https://kaikki.org/dictionary/Vietnamese/kaikki.org-dictionary-Vietn
 KAIKKI_LICENSE_URL = "https://kaikki.org/dictionary/index.html"
 WIKTIONARY_LICENSE_URL = "https://en.wiktionary.org/wiki/Wiktionary:Copyrights"
 MIN_SYLLABLES, MAX_SYLLABLES = 2, 4
-# Danh sách mỏng là hướng không an toàn (ít cụm được nhận là tiếng Việt hơn): dưới ngưỡng này thì không ghi (Claude chọn).
+# Danh sách mỏng là hướng không an toàn (ít cụm được nhận là tiếng Việt hơn): dưới ngưỡng này thì không ghi.
 # Bản hiện tại ~35 nghìn mục.
 MIN_WORDS = 20_000
 CREDIT_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 TIMEOUT = 60
-# Cụm ghép như "đốc công" thường chỉ nằm trong mục liên kết của từ gốc chứ không có mục riêng (Claude chọn: lấy cả các mục này,
+# Cụm ghép như "đốc công" thường chỉ nằm trong mục liên kết của từ gốc chứ không có mục riêng (nên lấy cả các mục này,
 # cùng nguồn, không tự thêm từ nào).
 _LINK_KEYS = ("derived", "related", "synonyms", "antonyms", "hypernyms", "hyponyms", "coordinate_terms")
 # Bảng chữ cái tiếng Việt: không có f, j, w, z (loại từ mượn nguyên dạng và chữ Hán/Nôm).

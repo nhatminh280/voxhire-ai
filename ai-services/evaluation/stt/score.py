@@ -19,14 +19,14 @@ from run_groq import MIN_BILLED_S
 STT_DIR = Path(__file__).resolve().parent
 RUN_NAME = re.compile(r".+-(plain|vocab|vocabnat)$")  # run file stem: <config>-<mode>
 
-# ---------- hallucination filter (starting thresholds, Claude chọn) ----------
+# ---------- hallucination filter (starting thresholds) ----------
 
 NO_SPEECH_PROB_MAX = 0.6
 AVG_LOGPROB_MIN = -1.0
 COMPRESSION_RATIO_MAX = 2.4
 SHORT_AUDIO_S = 0.6
-FALSE_DROP_HALLUC_WER = 0.5  # (Claude chọn) a wiped speech utterance whose raw WER is above this was already a hallucination
-FALSE_DROP_HALF_RIGHT = 0.5  # (Claude chọn) a wiped utterance with at least this share of reference words heard right (hits / N)
+FALSE_DROP_HALLUC_WER = 0.5  # a wiped speech utterance whose raw WER is above this was already a hallucination
+FALSE_DROP_HALF_RIGHT = 0.5  # a wiped utterance with at least this share of reference words heard right (hits / N)
 CONF_RULES = ("no_speech", "compression")  # the confidence-only subset of the filter (no blocklist, no short-audio rule)
 # Phrases Whisper tends to invent on silence/noise (stored normalised).
 BLOCKLIST = [normalize(p) for p in (
@@ -177,11 +177,11 @@ def percentile(values: list[float], q: float) -> float:
     return float(np.percentile(values, q)) if values else float("nan")
 
 
-BOOTSTRAP_ITERS = 2000  # (Claude chọn)
-BOOTSTRAP_SEED = 0  # (Claude chọn)
+BOOTSTRAP_ITERS = 2000
+BOOTSTRAP_SEED = 0
 # Words of the oracle prompt prefix that a reference sentence is unlikely to contain; used to spot prompt leakage.
 LEAK_PHRASE = normalize("thuật ngữ")
-PROMPT_COPY_NGRAM = 4  # (Claude chọn) words in a run shared with the passage prompt that counts as copying it
+PROMPT_COPY_NGRAM = 4  # words in a run shared with the passage prompt that counts as copying it
 
 
 def _ngrams(text: str, n: int = PROMPT_COPY_NGRAM) -> set[tuple[str, ...]]:

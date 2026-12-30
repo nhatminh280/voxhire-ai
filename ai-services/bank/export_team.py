@@ -65,7 +65,7 @@ from judge.types import parse_type
 NAMESPACE = uuid.UUID("926f22fa-43bf-40fd-83da-d1b7c7175446")  # cố định: id của item không đổi giữa các lần xuất
 STDIN_MAX_BYTES = 1024 * 1024
 STDOUT_MAX_BYTES = 60_000
-ITEM_MAX_BYTES = 3_000_000  # tổng stdin + stdout của mọi test một item (Claude chọn, 17/11: handoff gợi ý "vài MB mỗi bài")
+ITEM_MAX_BYTES = 3_000_000  # tổng stdin + stdout của mọi test một item (17/11: handoff gợi ý "vài MB mỗi bài")
 MIN_TESTS, MIN_HIDDEN, MIN_SAMPLE = 6, 2, 1
 EST_MINUTES = {"easy": 20, "medium": 35, "hard": 50}
 FLOAT_TOL = 1e-6

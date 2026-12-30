@@ -4,7 +4,7 @@ Chỉ thư viện chuẩn, không import `app` (chạy được trước khi app
 mã 1 và không ghi gì. Giấy phép được xác nhận trên trang nguồn lúc tải (như fetch_vi_words.py); khác bảng thì cũng thoát
 mã 1 và không ghi gì.
 
-Mô hình (Claude chọn, sau khi so các ứng viên trong bản phát hành sherpa-onnx "speaker-recongition-models" [sic]):
+Mô hình (chọn sau khi so các ứng viên trong bản phát hành sherpa-onnx "speaker-recongition-models" [sic]):
   Tên      : wespeaker_en_voxceleb_resnet34.onnx (WeSpeaker ResNet34, huấn luyện trên VoxCeleb, 16 kHz, vector 256 chiều,
              fbank 80 chiều, ~25,3 MiB, chạy CPU). Lấy bản thường, không phải bản "_LM" (large-margin cho đoạn dài).
   URL      : https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/

@@ -4,7 +4,7 @@ Chỉ thư viện chuẩn, không import `app` (chạy được trước khi app
 thì thoát mã 1 và không ghi gì (không để lại file cụt, ghi file tạm rồi os.replace). Thiếu một file thì dịch vụ coi như
 không có mô hình và bước kiểm video tắt (một dòng log "not checked").
 
-Mô hình (Claude chọn) và giấy phép: tất cả Apache License 2.0, dùng thương mại được; không dùng YOLO/Ultralytics.
+Mô hình và giấy phép: tất cả Apache License 2.0, dùng thương mại được; không dùng YOLO/Ultralytics.
   face_landmarker.task        3.76 MB   FaceLandmarker (FaceMesh V2 + blendshape V2): 478 điểm, 52 blendshape, ma trận biến
                                         đổi mặt. Thẻ mô hình "Model Card MediaPipe Face Mesh V2" và "Model Card Blendshape
                                         V2" ghi "LICENSED UNDER Apache License, Version 2.0"; HF litert-community ghi apache-2.0.

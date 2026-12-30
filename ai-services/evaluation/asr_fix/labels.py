@@ -55,7 +55,7 @@ def validate(labels: list[dict], rows: list[dict]) -> list[str]:
 
 
 def split_of(row_id: str) -> Literal["tune", "test"]:
-    """Chia theo id: byte cuối của sha256(id) chẵn -> `tune` (chỉnh ngưỡng), lẻ -> `test` (báo cáo) (Claude chọn)."""
+    """Chia theo id: byte cuối của sha256(id) chẵn -> `tune` (chỉnh ngưỡng), lẻ -> `test` (báo cáo)."""
     return "tune" if hashlib.sha256(row_id.encode("utf-8")).digest()[-1] % 2 == 0 else "test"
 
 
