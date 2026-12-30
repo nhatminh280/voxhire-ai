@@ -23,7 +23,6 @@ import wave
 from pathlib import Path
 
 import cost
-import manifests
 import stt_call
 from manifests import ASR_FIX_DIR, AI_SERVICES, STT_DIR, kit_rows, load_kit, techtest_rows, vocab_for
 

@@ -1,6 +1,6 @@
 from evaluation.followup_replay import metrics as M
 from evaluation.followup_replay import points as P
-from evaluation.followup_replay.tests.helpers import MAIN, default_turns, make_context
+from evaluation.followup_replay.tests.helpers import MAIN, make_context
 
 
 def _point(earlier, answer="Tụi mình dùng Zorbex với chỉ mục Quibble."):

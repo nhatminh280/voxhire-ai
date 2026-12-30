@@ -6,7 +6,7 @@ import json
 import sys
 
 from app.contracts.evidence import EvidenceTurn
-from app.agents.inspector.domain.session_eval import SessionSheet, build_contract, build_messages
+from app.agents.inspector.domain.session_eval import SessionSheet
 from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
 from app.llm.client import LlmClient

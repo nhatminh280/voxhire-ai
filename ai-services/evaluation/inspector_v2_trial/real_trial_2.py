@@ -16,7 +16,7 @@ from app.llm.calllog import CallLogger
 from app.llm.client import LlmClient
 from app.llm.settings import load_settings
 
-from real_trial import EXTRA, JD, QA, WEIGHTS, session as ai_session
+from real_trial import JD, QA, WEIGHTS, session as ai_session
 
 EN_QA = [
     ("technical_depth", "How does an index speed up a query in PostgreSQL?",

@@ -47,7 +47,6 @@ from app.proctor.video.rules import VideoRules, detect  # noqa: E402
 from evaluation.proctor_video import diagnostics, oep  # noqa: E402
 from evaluation.proctor_video.baseline import detect_old  # noqa: E402
 from evaluation.proctor_video.metrics import (  # noqa: E402
-    Chance,
     ChanceInput,
     Event,
     Interval,

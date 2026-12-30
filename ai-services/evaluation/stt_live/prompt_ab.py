@@ -1,6 +1,5 @@
 """Each live segment: plain vs the session's vocabulary prompt (as DualPromptSTT sends it). Groq whisper-large-v3."""
 import json
-import os
 import sys
 from pathlib import Path
 

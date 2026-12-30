@@ -3,7 +3,6 @@ import json
 import re
 from pathlib import Path
 
-import pytest
 
 from manifests import (KIT_ID, SPEAKER, ascii_candidates, kit_rows, kit_text_rows, load_kit, sim_vocab,
                        techtest_rows, vocab_for)

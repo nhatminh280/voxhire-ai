@@ -28,7 +28,6 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from livekit.plugins import openai
 from openai import AsyncOpenAI
 
-from app.config import Settings
 from app.infra.llm.providers.base import LLMProviderError, ProviderSpec
 from app.schemas.assignment import Assignment, AssignmentRequest
 from app.schemas.evaluation import (

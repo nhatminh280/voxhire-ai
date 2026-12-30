@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.interview_core.agent import TAIL
 from app.agents.interview_core.prompts import load_interview_prompt
 from app.llm.errors import LlmBudgetExceeded, LlmConfigError
 from evaluation.followup_replay import run as R

@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from app.contracts import Variant
 from app.orchestrator.run import main
 from app.orchestrator.scenario import check_expectations, load_scenario, run_scenario
 

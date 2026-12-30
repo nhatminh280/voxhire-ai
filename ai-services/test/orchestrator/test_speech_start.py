@@ -7,20 +7,16 @@ evidence pack and ``answer_record`` read it, so the report's play button lands a
 import pytest
 
 from app.contracts import (
-    AgentTurn,
     AsrLogEntry,
     AsrSegment,
-    CandidateJoined,
     CandidateSpoke,
     InterviewContext,
-    PrecheckResult,
-    SessionPhase,
     TranscriptTurn,
 )
 from app.orchestrator.background.webhooks import answer_record
 from app.orchestrator.evidence_pack import _transcript
 
-from .factories import V2_T0, apply, v2_apply, v2_ctx
+from .factories import V2_T0, apply
 from .test_webhooks_answers import _agent, _cand, _qa_ctx
 
 

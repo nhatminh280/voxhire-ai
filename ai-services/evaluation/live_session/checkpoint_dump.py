@@ -15,7 +15,6 @@ import json
 import os
 import sys
 
-import psycopg
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool

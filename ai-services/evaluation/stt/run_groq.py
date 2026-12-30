@@ -10,7 +10,6 @@ Key and base URL come from the repo-root .env (STT_VI_API_KEY / STT_VI_BASE_URL)
 import argparse
 import datetime
 import json
-import math
 import mimetypes
 import sys
 import time

@@ -7,7 +7,7 @@ import logging
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import httpx
 from livekit import rtc
@@ -27,6 +27,10 @@ from app.agents.interview.room.publish import (
     _packet_sender_identity,
     _sender_is_server,
 )
+
+if TYPE_CHECKING:  # only for the string annotations below
+    from app.agents.interview.legacy.engine import QuestionEngineDriver
+    from app.agents.interview.legacy.session import HRVoiceSidecar
 
 logger = logging.getLogger("interview-agent")
 

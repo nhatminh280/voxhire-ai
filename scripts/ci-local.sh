@@ -6,14 +6,14 @@
 #   scripts/ci-local.sh --skip smoke
 #   scripts/ci-local.sh --list
 #
-# Jobs: shellcheck, frontend, bank, code-runner, backend-unit, ai-services, smoke; backend-pg is opt-in (--only).
+# Jobs: shellcheck, lint, frontend, bank, code-runner, backend-unit, ai-services, smoke; backend-pg is opt-in (--only).
 # smoke and backend-pg use their own throw-away containers; a running "voxhire" stack is never touched.
 # Works with bash 3.2. Exit 0 when every job that ran passed.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # ai-services before smoke: smoke writes a dummy .env into the copy.
-ALL_JOBS=(shellcheck frontend bank code-runner backend-unit ai-services smoke backend-pg)
+ALL_JOBS=(shellcheck lint frontend bank code-runner backend-unit ai-services smoke backend-pg)
 OPT_IN_JOBS=" backend-pg "
 ONLY=""   # space-separated strings, not arrays: an empty array breaks `set -u` on bash 3.2
 SKIP=""
@@ -103,6 +103,15 @@ job_shellcheck() {
     return 0
   fi
   (cd "$COPY" && shellcheck --severity=warning scripts/*.sh)
+}
+
+job_lint() {
+  if ! command -v ruff >/dev/null 2>&1; then
+    warn "ruff not installed: skipped (CI runs it; pip install ruff==0.17.8)"
+    RESULT_NOTE_NEXT="skipped, no ruff"
+    return 0
+  fi
+  (cd "$COPY" && ruff check)
 }
 
 job_frontend() {

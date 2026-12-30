@@ -7,7 +7,6 @@ from app.contracts import (
     EVENT_ADAPTER,
     AssignmentDirective,
     AsrReplacement,
-    AsrSegment,
     CodeRun,
     CodeSnapshot,
     CodingMode,

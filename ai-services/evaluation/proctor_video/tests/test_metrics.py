@@ -7,7 +7,6 @@ from evaluation.proctor_video.metrics import (
     Event,
     Metrics,
     honest_spans,
-    Chance,
     ChanceInput,
     chance,
     count_kinds,

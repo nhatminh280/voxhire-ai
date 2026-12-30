@@ -1342,7 +1342,6 @@ async def test_absent_candidate_in_a_part_gets_candidate_left_once_in_every_mode
             forbid_voice(monkeypatch)
             client = SessionClient(session_type, mode, state)
             use_client(monkeypatch, client)
-        session = None
         ctx = FakeCtx()
     task = run(ctx)
     await until(lambda: "candidate_left" in types(client))

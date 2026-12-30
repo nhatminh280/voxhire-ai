@@ -18,7 +18,7 @@ from app.orchestrator.config import JobSettings, job_settings
 from app.orchestrator.fsm import transition
 from app.orchestrator.store.registry import MemoryRegistry
 from app.orchestrator.store.sessions import SessionStore, sweep_due_at
-from test.orchestrator.factories import RULES, V2_T0, FakeClock, S, make_spec
+from test.orchestrator.factories import RULES, V2_T0, FakeClock, S
 from test.orchestrator.test_job_runner import BOUND, JOINED, PRECHECK, SID, SPEC, GatedInterview, _ctx
 from test.orchestrator.test_jobs_v2 import ANSWER, FakeInterview, _in_qa, _with_job
 

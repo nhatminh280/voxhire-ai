@@ -21,7 +21,6 @@ from livekit import rtc
 from livekit.agents.stt import SpeechEventType
 
 from app.agents.interview import agent as agent_mod
-from app.agents.interview import orchestrator_path as op
 from app.agents.interview.v2 import speakers_v2, worker_v2
 from app.agents.interview.orchestrator_path import OrchestratorClient, OrchestratorDriver
 from app.agents.interview.voice import session as voice_session

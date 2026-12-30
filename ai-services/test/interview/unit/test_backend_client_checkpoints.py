@@ -3,7 +3,6 @@
 import logging
 
 import httpx
-import pytest
 
 from app.contracts import ProctorCheckpoint
 from app.infra.backend_client import BackendClient

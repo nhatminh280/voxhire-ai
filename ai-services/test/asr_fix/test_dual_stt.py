@@ -14,7 +14,7 @@ from livekit.plugins import openai as lk_openai
 from app.agents.interview.stt_probe import ProbedSTT
 from app.asr_fix import dual_stt
 from app.asr_fix.dual_stt import VAD_SILENCE_S, DualPromptSTT, _guard_reason, guard_broken, guard_reason, second_wait_s
-from app.asr_fix.prompt import LIST_FRAME, NATURAL_FRAME, build_whisper_prompt
+from app.asr_fix.prompt import build_whisper_prompt
 
 SECRET = "ung vien noi mot dieu rat bi mat ve du an"  # chữ của ứng viên: không bao giờ vào log
 PROMPT = build_whisper_prompt(["FastAPI", "Redis"], "natural")

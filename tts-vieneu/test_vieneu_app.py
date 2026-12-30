@@ -1,6 +1,5 @@
 """tts-vieneu HTTP layer with a FAKE engine (no model, no network)."""
 
-import array
 import asyncio
 import logging
 import math

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from livekit.agents import AgentSession, JobContext, stt
+from livekit.agents import AgentSession, JobContext
 from livekit.agents.stt import StreamAdapter
 from livekit.agents.voice.room_io import RoomOptions
 from livekit.plugins import silero

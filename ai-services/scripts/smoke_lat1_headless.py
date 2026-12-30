@@ -42,7 +42,7 @@ import httpx  # noqa: E402
 
 from app.agents.interview_core.agent import LiveInterview  # noqa: E402
 from app.agents.interview_core.scripted_llm import (  # noqa: E402
-    SCRIPTED_KEY_ENV, _NoLog, _sse, scripted_settings)
+    _NoLog, _sse, scripted_settings)
 from app.llm.budget import Budget  # noqa: E402
 from app.llm.client import LlmClient  # noqa: E402
 from app.llm.errors import LlmBudgetExceeded  # noqa: E402
@@ -367,7 +367,6 @@ async def run(max_calls: int, out_path: Path, stub: bool) -> int:
             h.box[0] += 4  # short think time before speaking
             r = await h.speak(25, ans)
             reply = " ".join(r["says"])
-            new_q = [x for x in r["ctx"].question_log[-1:]]  # label of the last question log entry
             meta = last_agent_line(h).get("meta", "") if r["says"] else ""
             generated = bool(re.search(r"final=llm(_regenerated)?\b", meta))  # spoken LLM text, not a safe fallback
             overlap = sorted({w for w in re.findall(r"\w{4,}", reply.lower())} & {w for w in re.findall(r"\w{4,}", ans.lower())})
@@ -443,7 +442,6 @@ async def run(max_calls: int, out_path: Path, stub: bool) -> int:
         h.box[0] += 3
         await h.speak(25, answer_for(q))
         pending = last_agent_line(h)["text"]
-        asked_before_leave = h.now
         await h.send({"type": "candidate_left"})
         h.box[0] += 45  # away (a short drop), the worker sends no ticks (away=True)
         rj = await h.send({"type": "candidate_rejoined"})
@@ -459,7 +457,6 @@ async def run(max_calls: int, out_path: Path, stub: bool) -> int:
 
         # ---- f. drive Q&A to its end: last-question notice, switch to coding ------------------------
         ctx = await h.ctx()
-        qa_started_at = ctx.deadline - 600 - h.t0 if ctx.deadline else None  # qa_minutes=10 for intern
         h.log("system", f"Q&A deadline at T+{vi_time(ctx.deadline - h.t0)}; now T+{vi_time(h.now)}")
         last_notice = None
         guard_iter = 0
@@ -488,7 +485,6 @@ async def run(max_calls: int, out_path: Path, stub: bool) -> int:
         intro = next((row for row in h.lines if row["who"] == "agent" and "Phần tử xuất hiện nhiều nhất" in row["text"]), None)
         check("f", "agent introduces the problem (title + statement from the VoxHire assignment)",
               intro is not None and "top_k_frequent" in intro["text"], f"{intro['text'][:200] if intro else None}")
-        coding_started = h.now
         # candidate asks about the statement
         h.box[0] += 10
         rq = await h.speak(4, "input có thể rỗng không?")
@@ -507,7 +503,6 @@ async def run(max_calls: int, out_path: Path, stub: bool) -> int:
         all_says = [s for x in ticked for s in x["says"]]
         timeup = any("Hết giờ" in s for s in all_says)
         check("g", "time-up line spoken at the coding deadline", timeup, f"coding ticks with speech: {all_says}")
-        after_deadline = ctx.state
         h.box[0] += 15
         rr = await h.speak(10, REVIEW_ANSWER)  # answers the review question
         thanks = [s for s in rr["says"] if s.startswith("Cảm ơn bạn đã tham gia")]

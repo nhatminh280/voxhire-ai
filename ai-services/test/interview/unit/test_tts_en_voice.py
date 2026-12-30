@@ -9,7 +9,6 @@ from app.infra import tts as tts_mod
 from app.infra.tts import (
     VietnameseNormalizingTTS,
     _is_vi_syllable,
-    _mark_english,
     _placeholder,
     build_tts,
     normalize_vietnamese_tts_text,

@@ -1,6 +1,5 @@
 """v2 quan_sat: the ``duration_reached`` (cap - 15') and ``cap_in_5m`` (cap - 5') warnings to HR (spec 3.4, 3.6, 5.3)."""
 
-import pytest
 
 from app.contracts import (
     CandidateJoined,

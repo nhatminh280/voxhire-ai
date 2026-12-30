@@ -3,9 +3,7 @@ report. Plain pytest: SQLite in memory stands in for the database, httpx.post an
 Run from the repo root:
     python -m pytest -q tests/test_server_proctor.py        (needs backend/requirements.txt + pytest)
 """
-import json
 import logging
-import os
 import sys
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone

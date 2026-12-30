@@ -36,7 +36,7 @@ from app.orchestrator.store.jobs import JobRunner
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import V2_T0, FakeClock, make_spec, v2_ctx
-from test.orchestrator.test_job_runner import SID as RUN_SID, SPEC as RUN_SPEC, GatedInterview, _to_qa, gated_store, spoke
+from test.orchestrator.test_job_runner import SID as RUN_SID, GatedInterview, _to_qa, gated_store, spoke
 from test.orchestrator.test_grading_queue import (
     JUDGE_WAIT, SETTINGS, WAIT_S, GatedInspector, ctx_of, grading_job, started, state_of)
 
