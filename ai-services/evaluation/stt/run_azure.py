@@ -22,12 +22,12 @@ CONFIG = "azure-vi"
 MODEL = "azure-speech-vi-VN"
 # Real-time (S1) Speech to Text, Standard: 1.00 USD per audio hour in southeastasia, billed per second, no per-request
 # minimum. Source: Azure Retail Prices API (prices.azure.com, meter "S1 Speech To Text", queried 2026-11-02);
-# the pricing page also lists 5 free audio hours/month, ignored here (Claude chọn: cost is shown without the free tier).
+# the pricing page also lists 5 free audio hours/month, ignored here (cost is shown without the free tier).
 # Phrase List is not listed as a separate charge (not verified beyond that). Verify before reuse.
 AZURE_USD_PER_HOUR = 1.0
 COST_CAP_USD = run_groq.COST_CAP_USD
 LANGUAGE = "vi-VN"
-MAX_ATTEMPTS = 3  # (Claude chọn) per clip, transient errors only
+MAX_ATTEMPTS = 3  # per clip, transient errors only
 # Same terms the Groq IT_PROMPT mentions (test_azure checks this stays true).
 IT_TERMS = ["FastAPI", "PostgreSQL", "Docker", "REST API", "index", "JOIN"]
 

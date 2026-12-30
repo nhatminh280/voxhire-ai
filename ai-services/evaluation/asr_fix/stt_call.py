@@ -11,8 +11,8 @@ from pathlib import Path
 
 STT_DIR = Path(__file__).resolve().parent  # ở bản gốc là evaluation/stt; cùng độ sâu nên parents[2] vẫn là gốc repo
 REPO_ROOT = STT_DIR.parents[2]
-MAX_429_ATTEMPTS = 14  # (Claude chọn)
-MAX_OTHER_ATTEMPTS = 5  # (Claude chọn)
+MAX_429_ATTEMPTS = 14
+MAX_OTHER_ATTEMPTS = 5
 
 
 def read_env(keys: tuple[str, ...]) -> dict[str, str]:

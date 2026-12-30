@@ -25,7 +25,7 @@ STT_DIR = report.STT_DIR
 SETS = score_sets.SETS  # ("fleurs", "techtest")
 MODELS = ["groq-turbo", "groq-v3", "fw-phowhisper-large", "fw-whisper-v3"]  # the four models compared; same order as report.CONFIG_ORDER
 MODES = ("plain", "it")  # report.MODES does not know `it`
-LABEL_NOISE_WER = 0.5  # (Claude chọn) an utterance every complete plain run gets this wrong is a hint that its reference may be wrong
+LABEL_NOISE_WER = 0.5  # an utterance every complete plain run gets this wrong is a hint that its reference may be wrong
 SET_INFO = {
     "fleurs": {"short": "FLEURS", "name": "FLEURS vi_vn (test)", "source": f"HF `{prepare.FLEURS_REPO}`, tách vi_vn test",
                "license": "CC-BY-4.0", "sampling": f"mẫu ngẫu nhiên cố định bởi seed {prepare.SEED}"},

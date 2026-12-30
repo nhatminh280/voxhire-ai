@@ -16,7 +16,7 @@ import score_fix
 from manifests import ASR_FIX_DIR, STT_DIR
 
 DEFAULT_VALUES = (0.75, 0.80, 0.85, 0.90)
-MAX_BROKEN_RATE = 0.02  # broke_correct <= 2 % số thay thế (Claude chọn, plan Task 5)
+MAX_BROKEN_RATE = 0.02  # broke_correct <= 2 % số thay thế (plan Task 5)
 
 
 def _recs(path: Path) -> list[dict]:

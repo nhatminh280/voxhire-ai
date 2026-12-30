@@ -152,7 +152,7 @@ def test_long_real_answer_with_a_new_phrase_is_not_a_question_back():
 
 
 def test_short_real_answer_with_a_new_phrase_still_counts_as_question_back():
-    # accepted (Claude chọn): a real answer of <= 25 words holding "nhắc lại câu" is read as a question back;
+    # accepted: a real answer of <= 25 words holding "nhắc lại câu" is read as a question back;
     # it costs one free reply at worst, and asking back forever stops being free at the 3rd reply
     assert asks_back("em sẽ nhắc lại giúp bạn phần cache layer trong Dockerfile") is True
 

@@ -98,7 +98,7 @@ def qa(variant, *moves, answer=ANSWER, last=False, asked=False):
 
 def silent_qa(*moves, spoke_before=True):
     """Q&A where nobody spoke since main question 0 (T0+130); ``moves`` are qa_silence lines after it.
-    ``spoke_before``: the candidate spoke once at T0+100, before the question (Claude chọn)."""
+    ``spoke_before``: the candidate spoke once at T0+100, before the question."""
     ctx = at_state(S.in_qa, variant=Variant.V3)
     log = [_entry(SessionPhase.qa, T0 + 130, "qa_start", source=PRE, main_index=0)]
     for i, m in enumerate(moves):

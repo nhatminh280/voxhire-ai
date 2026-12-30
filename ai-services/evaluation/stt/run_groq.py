@@ -35,12 +35,12 @@ MODES = ("plain", "vocab", "vocabnat")
 MIN_BILLED_S = 10.0  # Groq bills at least 10 s per request
 COST_CAP_USD = 3.0
 PROMPT_TOKEN_LIMIT = 224  # Groq limit on prompt tokens (Whisper tokens)
-PROMPT_TOKEN_BUDGET = 200  # headroom below the limit (Claude chọn)
+PROMPT_TOKEN_BUDGET = 200  # headroom below the limit
 # Fixed IT vocabulary prompt for non-speech clips (tests whether a prompt induces hallucination on silence).
 IT_PROMPT = "Phỏng vấn lập trình viên backend: FastAPI, PostgreSQL, Docker, REST API, index, JOIN. Bạn đã dùng FastAPI chưa?"
 ORACLE_PREFIX = "Bài giảng y khoa có các thuật ngữ: "
-# vocabnat: a generic lecture-style frame with one slot per term, filled with the most frequent in-prompt terms (Claude chọn:
-# a data-driven frame keeps dataset terms out of the committed code; the frame does not try to fit each term's meaning).
+# vocabnat: a generic lecture-style frame with one slot per term, filled with the most frequent in-prompt terms
+# (a data-driven frame keeps dataset terms out of the committed code; the frame does not try to fit each term's meaning).
 NATURAL_TERM_COUNT = 24
 NATURAL_TEMPLATE = (
     "Trong buổi giảng hôm nay, thầy nhắc đến {0}, {1} và {2}. Sau đó thầy so sánh {3} với {4}, "
@@ -48,9 +48,9 @@ NATURAL_TEMPLATE = (
     "Học viên hỏi thêm về {11}, {12}, {13}, {14} cùng {15}. Cuối buổi, thầy tóm tắt {16}, {17}, {18}, {19} và {20}, "
     "còn {21}, {22} thì để bài sau. Bạn đã nắm {23} chưa?"
 )
-MIN_INTERVAL_S = 3.2  # (Claude chọn) free tier limits requests per minute: pace request starts instead of spamming 429s
-MAX_429_ATTEMPTS = 14  # (Claude chọn)
-MAX_OTHER_ATTEMPTS = 5  # (Claude chọn)
+MIN_INTERVAL_S = 3.2  # free tier limits requests per minute: pace request starts instead of spamming 429s
+MAX_429_ATTEMPTS = 14
+MAX_OTHER_ATTEMPTS = 5
 SEGMENT_KEYS = ("start", "end", "text", "no_speech_prob", "avg_logprob", "compression_ratio")
 
 
